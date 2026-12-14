@@ -248,6 +248,36 @@ def test_wrong_code_refused_before_hashing(tmp_path: Path, monkeypatch: pytest.M
         assert still_armed, "a refused submission changed the setup code"
 
 
+USERNAME_RULE = (
+    400, "Username must be 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit",
+)
+PASSWORD_RULE = (400, "Password must contain 12 to 1024 characters")
+
+
+@pytest.mark.parametrize(
+    ("username", "password", "expected"),
+    [("Admin", PASSWORD, USERNAME_RULE), ("setup-user", "a" * 11, PASSWORD_RULE)],
+    ids=["username", "password"],
+)
+def test_valid_code_with_invalid_account_keeps_setup_armed(
+    tmp_path: Path, username: str, password: str, expected: tuple[int, str],
+) -> None:
+    hub = Hub(fixture_volume(tmp_path))
+    with hub.client() as client:
+        code = hub.announced.code(0)
+        events = audit_count(hub.database)
+        response = submit(client, bootstrap(client), code, username, password=password)
+        assert outcome(response) == expected
+        echoed = username in response.text or password in response.text
+        assert not echoed, "the refusal echoes a submitted value"
+        assert account_rows(hub.database) == []
+        assert audit_count(hub.database) == events
+        still_armed = armed(client, code)
+        assert still_armed, "a refused submission changed the setup code"
+        response = submit(client, bootstrap(client), code, "setup-user")
+        assert response.status_code == 204, response.text
+
+
 def closed_volume(directory: Path, state: str) -> Path:
     if state == "v2-compat":
         return materialize("v2-account", directory)

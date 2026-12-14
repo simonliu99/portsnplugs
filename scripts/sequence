@@ -202,7 +202,7 @@ for phase in "${steps[@]}"; do
                            hub/tests/test_serve.py::test_launcher_refuses_marker_only) ;;
                 generic-site) tests=(hub/tests/test_generic_site.py) ;;
                 setup-first) tests=(hub/tests/test_setup.py::test_setup_creates_first_editor_once) ;;
-                setup-code) tests=(hub/tests/test_setup.py::test_wrong_code_refused_before_hashing) ;;
+                setup-code) tests=(hub/tests/test_setup.py::test_wrong_code_refused_before_hashing hub/tests/test_setup.py::test_valid_code_with_invalid_account_keeps_setup_armed) ;;
                 setup-closed) tests=(hub/tests/test_setup.py::test_setup_closed_when_any_account_exists) ;;
                 setup-occupied) tests=(hub/tests/test_setup.py::test_cli_account_after_arming_closes_setup) ;;
                 setup-race) tests=(hub/tests/test_setup.py::test_setup_race) ;;
