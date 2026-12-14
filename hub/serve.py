@@ -66,7 +66,7 @@ def openssl_pair(directory: Path, san: str) -> None:
     command = [
         "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
         "-days", "825", "-subj", "/CN=Ports and Plugs", "-addext", f"subjectAltName={san}",
-        # An end-entity server certificate: importing it as a trust authority grants nothing beyond itself.
+        # Explicit end-entity TLS server certificate.
         "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "extendedKeyUsage=serverAuth",
         "-keyout", str(directory / "key.pem"), "-out", str(directory / "cert.pem"),
     ]
