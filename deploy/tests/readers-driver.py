@@ -88,8 +88,9 @@ def wait_for_reading(hub: Hub, after: str | None) -> dict[str, Any]:
     deadline = time.monotonic() + 60
     while True:
         power = hub.expect("GET", "/api/v1/power", 200)
-        if power["ups"]:
-            ups, = power["ups"]
+        named = [ups for ups in power["ups"] if ups["asset"]["name"] == "Synthetic UPS"]
+        if named:
+            ups, = named
             observation = ups["observation"]
             if observation is not None and observation["quality"] == "fresh" and observation["collected_at"] != after:
                 result: dict[str, Any] = ups
@@ -133,6 +134,8 @@ def restart(hub: Hub, previous: str) -> None:
     listed = hub.expect("GET", READERS, 200)["sources"]
     assert sorted((item["identity"] or "", item["enabled"]) for item in listed) == [("", False), (SERIAL, True)], listed
     ups = wait_for_reading(hub, previous)
+    other = [item for item in hub.expect("GET", "/api/v1/power", 200)["ups"] if item["asset"]["name"] == "Other UPS"]
+    assert [item["observation"] for item in other] == [None], other
     print(json.dumps({"collected_at": ups["observation"]["collected_at"], "charge": ups["charge"]["value"]}))
 
 
