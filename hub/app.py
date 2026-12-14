@@ -1,7 +1,7 @@
 import asyncio
 import os
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, closing, suppress
 from pathlib import Path
 
@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from hub.api.audit import audit_router
 from hub.api.inventory import inventory_router
 from hub.api.read import Catalog, read_router
+from hub.api.readers import reader_router
 from hub.api.site import site_router
 from hub.audit.write import host_actor
 from hub.auth.http import AuthHTTP, canonical_origin
@@ -22,8 +23,11 @@ from hub.db import connect, open_site, transaction
 from hub.demo import FixtureVolume, fixture_open
 from hub.live import LiveVolume, ReadSource, load_site, reconcile
 from hub.models import utc_now
+from hub.readers import store as reader_store
+from hub.readers.device import Reader
+from hub.readers.egress import Policy, production_policy
 from hub.readers.fixture import Transport, packaged_settings, packaged_transport
-from hub.readers.refresh import Clock, Refresh
+from hub.readers.refresh import Clock, Refresh, live_plan
 
 STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
 
@@ -39,6 +43,8 @@ def create_app(
     transport: Transport = packaged_transport,
     schedule: bool = True,
     announce: Announce = print_line,
+    egress: Policy = production_policy,
+    readers: Mapping[str, Reader] = reader_store.READERS,
 ) -> FastAPI:
     database = database or Path(os.environ.get("PORTSNPLUGS_DATABASE", "/data/inventory.db"))
     profile = fixture if fixture is not None else os.environ.get("PORTSNPLUGS_FIXTURE", "")
@@ -57,16 +63,25 @@ def create_app(
     def verify_volume(conn: sqlite3.Connection) -> sqlite3.Row:
         return active_volume().verify(conn)
 
-    def catalog() -> Catalog:
+    def catalog(conn: sqlite3.Connection) -> Catalog:
         current = active_volume()
         if isinstance(current, LiveVolume):
-            return Catalog(tuple(
-                ReadSource(
-                    source.entry.id, source.entry.asset_id, source.entry.identity, "switch",
-                    "captured_snapshot", "snapshot", source.entry.freshness_seconds, source.digest,
-                    source.entry.ports,
-                )
-                for source in current.site.sources.values()
+            return Catalog((
+                *(
+                    ReadSource(
+                        source.entry.id, source.entry.asset_id, source.entry.identity, "switch",
+                        "captured_snapshot", "snapshot", source.entry.freshness_seconds, source.digest,
+                        source.entry.ports,
+                    )
+                    for source in current.site.sources.values()
+                ),
+                *(
+                    ReadSource(
+                        row["id"], row["asset_id"], row["object_id"], reader_store.ADAPTER_KINDS[row["adapter"]],
+                        "live", "reader", row["freshness_seconds"],
+                    )
+                    for row in reader_store.bound_sources(conn)
+                ),
             ), None)
         return Catalog(tuple(
             ReadSource(
@@ -76,6 +91,12 @@ def create_app(
             for source in current.settings.sources
         ), current.settings.grafana_url)
 
+    def live_assets() -> frozenset[str] | None:
+        current = active_volume()
+        if isinstance(current, LiveVolume):
+            return frozenset(source.entry.asset_id for source in current.site.sources.values())
+        return None
+
     store = Store(database, clock, verify_volume)
     auth = AuthHTTP(store, browser_origin)
     setup = Setup(store, announce=announce)
@@ -83,6 +104,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         nonlocal volume
+        refresh: Refresh
         if site is not None:
             if profile:
                 raise ValueError("Configure either PORTSNPLUGS_SITE or PORTSNPLUGS_FIXTURE")
@@ -92,20 +114,18 @@ def create_app(
                 live.verify(conn)
                 reconcile(conn, live.site, host_actor("hub-startup"), clock())
             volume = live
-            store.prepare()
-            setup.arm()
-            yield
-            return
-        if fixture is None:
-            if "PORTSNPLUGS_DEMO" in os.environ:
-                raise ValueError("The legacy anonymous demo setting was removed")
-            selected = os.environ.get("PORTSNPLUGS_SETTINGS")
-            if selected is not None and Path(selected).read_bytes() != packaged_settings(profile):
-                raise ValueError("Runtime requires the exact packaged synthetic settings")
-        volume = fixture_open(database, profile)
+            refresh = Refresh(database, live, clock=clock, plan=live_plan(database, live, readers))
+        else:
+            if fixture is None:
+                if "PORTSNPLUGS_DEMO" in os.environ:
+                    raise ValueError("The legacy anonymous demo setting was removed")
+                selected = os.environ.get("PORTSNPLUGS_SETTINGS")
+                if selected is not None and Path(selected).read_bytes() != packaged_settings(profile):
+                    raise ValueError("Runtime requires the exact packaged synthetic settings")
+            volume = fixture_open(database, profile)
+            refresh = Refresh(database, volume, clock=clock, transport=transport)
         store.prepare()
         setup.arm()
-        refresh = Refresh(database, volume, clock=clock, transport=transport)
         task = asyncio.create_task(refresh.run()) if schedule else None
         try:
             yield
@@ -130,6 +150,7 @@ def create_app(
     api.include_router(inventory_router(auth))
     api.include_router(site_router(auth))
     api.include_router(audit_router(auth))
+    api.include_router(reader_router(auth, live_assets, egress, readers))
     app.include_router(api)
 
     @app.exception_handler(RequestValidationError)

@@ -1,6 +1,6 @@
 # SQLite compatibility fixtures
 
-These dumps contain synthetic Dual Feed Demo data written by the project's schema-version 1, 2, and 3 code. The migration, audit, recovery, and packaged demo tests materialize each dump into a separate SQLite database.
+These dumps contain synthetic Dual Feed Demo data written by the project's schema-version 1, 2, 3, and 4 code. The migration, audit, recovery, and packaged demo tests materialize each dump into a separate SQLite database.
 
 Regeneration requires the project's source for the corresponding schema version. That source is kept privately. A fresh clone materializes the committed SQL and uses `provenance.json` to restore the recorded journal mode and verify the schema version. The manifest also records the inputs, generation steps, and digest of each dump.
 

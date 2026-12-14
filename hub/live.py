@@ -40,6 +40,9 @@ class LiveEntry(StrictModel):
     def unique_ports(self) -> "LiveEntry":
         if len(set(self.ports)) != len(self.ports):
             raise ValueError("Duplicate source port")
+        # The prefix belongs to reader sources, so the two kinds never share a binding.
+        if self.id.startswith("rs-"):
+            raise ValueError("Site file source IDs must not start with rs-")
         return self
 
 
@@ -98,7 +101,7 @@ class ReadSource:
     object_id: str
     kind: SourceKind
     mode: Mode
-    capability: Literal["fixture", "snapshot"]
+    capability: Literal["fixture", "snapshot", "reader"]
     freshness_seconds: int
     digest: str | None = None
     ports: tuple[str, ...] | None = None
@@ -185,6 +188,17 @@ def reconcile(conn: sqlite3.Connection, site: LiveSite, actor: audit.Actor, now:
             or not same_association(source.entry, binding)
         ):
             drifted.append(binding)
+    # The site file wins: a reader source whose asset the file now names is suspended.
+    named = {source.entry.asset_id for source in site.sources.values()}
+    drifted.extend(
+        binding for binding in conn.execute(
+            """
+            SELECT b.* FROM source_bindings b JOIN reader_sources r ON r.id = b.id
+            WHERE b.manifest_digest IS NULL AND b.suspended = 0 ORDER BY b.id
+            """
+        )
+        if binding["asset_id"] in named
+    )
     if drifted:
         conn.executemany(
             "UPDATE source_bindings SET suspended = 1, generation = generation + 1 WHERE id = ?",

@@ -16,7 +16,9 @@ from hub.auth.store import create_account
 from hub.db import connect
 from hub.demo import FixtureVolume, fixture_initialize
 from hub.inventory import seed
+from hub.live import LiveVolume, load_site
 from hub.readers.fixture import demo_seed, packaged_settings, settings_for
+from hub.tests.readers import READERS, ReaderCase
 from hub.tests.support import (
     CAPTURED,
     INVENTORY,
@@ -330,6 +332,22 @@ def test_export_refuses_late_collision(tmp_path: Path, monkeypatch: pytest.Monke
     assert output.read_bytes() == b"intervening file", "Export must preserve the file created during publication"
     assert failure is not None and prepared
     assert not list(tmp_path.glob(".inventory-export-*"))
+
+
+def test_export_omits_reader_sources(readers: ReaderCase) -> None:
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        created = client.post(READERS, headers=security, json={
+            "adapter": "nut", "name": "Exported UPS", "host": "192.0.2.77", "port": 3493,
+            "options": {"ups_name": "synthetic-ups"},
+        })
+        assert created.status_code == 201, created.text
+    output = readers.site.with_name("exported.yaml")
+    seed.export_seed(readers.database, output, OPERATOR, CAPTURED, LiveVolume(load_site(readers.site)).verify)
+    exported = output.read_text()
+    assert "Exported UPS" in exported
+    for private in ("192.0.2.77", "3493", "synthetic-ups", created.json()["id"]):
+        assert private not in exported, private
 
 
 def test_web_export_is_audited_and_portable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

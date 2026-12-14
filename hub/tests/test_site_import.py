@@ -44,7 +44,7 @@ MEDIA = "application/octet-stream"
 MAX_BYTES = 1_048_576
 INVALID = {"detail": "Invalid web inventory export"}
 TABLES = (
-    "site", "assets", "components", "lag_members", "links", "source_bindings", "observations",
+    "site", "assets", "components", "lag_members", "links", "reader_sources", "source_bindings", "observations",
     "accounts", "sessions", "audit_events", "audit_event_assets",
 )
 
@@ -287,7 +287,7 @@ def test_web_import_atomicities(tmp_path: Path, table: str) -> None:
         assert [len(after[relation]) for relation in ("assets", "components", "lag_members", "links")] == [6, 14, 2, 3]
         assert len(after["audit_events"]) == len(before["audit_events"]) + 1
         assert {row[1] for row in after["audit_event_assets"]} == {asset["id"] for asset in web_fixture()["assets"]}
-        for name in ("accounts", "sessions", "source_bindings", "observations"):
+        for name in ("accounts", "sessions", "reader_sources", "source_bindings", "observations"):
             assert after[name] == before[name]
 
 
@@ -392,8 +392,9 @@ def test_export_web_import_reexport_preserves_inventory_evidence(tmp_path: Path,
         with client_for(target) as client, closing(connect(target)) as conn:
             auth = login(client, editor)
             assert client.patch(SITE, headers=write_headers(client, auth), json=draft).status_code == 200
-            local = snapshot(target, "accounts", "sessions", "source_bindings", "observations")
-            assert local["accounts"] and local["sessions"] and not local["source_bindings"] and not local["observations"]
+            local = snapshot(target, "accounts", "sessions", "reader_sources", "source_bindings", "observations")
+            assert local["accounts"] and local["sessions"]
+            assert not local["reader_sources"] and not local["source_bindings"] and not local["observations"]
             response = upload(client, write_headers(client, auth), raw)
             assert response.status_code == 201, response.text
             observed = portable_rows(conn)

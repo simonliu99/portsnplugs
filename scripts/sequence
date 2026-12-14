@@ -24,8 +24,10 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
+    dependency-advisories) steps=(checkout dependency-advisories) ;;
+    dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
@@ -41,7 +43,10 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
         steps=(checkout python-env python-deps hub-tests) ;;
+    reader-config|reader-schedule|reader-identity|reader-bounds|reader-egress|reader-discovery|reader-restore|reader-site-file|nut-read|nut-commands|nut-malformed|schema-upgrade-reader)
+        steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
+    readers-nut) steps=(checkout image readers) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-settings|browser-focus|browser-narrow)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
@@ -157,6 +162,8 @@ for phase in "${steps[@]}"; do
         checkout)
             step "$phase" 15 scripts/check-source
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
+        dependency-advisories)
+            check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ;;
         python-env) step "$phase" 45 python3.13 -m venv "$run/venv" ;;
         python-deps) step "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
@@ -170,8 +177,10 @@ for phase in "${steps[@]}"; do
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;
         web-build) step "$phase" 120 npm --prefix web run build -- --outDir "$run/static" ;;
-        hub-lint) check "$phase" 60 "$python" -m ruff check hub ;;
-        hub-types) check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml hub ;;
+        hub-lint)
+            check "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml hub scripts/check_dependency_advisories.py ;;
+        hub-types)
+            check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml --explicit-package-bases hub scripts/check_dependency_advisories.py ;;
         web-lint) check "$phase" 60 npm --prefix web run lint ;;
         web-types) check "$phase" 60 npm --prefix web run typecheck ;;
         api-types)
@@ -184,7 +193,9 @@ for phase in "${steps[@]}"; do
             tests=(hub/tests)
             verbosity=-q
             live_tests=hub/tests/test_live_readers.py
+            nut_tests=hub/tests/test_nut_reader.py
             case "$focus" in
+                dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
                 site-settings) tests=(hub/tests/test_site_settings.py) ;;
@@ -258,6 +269,25 @@ for phase in "${steps[@]}"; do
                 live-no-refresh) tests=("$live_tests::test_live_starts_without_refresh") ;;
                 live-audit) tests=("$live_tests::test_live_audit_details") ;;
                 live-public-data) tests=("$live_tests::test_live_public_data") ;;
+                schema-upgrade-reader) tests=(hub/tests/test_migrations.py::test_v4_database_upgrades_with_empty_reader_sources) ;;
+                reader-config) tests=(hub/tests/test_reader_sources.py) ;;
+                reader-schedule)
+                    tests=("$nut_tests::test_disabled_until_enabled" "$nut_tests::test_late_reply_cannot_cross_a_change"
+                           "$nut_tests::test_reader_error_is_contained" "$nut_tests::test_dispatch_snapshot_cannot_cross_a_change"
+                           "$nut_tests::test_new_generation_keeps_its_own_deadline") ;;
+                reader-identity)
+                    tests=("$nut_tests::test_wrong_identity_is_refused" "$nut_tests::test_first_enable_binds_the_confirmed_identity"
+                           "$nut_tests::test_identity_field_is_chosen_by_presence") ;;
+                reader-bounds)
+                    tests=("$nut_tests::test_stalled_read_times_out" "$nut_tests::test_oversized_reply_is_refused"
+                           "$nut_tests::test_failed_read_changes_only_the_observation") ;;
+                nut-read) tests=("$nut_tests::test_reads_the_four_variables" "$nut_tests::test_error_tokens") ;;
+                nut-commands) tests=("$nut_tests") ;;
+                nut-malformed) tests=("$nut_tests::test_malformed_replies") ;;
+                reader-egress) tests=(hub/tests/test_reader_egress.py) ;;
+                reader-discovery) tests=(hub/tests/test_reader_discovery.py) ;;
+                reader-restore) tests=(hub/tests/test_backup.py::test_restored_reader_sources_need_enable) ;;
+                reader-site-file) tests=("$live_tests::test_site_file_wins_over_reader_source") ;;
                 audit-hub) tests=(hub/tests/test_audit.py) ;;
                 audit-access) tests=(hub/tests/test_audit.py::test_audit_requires_current_editor) ;;
                 audit-links) tests=(hub/tests/test_audit.py::test_link_associations_cover_previous_and_current_endpoints) ;;
@@ -273,7 +303,7 @@ for phase in "${steps[@]}"; do
             esac
             # List each parameter for the focused setup and site cases.
             if [[ "$focus" == setup-* || "$focus" == site-* ]]; then verbosity=-v; fi
-            check "$phase" 180 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
+            check "$phase" 420 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
         browser-install) step "$phase" 300 web/node_modules/.bin/playwright install chromium --only-shell ;;
         browser)
             mkdir "$run/browser"
@@ -332,6 +362,7 @@ for phase in "${steps[@]}"; do
             fi ;;
         export) check "$phase" 300 deploy/tests/export.sh "$image" "$run" "$project" ;;
         live) check "$phase" 300 deploy/tests/live-snapshot.sh "$image" "$run" "$project" ;;
+        readers) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" ;;
         portability)
             if [[ "$focus" == portability-* ]]; then
                 check "$phase" 160 deploy/tests/portability.sh "$image" "$run" "$project" "${focus#portability-}"

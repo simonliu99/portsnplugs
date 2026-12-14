@@ -1,0 +1,58 @@
+# The readers case: a hub, Debian's upsd and a second simulated UPS on one internal network.
+# The hub publishes no port; the driver container calls its API from inside the network.
+x-staged-image: &staged-image
+  image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
+  pull_policy: never
+  init: true
+  networks: [readers]
+
+services:
+  hub:
+    <<: *staged-image
+    environment:
+      PORTSNPLUGS_ORIGIN: https://hub:8443
+      PORTSNPLUGS_SITE: /app/fixtures/generic/site.json
+    healthcheck:
+      test: ["CMD", "python", "-m", "hub.serve", "ready"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - inventory:/data
+
+  nut:
+    image: "${PORTSNPLUGS_NUT_IMAGE:?Build the NUT test image}"
+    pull_policy: never
+    init: true
+    networks: [readers]
+
+  nut-other:
+    <<: *staged-image
+    command: ["python", "/sim/nut.py", "--listen", "0.0.0.0", "--port", "3493", "--serial", "SYNTH-UPS-9999"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3493), 2).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_READERS_SIM:?Set the simulator path}"
+        target: /sim/nut.py
+        read_only: true
+
+  driver:
+    <<: *staged-image
+    healthcheck:
+      disable: true
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_READERS_DRIVER:?Set the driver path}"
+        target: /driver/readers-driver.py
+        read_only: true
+
+networks:
+  readers:
+    internal: true
+
+volumes:
+  inventory:
