@@ -1,0 +1,57 @@
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pydantic import BaseModel
+
+from hub.readers.fixture import Sample
+
+FailureCode = Literal[
+    "timeout", "unavailable", "invalid_reply", "identity_mismatch", "clock_uncertain",
+    "too_large", "auth_failed", "refused", "reader_error",
+]
+DEVICE_TEXT_LIMIT = 64
+
+
+class ReaderFailure(Exception):
+    def __init__(self, code: FailureCode) -> None:
+        super().__init__(code)
+        self.code: FailureCode = code
+
+
+@dataclass(frozen=True)
+class Target:
+    host: str
+    port: int
+    options: BaseModel = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Found:
+    identities: tuple[str, ...]
+    provenance: str
+    sample: Sample | None = None
+
+
+# A reader sends only its own fixed requests. With an identity it returns that device's values,
+# and it raises identity_mismatch when the device does not report the identity.
+Reader = Callable[[Target, str | None], Awaitable[Found]]
+
+
+def device_text(value: str) -> str | None:
+    text = value.strip()
+    if 1 <= len(text) <= DEVICE_TEXT_LIMIT and all(0x20 <= ord(char) <= 0x7E for char in text):
+        return text
+    return None
+
+
+def failure_code(error: BaseException) -> FailureCode:
+    if isinstance(error, ReaderFailure):
+        return error.code
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, OSError):
+        return "unavailable"
+    if isinstance(error, ValueError):
+        return "invalid_reply"
+    return "reader_error"

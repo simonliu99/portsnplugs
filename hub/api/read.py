@@ -76,7 +76,7 @@ class SourceState(BaseModel):
     asset_id: str
     kind: SourceKind
     mode: Mode
-    capability: Literal["fixture", "snapshot"]
+    capability: Literal["fixture", "snapshot", "reader"]
     identity: Identity
     quality: Quality
     provenance: str | None
@@ -390,14 +390,14 @@ class Snapshot:
         )
 
 
-def read_router(auth: AuthHTTP, catalog: Callable[[], Catalog], clock: Clock) -> APIRouter:
+def read_router(auth: AuthHTTP, catalog: Callable[[sqlite3.Connection], Catalog], clock: Clock) -> APIRouter:
     router = APIRouter()
 
     def snapshot(
         access: Annotated[ReadAccess | None, Depends(auth.api_read, scope="function")],
     ) -> Snapshot:
         assert access is not None
-        return Snapshot(access.conn, catalog(), clock(), access.site)
+        return Snapshot(access.conn, catalog(access.conn), clock(), access.site)
 
     @router.get("/networking")
     def networking(view: Annotated[Snapshot, Depends(snapshot)]) -> Networking:

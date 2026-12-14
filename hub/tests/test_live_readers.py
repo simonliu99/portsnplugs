@@ -1,3 +1,4 @@
+import asyncio
 import errno
 import ipaddress
 import json
@@ -31,6 +32,9 @@ from hub.audit import write as audit
 from hub.db import connect, transaction
 from hub.inventory.seed import export_seed
 from hub.models import stamp
+from hub.readers.device import Found, Target
+from hub.readers.refresh import Refresh
+from hub.tests.readers import READERS, ReaderCase, Simulators, body, create, enable, reader_site
 from hub.tests.support import (
     INVENTORY,
     LIVE_FIXTURES,
@@ -264,7 +268,9 @@ def test_live_profile_cli_and_startup(tmp_path: Path, monkeypatch: pytest.Monkey
     )
 
 
-@pytest.mark.parametrize("problem", ["permissions", "symlink", "oversize", "duplicate-key", "adapter", "identity"])
+@pytest.mark.parametrize(
+    "problem", ["permissions", "symlink", "oversize", "duplicate-key", "adapter", "identity", "reader-prefix"],
+)
 def test_live_profile_loader(live: LiveCase, problem: str) -> None:
     site = live.site
     if problem == "permissions":
@@ -280,6 +286,8 @@ def test_live_profile_loader(live: LiveCase, problem: str) -> None:
         site.write_text('{"site_id":"example-live",' + raw[1:])
     elif problem == "adapter":
         change_source(site, adapter="snmp")
+    elif problem == "reader-prefix":
+        change_source(site, SW2, id="rs-000000000001")
     else:
         change_source(site, SW2, identity=SERIAL1)
     # Use a fresh database so an existing file cannot mask a permissive loader.
@@ -957,15 +965,78 @@ def test_live_restore(live: LiveCase, tmp_path: Path) -> None:
 
 
 def test_live_starts_without_refresh(live: LiveCase) -> None:
-    def forbid_refresh(*args: object, **kwargs: object) -> None:
-        pytest.fail("Live startup constructed Refresh")
+    """A live site schedules only enabled reader sources; with none, it dispatches no read."""
+    reads: list[Target] = []
 
-    live.monkeypatch.setattr(app_module, "Refresh", forbid_refresh)
-    app = app_module.create_app(database=live.database, site=live.site, origin=ORIGIN, clock=live.clock, schedule=True)
+    async def forbid_read(target: Target, identity: str | None) -> Found:
+        reads.append(target)
+        pytest.fail("A live site with no enabled reader source dispatched a read")
+
+    started: list[Refresh] = []
+
+    class Recorded(Refresh):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    live.monkeypatch.setattr(app_module, "Refresh", Recorded)
+    app = app_module.create_app(
+        database=live.database, site=live.site, origin=ORIGIN, clock=live.clock, schedule=True,
+        readers={"nut": forbid_read},
+    )
     with TestClient(app, base_url=ORIGIN) as client:
         ready = client.get("/readyz")
         assert ready.status_code == 200
         assert ready.json() == {"status": "ready"}
+    refresh, = started
+    assert refresh.plan.sources() == []
+
+    async def ticks() -> None:
+        for _ in range(3):
+            live.clock.advance(30)
+            refresh.tick()
+            assert refresh.pending == {}
+
+    asyncio.run(ticks())
+    assert reads == []
+
+
+def test_site_file_wins_over_reader_source(tmp_path: Path, nut_servers: Simulators) -> None:
+    database, site = reader_site(tmp_path / "site")
+    case = ReaderCase(database, site, TestClock(), provision(database, "editor"), nut_servers)
+    simulator = nut_servers()
+    with case.app() as client:
+        security = case.signed_in(client)
+        enabled = create(client, security, simulator, name="Enabled UPS")
+        enable(client, security, enabled["id"], 1)
+        disabled = create(client, security, simulator, name="Disabled UPS")
+        hand = client.post(INVENTORY + "/assets", headers=write_headers(client, security),
+                           json={"kind": "ups", "name": "Hand UPS"}).json()["id"]
+    assert case.scheduled() == [enabled["id"]]
+
+    def entry(source_id: str, asset_id: str) -> dict[str, Any]:
+        return {"id": source_id, "adapter": "switch-snapshot", "asset_id": asset_id, "identity": source_id.upper(),
+                "ports": ["p1"], "freshness_seconds": 86400, "future_tolerance_seconds": 300}
+
+    document = site_document(site)
+    document["sources"] = [
+        entry("source-enabled", enabled["asset_id"]), entry("source-disabled", disabled["asset_id"]),
+        entry("source-hand", hand),
+    ]
+    site.write_text(json.dumps(document))
+    with case.app() as client:
+        security = case.signed_in(client)
+        binding, = rows(database, BINDINGS)
+        assert (binding["id"], binding["generation"], binding["suspended"]) == (enabled["id"], 2, 1)
+        drift, = [event for event in rows(database, AUDIT) if event["action"] == "readers.drift"]
+        assert detail(drift) == {"source_ids": [enabled["id"]], "assets": [enabled["asset_id"]]}
+        for source in (enabled, disabled):
+            refused = enable(client, security, source["id"], 1, identity=None if source is enabled else "SYNTH-UPS-0001",
+                             expected=409)
+            assert refused["detail"] == "site_file_asset"
+        attached = client.post(READERS, headers=security, json=body(simulator, name=None, asset_id=hand))
+        assert (attached.status_code, attached.json()["detail"]) == (409, "site_file_asset")
+    assert case.scheduled() == []
 
 
 def test_live_audit_details(live: LiveCase) -> None:

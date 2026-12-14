@@ -7,7 +7,7 @@ ID = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 AssetKind = Literal["node", "switch", "pdu", "ups"]
 SourceKind = Literal["switch", "pdu", "ups", "metrics"]
-Mode = Literal["synthetic", "captured_snapshot"]
+Mode = Literal["synthetic", "captured_snapshot", "live"]
 Role = Literal["viewer", "editor"]
 LinkKind = Literal["ethernet", "power_feed"]
 LINK_ENDPOINT_KINDS: dict[LinkKind, tuple[str, str]] = {

@@ -14,6 +14,7 @@ configure_test() {
         live)
             export PORTSNPLUGS_LIVE_INPUT="$artifact/input"
             compose+=(-f deploy/tests/compose.live-test.yaml) ;;
+        readers) compose+=(-f deploy/tests/compose.readers-test.yaml) ;;
         # The generic install runs deploy/compose.yaml with only the staged-image test override.
         container) compose+=(-f deploy/compose.yaml -f deploy/tests/compose.test.yaml) ;;
         demo) compose+=(-f deploy/compose.yaml -f deploy/tests/compose.test.yaml -f deploy/tests/compose.fixture-test.yaml) ;;
@@ -44,6 +45,10 @@ cleanup_test() {
         if [[ -n "$id" ]]; then docker rm --force "$id" >&2 || status=1; fi
     done <<< "$remaining"
     "${compose[@]}" down --volumes --remove-orphans >&2 || status=1
+    # A case that builds its own test image names it here, so every exit removes it.
+    for id in ${test_images[@]+"${test_images[@]}"}; do
+        docker image rm "$id" >&2 || status=1
+    done
     remaining=$(docker container ls --all --quiet --filter "label=portsnplugs.test=$project") || status=1
     [[ -z "$remaining" ]] || status=1
     remaining=$(docker container ls --all --quiet --filter "label=com.docker.compose.project=$project") || status=1

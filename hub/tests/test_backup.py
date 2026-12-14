@@ -29,6 +29,7 @@ from hub.models import utc_now
 from hub.readers.fixture import FIXTURES, Reply, Source, demo_seed, packaged_transport
 from hub.readers.refresh import Refresh
 from hub.tests.compat import materialize, provenance, provision_v2
+from hub.tests.readers import SITE_ID, ReaderCase, Simulators, create, enable, reader_site
 from hub.tests.support import (
     INVENTORY,
     Account,
@@ -546,3 +547,44 @@ recovery.restore(Path(sys.argv[1]), Path(sys.argv[2]), Path('identity'), sys.arg
     with pytest.raises(ValueError, match="occupied"):
         recovery.restore(target, artifact, tmp_path / "identity", site_id, PROFILE, "operator", utc_now())
     verify_startup_refuses()
+
+
+def test_restored_reader_sources_need_enable(tmp_path: Path, staged_files: None, nut_servers: Simulators) -> None:
+    database, site = reader_site(directory(tmp_path, "source"))
+    clock = TestClock()
+    simulator = nut_servers()
+    original = ReaderCase(database, site, clock, provision(database, "editor"), nut_servers)
+    with original.app() as client:
+        security = original.signed_in(client)
+        source_id = create(client, security, simulator)["id"]
+        enable(client, security, source_id, 1)
+
+    async def ticks(case: ReaderCase, count: int) -> None:
+        refresh = case.refresh()
+        for _ in range(count):
+            clock.advance(30)
+            refresh.tick()
+            await refresh.drain()
+
+    asyncio.run(ticks(original, 1))
+    assert simulator.peer_count() == 2
+    profile = f"live:{SITE_ID}"
+    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, SITE_ID, profile)
+    target = directory(tmp_path, "restored") / database.name
+    recovery.restore(target, artifact, tmp_path / "synthetic-identity", SITE_ID, profile, "restore-operator", clock())
+    restored = ReaderCase(target, site, clock, provision(target, "editor"), nut_servers)
+
+    asyncio.run(ticks(restored, 3))
+    assert simulator.peer_count() == 2, "a restored reader source read before an editor enabled it"
+    assert restored.scheduled() == []
+    assert restored.dispatch(source_id) is None
+    with restored.app() as client:
+        security = restored.signed_in(client)
+        listed, = client.get("/api/v1/reader-sources").json()["sources"]
+        assert (listed["enabled"], listed["restore_inhibited"]) == (False, True)
+        enable(client, security, source_id, 1, identity=None)
+    assert restored.scheduled() == [source_id]
+    dispatch = restored.dispatch(source_id)
+    assert dispatch is not None and dispatch.generation == 2
+    asyncio.run(ticks(restored, 1))
+    assert simulator.peer_count() == 4

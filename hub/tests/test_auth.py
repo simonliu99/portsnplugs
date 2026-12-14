@@ -67,6 +67,7 @@ def test_every_api_read_requires_session(
     assert {
         "/api/v1/networking", "/api/v1/power", "/api/v1/nodes",
         "/api/v1/nodes/{node_id}", "/api/v1/sources", "/api/v1/inventory", "/api/v1/audit",
+        "/api/v1/reader-sources",
     } <= mounted
     account = provision(database)
     paths = {path.replace("{node_id}", node_id) for path in mounted}
@@ -80,7 +81,7 @@ def test_every_api_read_requires_session(
         if origin.startswith("https:"):
             login(client, account)
             assert {path: client.get(path).status_code for path in paths} == (
-                dict.fromkeys(paths, 200) | {"/api/v1/audit": 403}
+                dict.fromkeys(paths, 200) | {"/api/v1/audit": 403, "/api/v1/reader-sources": 403}
             )
 
 
