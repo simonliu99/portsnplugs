@@ -196,7 +196,15 @@ mkdir -m 0700 /data/tls
 $script"
         volume=$(hub_volume)
         startup_case "$name" exit-1 "$line" --env "PORTSNPLUGS_SITE=$generic_site"
+        # The refused container keeps the volume in use until it is removed.
+        for subject in $(docker container ls --all --quiet --filter "label=portsnplugs.test=$project"); do
+            docker rm --force "$subject" > /dev/null
+        done
         "${compose[@]}" down --volumes
+        if [[ -n "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")" ]]; then
+            echo "pair case $name left its volume behind" >&2
+            return 1
+        fi
     }
     pair_case key-only \
         'TLS needs both /data/tls/cert.pem and /data/tls/key.pem; supply both or remove /data/tls to generate a new pair' \
