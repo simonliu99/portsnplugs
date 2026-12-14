@@ -1,10 +1,13 @@
 """Host port 8443 checks for the deploy case.
 
 check [--wait <seconds>]: exit 0 when 8443 is free on every host address, else 1.
-control: hold [::]:8443 in this process and require port_free() to report the port in use.
+control: hold [::]:8443 in this process, require port_free() to report the port in use, and require a
+    child's hold of the held port to be refused in one line.
+hold: hold [::]:8443 and release it; exit 1 with one line when another process holds it.
 """
 
 import socket
+import subprocess
 import sys
 import time
 
@@ -39,14 +42,39 @@ def port_free(port: int = PORT) -> bool:
     return True
 
 
-def control() -> int:
+IN_USE = f"deploy: host port {PORT} is in use"
+
+
+def listen() -> tuple[socket.socket, int, str] | None:
     family, host = (socket.AF_INET6, "::") if has_ipv6() else (socket.AF_INET, "127.0.0.1")
-    with socket.socket(family, socket.SOCK_STREAM) as listener:
+    listener = socket.socket(family, socket.SOCK_STREAM)
+    try:
         if family == socket.AF_INET6:
             listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((host, PORT))
         listener.listen()
+    except OSError:
+        listener.close()
+        print(IN_USE)
+        return None
+    return listener, family, host
+
+
+def hold() -> int:
+    held = listen()
+    if held is None:
+        return 1
+    held[0].close()
+    return 0
+
+
+def control() -> int:
+    held = listen()
+    if held is None:
+        return 1
+    listener, family, host = held
+    with listener:
         try:
             socket.create_connection(("::1" if family == socket.AF_INET6 else host, PORT), timeout=10).close()
         except OSError:
@@ -55,7 +83,13 @@ def control() -> int:
         if port_free():
             print("deploy: occupied-port control was not refused")
             return 1
-    print("occupied-port control: refused")
+        child = subprocess.run([sys.executable, __file__, "hold"], capture_output=True, text=True, timeout=30,
+                               check=False)
+        if (child.returncode, child.stdout, child.stderr) != (1, IN_USE + "\n", ""):
+            print(f"deploy: a held port's refusal was not one line: exit {child.returncode}, "
+                  f"stdout {child.stdout!r}, stderr {child.stderr!r}")
+            return 1
+    print("occupied-port control: refused, held port refused in one line")
     return 0
 
 
@@ -74,11 +108,13 @@ def main() -> int:
     match sys.argv[1:]:
         case ["control"]:
             return control()
+        case ["hold"]:
+            return hold()
         case ["check"]:
             return check(0)
         case ["check", "--wait", seconds]:
             return check(float(seconds))
-    raise SystemExit("usage: deploy-port.py check [--wait <seconds>] | control")
+    raise SystemExit("usage: deploy-port.py check [--wait <seconds>] | control | hold")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ const { newPage, request, withBrowser } = require("./browser-session.cjs");
 const CODE = /[0-9a-f]{4}(?:-[0-9a-f]{4}){7}/g;
 const INVALID = "The setup code is not valid. Use the newest code in the container log.";
 const UNAVAILABLE = "Setup is unavailable. Try again.";
+const USERNAME_RULE = "Username must be 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit";
 
 function redact(text) {
     return String(text).replace(CODE, "[redacted]");
@@ -105,15 +106,35 @@ async function check(browser, origin, [older, newest]) {
     await page.getByText(INVALID, { exact: true }).waitFor();
     console.log("Wrong setup code shows the invalid-code notice");
 
-    // Submission 2: the valid code, answered 503 before it reaches the hub.
+    // Submission 2: the valid code with a username the hub refuses, answered 400 with the hub's rule.
+    await fields.code.fill(newest);
+    await fields.username.fill("Admin");
+    await submit.click();
+    await page.getByText(USERNAME_RULE, { exact: true }).waitFor();
+    await fields.username.fill(username);
+    console.log("Refused username shows the hub's 400 rule text");
+
+    // A second page holds a filled form until an account exists.
+    const late = await newPage(browser);
+    late.setDefaultTimeout(10_000);
+    late.setDefaultNavigationTimeout(10_000);
+    await late.goto(`${origin}/networking`);
+    await late.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
+    await late.getByLabel("Setup code", { exact: true }).fill(newest);
+    await late.getByLabel("Username", { exact: true }).fill(`late-${username}`);
+    await late.getByLabel("Password", { exact: true }).fill(password);
+    await late.getByLabel("Confirm password", { exact: true }).fill(password);
+
+    // Submission 3: the valid code pasted with surrounding spaces, answered 503 before it reaches the hub.
+    const padded = `  ${newest} `;
     await page.route("**/auth/setup", (route) => route.request().method() === "POST"
         ? route.fulfill({ status: 503, contentType: "application/json", body: '{"detail":"Setup is unavailable"}' })
         : route.continue());
-    await fields.code.fill(newest);
+    await fields.code.fill(padded);
     await submit.click();
     await page.getByText(UNAVAILABLE, { exact: true }).waitFor();
     assert.ok(await submit.isEnabled(), "the setup form is not enabled after a failure");
-    const kept = await fields.code.inputValue() === newest && await fields.username.inputValue() === username
+    const kept = await fields.code.inputValue() === padded && await fields.username.inputValue() === username
         && await fields.password.inputValue() === password && await fields.confirm.inputValue() === password;
     assert.ok(kept, "the setup form lost its values after a failure");
     const status = await request(page, "/auth/setup");
@@ -121,11 +142,23 @@ async function check(browser, origin, [older, newest]) {
     await page.unroute("**/auth/setup");
     console.log("Unavailable setup keeps the form, its values and the setup code armed");
 
-    // Submission 3: the same values again.
+    // Submission 4: the same values again, the padded code included.
     await submit.click();
     await page.getByText("Account created. Sign in.", { exact: true }).waitFor();
-    await verify(3);
-    console.log("Each of 3 setup submissions sent the token of its own fresh bootstrap");
+    await verify(4);
+    console.log("A setup code pasted with surrounding spaces created the account");
+    console.log("Each of 4 setup submissions sent the token of its own fresh bootstrap");
+
+    // The second page submits after the account exists: the hub answers 409 and the page shows Sign in.
+    const conflict = late.waitForResponse((response) => response.request().method() === "POST"
+        && new URL(response.url()).pathname === "/auth/setup");
+    await late.getByRole("button", { name: "Create account", exact: true }).click();
+    assert.equal((await conflict).status(), 409, "setup after an account exists");
+    await late.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    assert.equal(await late.getByText("Account created. Sign in.", { exact: true }).count(), 0,
+        "a 409 answer showed the account-created notice");
+    await late.close();
+    console.log("Setup after an account exists answers 409 and shows Sign in");
 
     await page.getByLabel("Username", { exact: true }).fill(username);
     await page.getByLabel("Password", { exact: true }).fill(password);
