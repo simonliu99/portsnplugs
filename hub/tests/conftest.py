@@ -15,11 +15,12 @@ def pytest_runtest_makereport(
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     # Reports carry setup codes only as [redacted]; a code printed in a phase fails it.
     report = yield
+    phase = str(report.when)
     printed = False
     sections: list[tuple[str, str]] = []
     for name, content in report.sections:
         if CODE.search(content):
-            printed = printed or name.endswith(report.when)
+            printed = printed or name.endswith(phase)
             content = CODE.sub(REDACTED, content)
         sections.append((name, content))
     report.sections = sections
