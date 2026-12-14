@@ -14,7 +14,7 @@ If an existing package with the same name denies the workflow token, the owner c
 
 Each publish from `master` pushes a full commit SHA tag. A publish advances `edge` when its commit matches the upstream `master` tip at the channel check. A stable version publish pushes its literal `vX.Y.Z` tag and advances `latest` when that tag is the highest stable upstream tag in Git version order. To run a specific build, change `image` in your copy of the Compose file to its published reference, such as `ghcr.io/simonliu99/portsnplugs:v1.2.3`.
 
-Start with a new, empty data folder: the named volume Compose creates, or an empty dataset on TrueNAS. The hub does not check a folder that already holds a database it did not create.
+Start with a new, empty data folder: the named volume Compose creates. The hub does not check a folder that already holds a database it did not create.
 
 Run these commands from a checkout, or change `deploy/compose.yaml` to the path of your copy of that file.
 
@@ -29,37 +29,34 @@ The hub publishes port 8443 on every host interface. On first start it creates t
 
 ## Open the page
 
-Open `https://<host>:8443`, where `<host>` is the name or address of the machine running the container. The browser warns that it does not trust the generated certificate. Accept a certificate exception for this site in the browser. Do not install the generated certificate as a trusted certificate authority. For a page that opens without an exception, use a certificate issued for the access name, as described in [Certificate](#certificate). The inventory is empty under the site name `Site`, and the page header reads `Site · Revision 0`. Sign-in needs the account from the next step.
+Open `https://<host>:8443`, where `<host>` is the name or address of the machine running the container. The browser warns that it does not trust the generated certificate. Accept a certificate exception for this site in the browser. Do not install the generated certificate as a trusted certificate authority. For a page that opens without an exception, use a certificate issued for the access name, as described in [Certificate](#certificate). The inventory is empty under the site name `Site`, and the page header reads `Site · Revision 0`. Until the first account exists, the page shows Setup instead of sign-in.
 
 ## Create the first account
 
-Create an `editor` account with the hub CLI in the running container.
+Until the first account exists, each start prints a new setup code to the container log. Read the newest code:
+
+```sh
+hub_compose logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1
+```
+
+The command prints one line that starts with the words Setup code, then the code. On the Setup page, enter only the code, a username, and a password of 12 to 1024 characters. Setup creates an `editor` account, then shows sign-in. Only the newest code works. Once any account exists, the hub prints no code and the Setup page is closed.
+
+Create further accounts with the hub CLI in the running container. An account created with the CLI before web setup closes the Setup page. After web setup, the CLI still adds accounts.
 
 ```sh
 hub_cli() { hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json "$@"; }
 hub_cli accounts create admin --role editor --operator setup
 ```
 
-Enter the password twice at the prompts, then sign in on the page. `--operator` names the person running the command in the audit log. Create further accounts with the same command, another username, and `--role viewer` or `--role editor`.
+Enter the password twice at the prompts. `--operator` names the person running the command in the audit log. Use another username for each account, and `--role viewer` or `--role editor`.
 
 ## Fill the inventory
 
 Sign in as an editor. Use Networking for switches, Power for PDUs and UPSs, and Nodes for hosts. For each physical link, select both endpoints, confirm the cable or feed, and enter an evidence note. Leave unverified links unmapped. Audit shows the recorded changes and supports asset and actor filters.
 
-## TrueNAS
-
-In TrueNAS Apps, choose Discover, then Install via YAML. Name the app `portsnplugs` and paste `deploy/compose.yaml` unchanged. If you replace the named volume with a host-path dataset, the dataset must be empty and owned by UID 10001.
-
-Create accounts through the app's container from a TrueNAS shell.
-
-```sh
-CONTAINER=$(sudo docker ps --quiet --filter name=portsnplugs)
-sudo docker exec -it "$CONTAINER" python -m hub.cli --site /app/fixtures/generic/site.json accounts create admin --role editor --operator setup
-```
-
 ## Address
 
-With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page.
+With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page, or the Setup page before the first account exists. Setup needs the newest code from the container log.
 
 To accept one name only, uncomment `PORTSNPLUGS_ORIGIN` in the Compose file and set it to the exact HTTPS address the browser uses, such as `https://inventory.example.net:8443`. The hub then refuses requests for any other Host. It refuses to start with an `http` origin.
 
@@ -117,26 +114,3 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 ## Removed staff profile
 
 The staff Unix socket and SSH-forward profile is removed. It has no upgrade path; start a new install with this guide.
-
-## Owner qualification
-
-The owner runs these checks on the image published from the release's merge and records each result. Live adapter qualification follows separately.
-
-### OK1 TrueNAS install
-
-**Open.** Step: in TrueNAS Apps, choose Discover, then Install via YAML, name the app `portsnplugs`, and paste `deploy/compose.yaml` unchanged. Observation: Apps, Installed shows `portsnplugs` as Running.
-
-### OK2 Certificate acceptance and sign-in
-
-**Open.** Step: in one browser, open `https://<nas>:8443`, accept a certificate exception for this site, and sign in with an account created by the [account command](#truenas). Observation: the header reads `Site · Revision 0`. Record the browser, its version, and pass or fail.
-
-### OK3 Fixed-address refusal from another device
-
-**Open.** Run this only with `PORTSNPLUGS_ORIGIN` set to a hostname and the deployment healthy. Set `NAS_IP` to the NAS address, then run on another device:
-
-```sh
-: "${NAS_IP:?Set NAS_IP to the NAS address}"
-curl -sk -o /dev/null -w '%{http_code}\n' "https://$NAS_IP:8443/readyz"
-```
-
-The check passes when it prints `400`.

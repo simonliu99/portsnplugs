@@ -73,6 +73,16 @@ class Bootstrap(BaseModel):
     csrf_token: str
 
 
+class SetupStatus(BaseModel):
+    required: bool
+
+
+class SetupRequest(StrictModel):
+    setup_code: Annotated[str, Field(max_length=64, repr=False)]
+    username: Annotated[str, Field(max_length=64, repr=False)]
+    password: Annotated[str, Field(max_length=1024, repr=False)]
+
+
 class SessionView(Bootstrap):
     username: str
     role: Role

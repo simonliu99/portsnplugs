@@ -15,6 +15,7 @@ from hub.api.inventory import inventory_router
 from hub.api.read import Catalog, read_router
 from hub.audit.write import host_actor
 from hub.auth.http import AuthHTTP, canonical_origin
+from hub.auth.setup import Announce, Setup, print_line, setup_router
 from hub.auth.store import Store
 from hub.db import connect, open_site, transaction
 from hub.demo import FixtureVolume, fixture_open
@@ -36,6 +37,7 @@ def create_app(
     clock: Clock = utc_now,
     transport: Transport = packaged_transport,
     schedule: bool = True,
+    announce: Announce = print_line,
 ) -> FastAPI:
     database = database or Path(os.environ.get("PORTSNPLUGS_DATABASE", "/data/inventory.db"))
     profile = fixture if fixture is not None else os.environ.get("PORTSNPLUGS_FIXTURE", "")
@@ -75,6 +77,7 @@ def create_app(
 
     store = Store(database, clock, verify_volume)
     auth = AuthHTTP(store, browser_origin)
+    setup = Setup(store, announce=announce)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -89,6 +92,7 @@ def create_app(
                 reconcile(conn, live.site, host_actor("hub-startup"), clock())
             volume = live
             store.prepare()
+            setup.arm()
             yield
             return
         if fixture is None:
@@ -99,6 +103,7 @@ def create_app(
                 raise ValueError("Runtime requires the exact packaged synthetic settings")
         volume = fixture_open(database, profile)
         store.prepare()
+        setup.arm()
         refresh = Refresh(database, volume, clock=clock, transport=transport)
         task = asyncio.create_task(refresh.run()) if schedule else None
         try:
@@ -114,8 +119,10 @@ def create_app(
         docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False,
         max_body_size=16_384,
     )
+    app.state.setup = setup
     app.middleware("http")(auth.guard)
     app.include_router(auth.router())
+    app.include_router(setup_router(auth, setup))
 
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(auth.api_read, scope="function")])
     api.include_router(read_router(auth, catalog, clock))

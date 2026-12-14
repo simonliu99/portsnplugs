@@ -162,7 +162,7 @@ with open("/data/inventory.db", "rb") as db:
     created=$(docker inspect --format '{{.Created}}' "$subject")
     docker start "$subject" >/dev/null
     outcome=$(python3 deploy/tests/container-outcome.py "$subject" "$created")
-    docker logs "$subject" > "$artifact/site-mismatch.log" 2>&1
+    docker logs "$subject" 2>&1 | redact_codes > "$artifact/site-mismatch.log"
     if [[ "$outcome" != 1 && "$outcome" != 3 ]] || ! grep -Fq 'Database site or profile does not match settings' "$artifact/site-mismatch.log"; then
         printf 'Expected cross-site volume refusal, got %s\n' "$outcome" >&2
         cat "$artifact/site-mismatch.log" >&2

@@ -24,7 +24,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container authenticated-profiles recovery export live portability docs-smoke) ;;
+    '') steps=(checkout python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
@@ -37,6 +37,8 @@ case "$focus" in
     inventory-export) steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
         steps=(checkout python-env python-deps hub-tests) ;;
+    setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
+        steps=(checkout python-env python-deps hub-tests) ;;
     live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
         steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
@@ -44,7 +46,8 @@ case "$focus" in
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-focus|browser-narrow)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
-    container-start) steps=(checkout web-deps image browser-install container) ;;
+    container-start|container-setup) steps=(checkout web-deps image browser-install container) ;;
+    deploy) steps=(checkout web-deps image browser-install deploy) ;;
     container-tls|container-address|container-mode) steps=(checkout image container) ;;
     profile-demo) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
     recovery-demo) steps=(checkout image recovery) ;;
@@ -67,10 +70,41 @@ project="pn-$(basename "$run" | tr -cd 'a-z0-9' | cut -c1-25)-$$"
 image="portsnplugs:$project"
 container=
 completed=0
+# The deploy step's exact Compose project; any resource left in it fails the run.
+deploy_fallback() {
+    local label="label=com.docker.compose.project=$project-deploy" kind id listing found=0 left=0 failed=0
+    for kind in container volume network; do
+        if [[ "$kind" == container ]]; then
+            listing=$(timeout -k 5 30 docker container ls --all --quiet --filter "$label") || failed=1
+        else
+            listing=$(timeout -k 5 30 docker "$kind" ls --quiet --filter "$label") || failed=1
+        fi
+        for id in $listing; do
+            found=$((found + 1))
+            if [[ "$kind" == container ]]; then
+                timeout -k 5 30 docker container rm --force "$id" >/dev/null || failed=1
+            else
+                timeout -k 5 30 docker "$kind" rm "$id" >/dev/null || failed=1
+            fi
+        done
+    done
+    for kind in container volume network; do
+        if [[ "$kind" == container ]]; then
+            listing=$(timeout -k 5 30 docker container ls --all --quiet --filter "$label") || failed=1
+        else
+            listing=$(timeout -k 5 30 docker "$kind" ls --quiet --filter "$label") || failed=1
+        fi
+        for id in $listing; do left=$((left + 1)); done
+    done
+    printf 'deploy fallback: %s found, %s left for %s-deploy\n' "$found" "$left" "$project" | tee -a "$summary"
+    (( found == 0 && left == 0 && failed == 0 ))
+}
+
 cleanup() {
     rc=$?
     trap - EXIT
     if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || rc=1; fi
+    if [[ " ${steps[*]} " == *" deploy "* ]]; then deploy_fallback || rc=1; fi
     if [[ -e "$run/image-id" ]]; then
         docker image rm "$image" >/dev/null || rc=1
         local images
@@ -167,6 +201,13 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_serve.py::test_launcher_passes_existing_database
                            hub/tests/test_serve.py::test_launcher_refuses_marker_only) ;;
                 generic-site) tests=(hub/tests/test_generic_site.py) ;;
+                setup-first) tests=(hub/tests/test_setup.py::test_setup_creates_first_editor_once) ;;
+                setup-code) tests=(hub/tests/test_setup.py::test_wrong_code_refused_before_hashing hub/tests/test_setup.py::test_valid_code_with_invalid_account_keeps_setup_armed) ;;
+                setup-closed) tests=(hub/tests/test_setup.py::test_setup_closed_when_any_account_exists) ;;
+                setup-occupied) tests=(hub/tests/test_setup.py::test_cli_account_after_arming_closes_setup) ;;
+                setup-race) tests=(hub/tests/test_setup.py::test_setup_race) ;;
+                setup-rotate) tests=(hub/tests/test_setup.py::test_restart_rotates_code) ;;
+                setup-site) tests=(hub/tests/test_setup.py::test_setup_fault_then_retry) ;;
                 read-navigation) tests=(hub/tests/test_read_api.py::test_read_round_trip) ;;
                 refresh-attribution|refresh-metric-identity|refresh-identity-history) tests=(hub/tests/test_refresh.py::test_identity_mismatch_keeps_verified_reading) ;;
                 refresh-age) tests=(hub/tests/test_refresh.py::test_observation_time_quality) ;;
@@ -228,6 +269,8 @@ for phase in "${steps[@]}"; do
                 restore-legacy) tests=(hub/tests/test_backup.py::test_restore_scrubs_v2_account_and_session) ;;
                 restore-wal) tests=(hub/tests/test_backup.py::test_online_scrub_and_restore) ;;
             esac
+            # Focused setup cases list each parameter, so a run shows which cases ran.
+            if [[ "$focus" == setup-* ]]; then verbosity=-v; fi
             check "$phase" 180 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
         browser-install) step "$phase" 300 web/node_modules/.bin/playwright install chromium --only-shell ;;
         browser)
@@ -253,6 +296,18 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" ;;
             esac ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;
+        deploy)
+            check "$phase" 240 deploy/tests/deploy.sh "$image" "$run" "$project"
+            deploy_fallback || failures=1
+            # Only a case that reached up checks the port; a preflight refusal leaves the holder alone.
+            if [[ -e "$run/deploy-started" ]]; then
+                if python3 deploy/tests/deploy-port.py check --wait 20 > /dev/null; then
+                    printf 'port 8443: free\n' | tee -a "$summary"
+                else
+                    printf 'port 8443: still in use after the deploy step\n' | tee -a "$summary"
+                    failures=1
+                fi
+            fi ;;
         container)
             if [[ "$focus" == container-* ]]; then
                 check "$phase" 300 deploy/tests/container.sh "$image" "$run" "$project" "${focus#container-}"

@@ -9,13 +9,14 @@ case_name=${4:-}
 generic_site=/app/fixtures/generic/site.json
 
 if [[ -z "$case_name" ]]; then
-    for case_name in start tls address mode; do
+    for case_name in start tls address mode setup; do
         "$0" "$image" "$run" "$base_project" "$case_name"
     done
-    echo '4 cases passed: generic HTTPS start and sign-in, verified and mounted certificates, address modes, packaged site mode'
+    echo '5 cases passed: generic HTTPS start and sign-in, verified and mounted certificates, address modes, packaged site mode, web setup'
     exit
 fi
-[[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ]]
+[[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
+   "$case_name" == setup ]] || { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
 
 source deploy/tests/support.sh
 configure_test container "$image" "$run/container-$case_name" "$base_project-container-$case_name"
@@ -245,11 +246,133 @@ elif [[ "$case_name" == address ]]; then
     done
     expect_status 403 POST /auth/login "Host=a.test:$PORTSNPLUGS_PORT" "Origin=https://b.test:$PORTSNPLUGS_PORT"
     "${compose[@]}" down --volumes
+    # A16: a fixed origin refuses every other Host, loopback addresses included. Status and body, in order.
+    PORTSNPLUGS_ORIGIN=https://portsnplugs.localhost:8443
+    start_hub
+    expect_response() {
+        local status=$1 body=$2 host=$3 actual
+        actual=$("${probe[@]}" response "$PORTSNPLUGS_PORT" GET /readyz "Host=$host")
+        if ! python3 -c '
+import json
+import sys
+
+status, _, body = sys.argv[1].partition(" ")
+try:
+    matched = status == sys.argv[2] and json.loads(body) == json.loads(sys.argv[3])
+except ValueError:
+    matched = False
+raise SystemExit(0 if matched else 1)
+' "$actual" "$status" "$body"; then
+            printf 'address: expected %s %s for Host %s, got %s\n' "$status" "$body" "$host" "$actual" >&2
+            return 1
+        fi
+        printf 'HTTP %s for Host %s\n' "$actual" "$host"
+    }
+    expect_response 200 '{"status":"ready"}' portsnplugs.localhost:8443
+    expect_response 400 '{"detail":"Invalid Host"}' 127.0.0.1:8443
+    expect_response 400 '{"detail":"Invalid Host"}' other.localhost:8443
+    "${compose[@]}" down --volumes
     PORTSNPLUGS_ORIGIN=$configured
     start_hub
     expect_status 200 GET /readyz "Host=portsnplugs.localhost:$PORTSNPLUGS_PORT"
     expect_status 400 GET /readyz "Host=a.test:$PORTSNPLUGS_PORT"
-    result='1 case passed: any-Host reads and Origin binding without an origin, configured origin refuses other hosts'
+    result='1 case passed: any-Host reads and Origin binding without an origin, fixed origin refuses loopback and other hosts, configured origin refuses other hosts'
+elif [[ "$case_name" == setup ]]; then
+    # A2h: web setup on the generic site with the origin unset. Codes stay in shell variables and reach the
+    # helper and the scanner only on stdin. The project is torn down without dumping the hub log.
+    capture=
+    cleanup_setup() {
+        local status=$?
+        if [[ -n "$capture" ]]; then rm -rf "$capture" || status=1; fi
+        if (( status != 0 )); then result=; fi
+        cleanup_test --skip-logs
+    }
+    trap cleanup_setup EXIT
+    browser_origin=$PORTSNPLUGS_ORIGIN
+    PORTSNPLUGS_ORIGIN=
+    codes_logged() {
+        "${compose[@]}" logs --no-log-prefix hub | awk '/^Setup code: /{count++} END{print count + 0}'
+    }
+    # The guide's pipeline for the newest code.
+    newest_code() {
+        local line
+        line=$("${compose[@]}" logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1)
+        printf '%s' "${line#Setup code: }"
+    }
+    start_hub
+    [[ "$(codes_logged)" == 1 ]] || { echo 'setup: expected one Setup code line after the first start' >&2; exit 1; }
+    older=$(newest_code)
+    "${compose[@]}" restart --timeout 10 hub
+    start_hub
+    [[ "$(codes_logged)" == 2 ]] || { echo 'setup: expected two Setup code lines after a restart' >&2; exit 1; }
+    newest=$(newest_code)
+    if [[ "$older" == "$newest" ]]; then
+        echo 'setup: the restart announced the same code' >&2
+        exit 1
+    fi
+    echo 'setup codes: one line after the first start, two different lines after a restart'
+    mkdir "$artifact/browser"
+    # As run_browser_test, without Playwright debug output, which would bypass the helper's redaction.
+    helper=(env -u DEBUG -u DEBUG_FILE -u PWDEBUG node deploy/tests/setup-browser.cjs --run "$browser_origin" "$artifact/browser")
+    if [[ "$(uname -s)" == Darwin ]]; then helper=(caffeinate -d -i "${helper[@]}"); fi
+    printf '%s\n%s\n' "$older" "$newest" | "${helper[@]}"
+
+    # Once an account exists, a restart arms nothing.
+    "${compose[@]}" restart --timeout 10 hub
+    start_hub
+    [[ "$(codes_logged)" == 2 ]] || { echo 'setup: a restart after setup printed a code' >&2; exit 1; }
+    python3 - "$PORTSNPLUGS_PORT" <<'PY'
+import http.client
+import json
+import ssl
+import sys
+
+connection = http.client.HTTPSConnection("127.0.0.1", int(sys.argv[1]), timeout=10,
+                                         context=ssl._create_unverified_context())
+connection.request("GET", "/auth/setup")
+response = connection.getresponse()
+body = json.loads(response.read())
+if (response.status, body) != (200, {"required": False}):
+    raise SystemExit(f"setup status after restart: {response.status} {body}")
+print("restart after setup: no new Setup code line, setup status required false")
+PY
+
+    # A2j: the failure paths redact codes. Capture the cleanup log dump and a failing helper's error in an
+    # isolated directory, scan before asserting the markers, and report only counts and fixed messages.
+    capture=$(mktemp -d "$artifact/capture.XXXXXX")
+    cleanup_status=0
+    ( trap cleanup_test EXIT; exit 7 ) > "$capture/cleanup.out" 2> "$capture/cleanup.err" || cleanup_status=$?
+    helper_status=0
+    printf '%s\n' "$newest" | node deploy/tests/setup-browser.cjs --inject-error \
+        > "$capture/helper.out" 2> "$capture/helper.err" || helper_status=$?
+    scan() {
+        printf '%s\n%s\n' "$older" "$newest" | python3 deploy/tests/scan-codes.py "$@"
+    }
+    aggregate_status=0
+    aggregate=$(scan "$artifact" "$capture" "$run/container.log") || aggregate_status=$?
+    cleanup_scan_status=0
+    cleanup_scan=$(scan "$capture/cleanup.err") || cleanup_scan_status=$?
+    helper_scan_status=0
+    helper_scan=$(scan "$capture/helper.err") || helper_scan_status=$?
+    printf 'aggregate scan exit %s: %s\n' "$aggregate_status" "$aggregate"
+    printf 'cleanup.err scan exit %s: %s\n' "$cleanup_scan_status" "$cleanup_scan"
+    printf 'helper.err scan exit %s: %s\n' "$helper_scan_status" "$helper_scan"
+    failed=0
+    expect() {
+        if "${@:2}"; then printf 'redaction control: %s\n' "$1"; else printf 'redaction control failed: %s\n' "$1" >&2; failed=1; fi
+    }
+    expect 'cleanup path exited 7' test "$cleanup_status" = 7
+    expect 'injected helper error exited 3' test "$helper_status" = 3
+    expect 'cleanup path dumped the hub log' grep -Fq 'Application startup complete' "$capture/cleanup.err"
+    expect 'cleanup dump shows Setup code: [redacted]' grep -Fq 'Setup code: [redacted]' "$capture/cleanup.err"
+    expect 'helper error shows injected setup failure [redacted]' \
+        grep -Fq 'injected setup failure [redacted]' "$capture/helper.err"
+    expect 'aggregate scan clean' test "$aggregate_status" = 0
+    expect 'cleanup.err scan clean' test "$cleanup_scan_status" = 0
+    expect 'helper.err scan clean' test "$helper_scan_status" = 0
+    # Bash 3.2 does not apply set -e to a false (( )) or [[ ]], so each check exits explicitly.
+    (( failed == 0 )) || exit 1
+    result='1 case passed: web setup with the newest log code, rotation, retry after a failure, closed after setup, redacted failure paths'
 else
     # A11: a restrictive source mode for the generic site still yields a readable 0644 file.
     revision=$(git rev-parse HEAD)
