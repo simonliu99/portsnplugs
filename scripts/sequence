@@ -37,6 +37,8 @@ case "$focus" in
     inventory-export) steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
         steps=(checkout python-env python-deps hub-tests) ;;
+    setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
+        steps=(checkout python-env python-deps hub-tests) ;;
     live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
         steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
@@ -44,7 +46,7 @@ case "$focus" in
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-focus|browser-narrow)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
-    container-start) steps=(checkout web-deps image browser-install container) ;;
+    container-start|container-setup) steps=(checkout web-deps image browser-install container) ;;
     container-tls|container-address|container-mode) steps=(checkout image container) ;;
     profile-demo) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
     recovery-demo) steps=(checkout image recovery) ;;
@@ -167,6 +169,13 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_serve.py::test_launcher_passes_existing_database
                            hub/tests/test_serve.py::test_launcher_refuses_marker_only) ;;
                 generic-site) tests=(hub/tests/test_generic_site.py) ;;
+                setup-first) tests=(hub/tests/test_setup.py::test_setup_creates_first_editor_once) ;;
+                setup-code) tests=(hub/tests/test_setup.py::test_wrong_code_refused_before_hashing) ;;
+                setup-closed) tests=(hub/tests/test_setup.py::test_setup_closed_when_any_account_exists) ;;
+                setup-occupied) tests=(hub/tests/test_setup.py::test_cli_account_after_arming_closes_setup) ;;
+                setup-race) tests=(hub/tests/test_setup.py::test_setup_race) ;;
+                setup-rotate) tests=(hub/tests/test_setup.py::test_restart_rotates_code) ;;
+                setup-site) tests=(hub/tests/test_setup.py::test_setup_fault_then_retry) ;;
                 read-navigation) tests=(hub/tests/test_read_api.py::test_read_round_trip) ;;
                 refresh-attribution|refresh-metric-identity|refresh-identity-history) tests=(hub/tests/test_refresh.py::test_identity_mismatch_keeps_verified_reading) ;;
                 refresh-age) tests=(hub/tests/test_refresh.py::test_observation_time_quality) ;;
@@ -228,6 +237,8 @@ for phase in "${steps[@]}"; do
                 restore-legacy) tests=(hub/tests/test_backup.py::test_restore_scrubs_v2_account_and_session) ;;
                 restore-wal) tests=(hub/tests/test_backup.py::test_online_scrub_and_restore) ;;
             esac
+            # Focused setup cases list each parameter, so a run shows which cases ran.
+            if [[ "$focus" == setup-* ]]; then verbosity=-v; fi
             check "$phase" 180 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
         browser-install) step "$phase" 300 web/node_modules/.bin/playwright install chromium --only-shell ;;
         browser)

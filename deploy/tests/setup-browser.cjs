@@ -1,0 +1,164 @@
+// Drives first-run web setup in Chromium. Reads the older and newest setup codes from stdin and never
+// writes a code: every caught error passes through redact() before it reaches stdout or stderr.
+const assert = require("node:assert/strict");
+const { randomBytes } = require("node:crypto");
+const { newPage, request, withBrowser } = require("./browser-session.cjs");
+
+const CODE = /[0-9a-f]{4}(?:-[0-9a-f]{4}){7}/g;
+const INVALID = "The setup code is not valid. Use the newest code in the container log.";
+const UNAVAILABLE = "Setup is unavailable. Try again.";
+
+function redact(text) {
+    return String(text).replace(CODE, "[redacted]");
+}
+
+async function readCodes() {
+    let input = "";
+    for await (const chunk of process.stdin) input += chunk;
+    const codes = input.split("\n").filter(Boolean);
+    assert.ok(codes.length >= 1 && codes.every((code) => /^[0-9a-f]{4}(?:-[0-9a-f]{4}){7}$/.test(code)),
+        "expected setup codes on stdin");
+    return codes;
+}
+
+function nearMiss(code) {
+    return (code[0] === "0" ? "1" : "0") + code.slice(1);
+}
+
+// Each setup POST must follow its own bootstrap GET and send that response's token.
+function recordSubmissions(page) {
+    const events = [];
+    page.on("response", (response) => {
+        const url = new URL(response.url());
+        if (response.request().method() === "GET" && url.pathname === "/auth/bootstrap") {
+            const token = response.json().then((body) => body.csrf_token, () => null);
+            events.push({ kind: "bootstrap", token });
+        }
+    });
+    page.on("request", (request) => {
+        if (request.method() === "POST" && new URL(request.url()).pathname === "/auth/setup") {
+            events.push({ kind: "setup", token: request.headers()["x-csrf-token"] });
+        }
+    });
+    return async function verify(expected) {
+        let fresh;
+        let submission = 0;
+        for (const event of events) {
+            if (event.kind === "bootstrap") {
+                fresh = event;
+                continue;
+            }
+            submission += 1;
+            if (fresh === undefined) throw new Error(`expected a fresh bootstrap before setup submission ${submission}`);
+            if (await fresh.token !== event.token) {
+                throw new Error(`setup submission ${submission} did not send its bootstrap token`);
+            }
+            fresh = undefined;
+            if (submission === expected) break;
+        }
+        assert.equal(submission, expected, "setup submission count");
+    };
+}
+
+async function siteMeta(page) {
+    const meta = page.getByText(/^.+ · Revision [0-9]+$/).first();
+    await meta.waitFor();
+    return meta.textContent();
+}
+
+async function check(browser, origin, [older, newest]) {
+    const username = `editor-${randomBytes(6).toString("hex")}`;
+    const password = randomBytes(18).toString("hex");
+    const page = await newPage(browser);
+    page.setDefaultTimeout(10_000);
+    page.setDefaultNavigationTimeout(10_000);
+    const ready = await page.goto(`${origin}/readyz`);
+    assert.equal(ready.status(), 200);
+
+    // A restart replaced the older code.
+    const boot = await request(page, "/auth/bootstrap");
+    const stale = await request(page, "/auth/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": boot.body.csrf_token },
+        body: { setup_code: older, username, password },
+    });
+    assert.deepEqual([stale.status, stale.body.detail], [403, "Invalid setup code"], "older code after restart");
+    console.log("Older setup code refused after restart: 403 Invalid setup code");
+
+    const verify = recordSubmissions(page);
+    await page.goto(`${origin}/networking`);
+    await page.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
+    const fields = {
+        code: page.getByLabel("Setup code", { exact: true }),
+        username: page.getByLabel("Username", { exact: true }),
+        password: page.getByLabel("Password", { exact: true }),
+        confirm: page.getByLabel("Confirm password", { exact: true }),
+    };
+    const submit = page.getByRole("button", { name: "Create account", exact: true });
+
+    // Submission 1: a wrong code.
+    await fields.code.fill(nearMiss(newest));
+    await fields.username.fill(username);
+    await fields.password.fill(password);
+    await fields.confirm.fill(password);
+    await submit.click();
+    await page.getByText(INVALID, { exact: true }).waitFor();
+    console.log("Wrong setup code shows the invalid-code notice");
+
+    // Submission 2: the valid code, answered 503 before it reaches the hub.
+    await page.route("**/auth/setup", (route) => route.request().method() === "POST"
+        ? route.fulfill({ status: 503, contentType: "application/json", body: '{"detail":"Setup is unavailable"}' })
+        : route.continue());
+    await fields.code.fill(newest);
+    await submit.click();
+    await page.getByText(UNAVAILABLE, { exact: true }).waitFor();
+    assert.ok(await submit.isEnabled(), "the setup form is not enabled after a failure");
+    const kept = await fields.code.inputValue() === newest && await fields.username.inputValue() === username
+        && await fields.password.inputValue() === password && await fields.confirm.inputValue() === password;
+    assert.ok(kept, "the setup form lost its values after a failure");
+    const status = await request(page, "/auth/setup");
+    assert.deepEqual([status.status, status.body], [200, { required: true }], "setup status after a failed submission");
+    await page.unroute("**/auth/setup");
+    console.log("Unavailable setup keeps the form, its values and the setup code armed");
+
+    // Submission 3: the same values again.
+    await submit.click();
+    await page.getByText("Account created. Sign in.", { exact: true }).waitFor();
+    await verify(3);
+    console.log("Each of 3 setup submissions sent the token of its own fresh bootstrap");
+
+    await page.getByLabel("Username", { exact: true }).fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByText(`${username} · editor`, { exact: true }).waitFor();
+    assert.equal(await siteMeta(page), "Site · Revision 0");
+    const session = await request(page, "/auth/session");
+    const inventory = await request(page, "/api/v1/inventory");
+    const created = await request(page, "/api/v1/inventory/assets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": session.body.csrf_token, "If-Match": inventory.etag },
+        body: { kind: "ups", name: "Rack UPS" },
+    });
+    assert.equal(created.status, 201);
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    console.log("Setup editor signed in on Site · Revision 0, created a UPS and signed out");
+}
+
+async function main() {
+    const [mode, origin, artifact] = process.argv.slice(2);
+    const codes = await readCodes();
+    if (mode === "--inject-error") {
+        const error = new Error(`injected setup failure ${codes.at(-1)}`);
+        error.injected = true;
+        throw error;
+    }
+    assert.equal(mode, "--run");
+    assert.equal(codes.length, 2, "expected the older and newest setup codes");
+    await withBrowser(artifact, (browser) => check(browser, origin, codes));
+}
+
+main().catch((error) => {
+    console.error(redact(error && error.stack ? error.stack : error));
+    process.exitCode = error && error.injected ? 3 : 1;
+});

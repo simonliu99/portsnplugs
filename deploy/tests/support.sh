@@ -28,11 +28,16 @@ configure_test() {
     trap 'exit 124' ALRM
 }
 
+# Replace every setup code token. Every hub log a check writes passes through this filter.
+redact_codes() {
+    sed -E 's/[0-9a-f]{4}(-[0-9a-f]{4}){7}/[redacted]/g'
+}
+
 cleanup_test() {
     local status=$? remaining id kind
     trap - EXIT
     if (( status != 0 )) && [[ ${1:-} != --skip-logs ]]; then
-        "${compose[@]}" logs --no-color >&2 || status=1
+        "${compose[@]}" logs --no-color 2>&1 | redact_codes >&2 || status=1
     fi
     remaining=$(docker container ls --all --quiet --filter "label=portsnplugs.test=$project") || status=1
     while IFS= read -r id; do
@@ -96,7 +101,7 @@ startup_case() {
     created=$(docker inspect --format '{{.Created}}' "$subject")
     docker start "$subject" >/dev/null
     outcome=$(python3 deploy/tests/container-outcome.py "$subject" "$created")
-    docker logs "$subject" > "$artifact/startup-$name.log" 2>&1
+    docker logs "$subject" 2>&1 | redact_codes > "$artifact/startup-$name.log"
     case "$expectation:$outcome" in
         ready:ready) docker rm --force "$subject" >/dev/null ;;
         refused:1|refused:3|exit-1:1)
