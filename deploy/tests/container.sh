@@ -123,6 +123,29 @@ print("generated pair 0700/0600 owned by 10001; generic site mode 644")
 '
     "${compose[@]}" exec -T hub cat /data/tls/cert.pem > "$artifact/cert.pem"
     "${probe[@]}" der-equal "$PORTSNPLUGS_PORT" "$artifact/cert.pem"
+    # The served certificate is an end-entity server certificate, read with the image's OpenSSL.
+    "${compose[@]}" exec -T hub openssl x509 -noout -ext basicConstraints,extendedKeyUsage \
+        < "$artifact/cert.pem" > "$artifact/profile.txt"
+    python3 -c '
+import re
+import sys
+
+text = open(sys.argv[1], encoding="ascii").read()
+
+
+def extension(name):
+    match = re.search(rf"^X509v3 {name}:( critical)?[ \t]*\n[ \t]+(\S.*?)[ \t]*$", text, re.M)
+    if match is None:
+        return "absent"
+    return ("critical " if match[1] else "") + match[2]
+
+
+constraints, usage = extension("Basic Constraints"), extension("Extended Key Usage")
+if (constraints, usage) != ("critical CA:FALSE", "TLS Web Server Authentication"):
+    raise SystemExit("certificate profile: expected critical CA:FALSE and TLS Web Server Authentication, "
+                     f"observed basicConstraints {constraints!r} and extendedKeyUsage {usage!r}")
+print(f"certificate profile: basicConstraints {constraints}, extendedKeyUsage {usage}")
+' "$artifact/profile.txt"
     "${probe[@]}" plain "$PORTSNPLUGS_PORT"
     before=$("${probe[@]}" fingerprint "$PORTSNPLUGS_PORT")
     "${compose[@]}" restart --timeout 10 hub
