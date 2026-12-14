@@ -155,11 +155,13 @@ def test_cli_export_round_trip(tmp_path: Path, fixture: str) -> None:
         assert result.returncode == 0, result.stderr
         assert stat.S_IMODE(output.stat().st_mode) == 0o600
         raw = output.read_bytes()
+        document = yaml.safe_load(raw)
+        assert document["schema_version"] == 1
         for canary in canaries:
             assert canary not in raw, "Source-only data appeared in the exported bytes"
         assert raw.count(verifier.username.encode()) == 1
         parsed = seed.parse_seed(raw)
-        assert parsed.sources == () and yaml.safe_load(raw)["sources"] == []
+        assert parsed.sources == () and document["sources"] == []
         assert next(link.verification.verifier for link in parsed.links if link.id == manual) == verifier.username
         assert retired_asset not in {asset.id for asset in parsed.assets}
         assert ended not in {link.id for link in parsed.links}

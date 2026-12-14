@@ -102,8 +102,8 @@ def test_web_import_checks_editor_before_receiving(tmp_path: Path) -> None:
             (anon, signed, 401), (reader, viewing, 403), (admin, {**signed, "X-CSRF-Token": "wrong"}, 403),
         ):
             response, received = asyncio.run(streamed_upload(client, headers, chunks))
-            assert response.status_code == expected, response.text
             assert received == []
+            assert response.status_code == expected, response.text
         response, received = asyncio.run(streamed_upload(admin, signed, chunks))
         assert response.status_code == 413, response.text
         assert received == [MAX_BYTES, 1]
@@ -143,7 +143,7 @@ def test_web_format_rejects_invalid_input(tmp_path: Path, monkeypatch: pytest.Mo
     }
     for case, fields in (
         ("version", {"schema_version": 1}), ("noninteger version", {"schema_version": 2.0}),
-        ("empty", {"assets": []}), ("configuration", {"sources": []}), ("credential", {"accounts": []}),
+        ("empty", {"assets": [], "links": []}), ("configuration", {"sources": []}), ("credential", {"accounts": []}),
     ):
         bad_files[case] = encode({**web_fixture(), **fields})
 
@@ -157,9 +157,10 @@ def test_web_format_rejects_invalid_input(tmp_path: Path, monkeypatch: pytest.Mo
         link = data["links"][0]
         match case:
             case "duplicate asset":
-                data["assets"].append(switch)
+                ups = next(asset for asset in data["assets"] if asset["kind"] == "ups")
+                data["assets"].append(ups)
             case "duplicate component":
-                switch["lags"][0]["id"] = "p1"
+                switch["ports"].append(switch["ports"][0])
             case "duplicate member":
                 switch["lags"][0]["members"].append("p1")
             case "shared member":
