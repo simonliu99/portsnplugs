@@ -123,7 +123,7 @@ def test_v4_database_upgrades_with_empty_reader_sources(tmp_path: Path) -> None:
         ) VALUES (?, ?, 'nut', '192.0.2.10', 3493, '{"ups_name":"ups"}', 60, 5, 300)
     """
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 5
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 6
         assert conn.execute("SELECT count(*) FROM reader_sources").fetchone()[0] == 0
         assert [tuple(row) for row in conn.execute(bindings)] == prior
         conn.execute(insert, ("rs-000000000001", "standby"))

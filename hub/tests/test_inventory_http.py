@@ -59,7 +59,7 @@ def test_mounted_inventory_write_matrix(tmp_path: Path) -> None:
         assert isinstance(admin.app, FastAPI)
         assert {
             route for route in mounted_api(admin.app, {"POST", "PUT", "PATCH", "DELETE"})
-            if route[1].startswith(INVENTORY + "/")
+            if route[1].startswith(INVENTORY + "/") or route[1] == "/api/v1/site"
         } == {
             (method, INVENTORY + pattern) for method, pattern, *_ in cases
         } | {("PATCH", "/api/v1/site"), ("POST", INVENTORY + "/import")}
