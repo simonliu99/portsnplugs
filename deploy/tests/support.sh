@@ -68,14 +68,18 @@ start_service() {
     container=$("${compose[@]}" ps --quiet "$service")
     actual=$(docker inspect --format '{{.Image}}' "$container")
     expected=$(docker image inspect --format '{{.Id}}' "$image")
-    [[ "$actual" == "$expected" ]]
+    [[ "$actual" == "$expected" ]] ||
+        { printf '%s runs image %s, expected staged image %s\n' "$service" "$actual" "$expected" >&2; return 1; }
     printf '%s staged image %s\n' "$service" "$actual"
 }
 
 assert_loopback() {
     local service=$1 container
     container=$("${compose[@]}" ps --quiet "$service")
-    [[ "$("${compose[@]}" port "$service" 8443)" == "127.0.0.1:$PORTSNPLUGS_PORT" ]]
+    local mapping
+    mapping=$("${compose[@]}" port "$service" 8443)
+    [[ "$mapping" == "127.0.0.1:$PORTSNPLUGS_PORT" ]] ||
+        { printf '%s publishes 8443 on %s, expected 127.0.0.1:%s\n' "$service" "$mapping" "$PORTSNPLUGS_PORT" >&2; return 1; }
     docker inspect "$container" | python3 -c '
 import json
 import sys

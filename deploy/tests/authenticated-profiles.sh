@@ -12,7 +12,7 @@ if [[ -z "$profile" ]]; then
     echo '1 profile case passed: authenticated loopback demo'
     exit
 fi
-[[ "$profile" == demo ]]
+[[ "$profile" == demo ]] || { printf 'Unknown profile case %s\n' "$profile" >&2; exit 2; }
 
 source deploy/tests/support.sh
 configure_test "$profile" "$image" "$artifact/auth-$profile" "$project-auth-$profile"

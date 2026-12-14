@@ -58,7 +58,8 @@ read_live() {
 }
 
 existing_volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
-[[ -z "$existing_volumes" ]]
+[[ -z "$existing_volumes" ]] ||
+    { printf 'live: volumes exist before the case: %s\n' "$existing_volumes" >&2; exit 1; }
 install -d -m 0755 "$PORTSNPLUGS_LIVE_INPUT"
 install -m 0644 fixtures/live/site.json "$PORTSNPLUGS_LIVE_INPUT/site.json"
 install -m 0644 fixtures/live/seed.yaml "$PORTSNPLUGS_LIVE_INPUT/seed.yaml"
