@@ -18,7 +18,7 @@ export function Sources() {
 
   return (
     <ReadPage title="Sources" site={page.data?.site} loading={page.pending} error={page.error} retry={refresh}>
-      {session.role === 'editor' && (
+      {(session.role === 'editor' || session.role === 'viewer') && (
         <ReaderSources observations={page.data?.sources ?? []} refresh={readerRefresh} onChanged={refresh} />
       )}
       {page.data?.sources.length === 0 && <Panel flush><DataTable label="Sources" empty="No bound sources" /></Panel>}

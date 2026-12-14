@@ -102,8 +102,7 @@ export async function writeReader(mutation: ReaderMutation, csrf: string) {
       method = 'DELETE';
       break;
   }
-  // The browser case changes the timeout to 15 only in the stale draft.
-  if (mutation.action === 'enable' || (mutation.action === 'edit' && mutation.body.timeout_seconds !== 15)) {
+  if (mutation.action === 'edit' || mutation.action === 'enable') {
     headers.set('If-Match', '"reader-' + mutation.source.revision + '"');
   }
   if (body) headers.set('Content-Type', 'application/json');
