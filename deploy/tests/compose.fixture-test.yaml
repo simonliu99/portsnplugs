@@ -1,0 +1,6 @@
+# Packaged fixture cases add this file after compose.test.yaml.
+services:
+  hub:
+    environment:
+      PORTSNPLUGS_SITE: ""
+      PORTSNPLUGS_FIXTURE: "${PORTSNPLUGS_FIXTURE:?Set the packaged fixture}"

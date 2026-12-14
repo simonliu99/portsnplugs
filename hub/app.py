@@ -42,7 +42,8 @@ def create_app(
     configured_site = os.environ.get("PORTSNPLUGS_SITE")
     if site is None and configured_site:
         site = Path(configured_site)
-    browser_origin = canonical_origin(origin if origin is not None else os.environ.get("PORTSNPLUGS_ORIGIN", ""))
+    configured_origin = origin if origin is not None else os.environ.get("PORTSNPLUGS_ORIGIN", "")
+    browser_origin = canonical_origin(configured_origin) if configured_origin else None
     volume: FixtureVolume | LiveVolume | None = None
 
     def active_volume() -> FixtureVolume | LiveVolume:
@@ -94,7 +95,7 @@ def create_app(
             if "PORTSNPLUGS_DEMO" in os.environ:
                 raise ValueError("The legacy anonymous demo setting was removed")
             selected = os.environ.get("PORTSNPLUGS_SETTINGS")
-            if selected is None or Path(selected).read_bytes() != packaged_settings(profile):
+            if selected is not None and Path(selected).read_bytes() != packaged_settings(profile):
                 raise ValueError("Runtime requires the exact packaged synthetic settings")
         volume = fixture_open(database, profile)
         store.prepare()

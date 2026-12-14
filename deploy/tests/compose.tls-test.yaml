@@ -1,0 +1,16 @@
+# Mount an owner certificate pair read-only into the data volume's tls directory.
+services:
+  hub:
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_TLS_INPUT:?Set the certificate pair directory}/cert.pem"
+        target: /data/tls/cert.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PORTSNPLUGS_TLS_INPUT:?Set the certificate pair directory}/key.pem"
+        target: /data/tls/key.pem
+        read_only: true
+        bind:
+          create_host_path: false

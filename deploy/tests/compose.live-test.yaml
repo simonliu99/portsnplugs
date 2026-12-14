@@ -18,12 +18,12 @@ services:
       PORTSNPLUGS_ORIGIN: "${PORTSNPLUGS_ORIGIN}"
       PORTSNPLUGS_SITE: /run/portsnplugs/site.json
     ports:
-      - target: 8000
+      - target: 8443
         published: "${PORTSNPLUGS_PORT}"
         host_ip: 127.0.0.1
         protocol: tcp
     healthcheck:
-      test: ["CMD", "python", "-m", "deploy.runtime", "ready", "tcp"]
+      test: ["CMD", "python", "-m", "hub.serve", "ready"]
       interval: 1s
       timeout: 2s
       retries: 15

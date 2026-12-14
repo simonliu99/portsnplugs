@@ -7,19 +7,18 @@ configure_test() {
     mkdir "$artifact"
     export PORTSNPLUGS_IMAGE="$image" PORTSNPLUGS_FIXTURE=dual
     PORTSNPLUGS_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-    export PORTSNPLUGS_PORT PORTSNPLUGS_ORIGIN="http://portsnplugs.localhost:$PORTSNPLUGS_PORT"
+    export PORTSNPLUGS_PORT PORTSNPLUGS_ORIGIN="https://portsnplugs.localhost:$PORTSNPLUGS_PORT"
     unset PORTSNPLUGS_DEMO
     compose=(docker compose --project-name "$project")
-    if [[ "$profile" == staff ]]; then
-        # The test override replaces this bind with a project-owned Linux volume.
-        export PORTSNPLUGS_SOCKET_DIR="$artifact"
-        compose+=(-f deploy/compose.staff.yaml -f deploy/tests/compose.staff-test.yaml)
-    elif [[ "$profile" == live ]]; then
-        export PORTSNPLUGS_LIVE_INPUT="$artifact/input"
-        compose+=(-f deploy/tests/compose.live-test.yaml)
-    else
-        compose+=(-f deploy/compose.yaml)
-    fi
+    case "$profile" in
+        live)
+            export PORTSNPLUGS_LIVE_INPUT="$artifact/input"
+            compose+=(-f deploy/tests/compose.live-test.yaml) ;;
+        # The generic install runs deploy/compose.yaml with only the staged-image test override.
+        container) compose+=(-f deploy/compose.yaml -f deploy/tests/compose.test.yaml) ;;
+        demo) compose+=(-f deploy/compose.yaml -f deploy/tests/compose.test.yaml -f deploy/tests/compose.fixture-test.yaml) ;;
+        *) printf 'Unknown test profile %s\n' "$profile" >&2; return 2 ;;
+    esac
     fixture_cli=(python -m hub.cli --database /data/inventory.db --fixture dual)
     result=
     trap cleanup_test EXIT
@@ -58,17 +57,6 @@ run_cli() {
     "${compose[@]}" run --rm --no-deps -T hub "${fixture_cli[@]}" "$@"
 }
 
-prepare_staff_socket() {
-    "${compose[@]}" run --rm --no-deps -T --user 0:0 hub python -c '
-from pathlib import Path
-from os import chown
-
-directory = Path("/run/portsnplugs/staff")
-chown(directory, 10001, 21001)
-directory.chmod(0o2710)
-'
-}
-
 start_service() {
     local service=$1 container actual expected
     "${compose[@]}" up --detach --wait --wait-timeout 35 --no-build --pull never "$service"
@@ -82,16 +70,47 @@ start_service() {
 assert_loopback() {
     local service=$1 container
     container=$("${compose[@]}" ps --quiet "$service")
-    [[ "$("${compose[@]}" port "$service" 8000)" == "127.0.0.1:$PORTSNPLUGS_PORT" ]]
+    [[ "$("${compose[@]}" port "$service" 8443)" == "127.0.0.1:$PORTSNPLUGS_PORT" ]]
     docker inspect "$container" | python3 -c '
 import json
 import sys
 
 record, = json.load(sys.stdin)
 assert record["HostConfig"]["PortBindings"] == {
-    "8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": sys.argv[1]}],
+    "8443/tcp": [{"HostIp": "127.0.0.1", "HostPort": sys.argv[1]}],
 }
 ' "$PORTSNPLUGS_PORT"
+}
+
+# Start a one-off hub on an existing volume and require readiness or a startup refusal.
+# An expected line, when given, must appear exactly in the container log. Expectation exit-1 requires exit 1.
+startup_case() {
+    local name=$1 expectation=$2 line=$3
+    shift 3
+    local subject created outcome
+    subject=$(docker create --init --network none --pull never \
+        --label "portsnplugs.test=$project" --volume "$volume:/data" \
+        --env "PORTSNPLUGS_ORIGIN=$PORTSNPLUGS_ORIGIN" \
+        --health-cmd 'python -m hub.serve ready' \
+        --health-interval 1s --health-timeout 2s --health-retries 3 "$@" "$image")
+    created=$(docker inspect --format '{{.Created}}' "$subject")
+    docker start "$subject" >/dev/null
+    outcome=$(python3 deploy/tests/container-outcome.py "$subject" "$created")
+    docker logs "$subject" > "$artifact/startup-$name.log" 2>&1
+    case "$expectation:$outcome" in
+        ready:ready) docker rm --force "$subject" >/dev/null ;;
+        refused:1|refused:3|exit-1:1)
+            if [[ -n "$line" ]] && ! grep -Fxq -- "$line" "$artifact/startup-$name.log"; then
+                printf 'Startup case %s did not log: %s\n' "$name" "$line" >&2
+                cat "$artifact/startup-$name.log" >&2
+                return 1
+            fi
+            printf 'Startup refused %s (exit %s)\n' "$name" "$outcome" ;;
+        *)
+            printf 'Expected startup case %s to be %s, got %s\n' "$name" "$expectation" "$outcome" >&2
+            cat "$artifact/startup-$name.log" >&2
+            return 1 ;;
+    esac
 }
 
 run_browser_test() {

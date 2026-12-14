@@ -1,3 +1,4 @@
+import errno
 import fcntl
 import os
 import sqlite3
@@ -5,11 +6,13 @@ import stat
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
+from secrets import token_hex
 
 MIGRATIONS = tuple(
     Path(__file__).with_name("migrations") / name for name in ("001.sql", "002.sql", "003.sql", "004.sql")
 )
 VOLUME_LOCK = ".initialize.lock"
+SIDECARS = ("-wal", "-shm", "-journal")
 
 
 def connect(database: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
@@ -58,14 +61,25 @@ def migrate(conn: sqlite3.Connection, version: int, *, target: int = len(MIGRATI
         conn.execute(f"PRAGMA user_version = {number}")
 
 
-def initialize(database: Path, site_id: str, name: str, profile: str) -> None:
-    database.parent.mkdir(parents=True, exist_ok=True)
-    with volume_lock(database.parent):
-        if any(entry.name.startswith(".restore-") for entry in database.parent.iterdir()):
+def initialize(database: Path, site_id: str, name: str, profile: str, *, if_missing: bool = False) -> bool:
+    directory = database.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    prefix = f".{database.name}.init-"
+    with volume_lock(directory):
+        # Only this function creates these names, and the published name is never one of them.
+        for entry in directory.iterdir():
+            if entry.name.startswith(prefix):
+                entry.unlink()
+        if if_missing and os.path.lexists(database):
+            return False
+        if any(entry.name.startswith(".restore-") for entry in directory.iterdir()):
             raise ValueError("Volume contains an interrupted restore; use a fresh volume")
-        database.touch(mode=0o600, exist_ok=False)
+        if os.path.lexists(database):
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(database))
+        temporary = directory / f"{prefix}{token_hex(8)}"
+        os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
         try:
-            with closing(connect(database)) as conn:
+            with closing(connect(temporary)) as conn:
                 conn.execute("PRAGMA journal_mode = WAL")
                 with transaction(conn, write=True):
                     migrate(conn, 0)
@@ -73,9 +87,14 @@ def initialize(database: Path, site_id: str, name: str, profile: str) -> None:
                         "INSERT INTO site (singleton, id, name, profile) VALUES (1, ?, ?, ?)",
                         (site_id, name, profile),
                     )
-        except BaseException:
-            database.unlink()
-            raise
+            if any(os.path.lexists(f"{temporary}{suffix}") for suffix in SIDECARS):
+                raise ValueError("Initialization left a journal beside the new database")
+            # A link never replaces an existing name, so a concurrent database is never overwritten.
+            os.link(temporary, database)
+        finally:
+            for suffix in ("", *SIDECARS):
+                Path(f"{temporary}{suffix}").unlink(missing_ok=True)
+    return True
 
 
 def require_site(conn: sqlite3.Connection, site_id: str, profile: str) -> sqlite3.Row:

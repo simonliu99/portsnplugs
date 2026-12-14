@@ -113,6 +113,15 @@ def test_runtime_requires_exact_packaged_settings(
         response = client.get("/api/v1/nodes")
         assert response.status_code == 200
         assert {node["id"] for node in response.json()["nodes"]} == {"compute", "inventory-only"}
+    # Without PORTSNPLUGS_SETTINGS the fixture runtime uses its packaged settings.
+    monkeypatch.delenv("PORTSNPLUGS_SETTINGS")
+    with TestClient(create_app(database=database, schedule=False), base_url=ORIGIN) as client:
+        login(client, account)
+        response = client.get("/api/v1/nodes")
+        assert response.status_code == 200
+        assert {node["id"] for node in response.json()["nodes"]} == {"compute", "inventory-only"}
+        assert len(client.get("/api/v1/sources").json()["sources"]) == 5
+    monkeypatch.setenv("PORTSNPLUGS_SETTINGS", str(settings))
     for altered in (packaged_settings("dual") + b"\n", packaged_settings("minimal")):
         settings.write_bytes(altered)
         with pytest.raises(ValueError, match="exact packaged synthetic settings"):

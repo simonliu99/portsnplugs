@@ -24,8 +24,13 @@ async function request(page, path, { method = "GET", headers = {}, body } = {}) 
     }, { path, method, headers, body });
 }
 
+// The staged hub serves a self-signed certificate.
+function newPage(browser) {
+    return browser.newPage({ ignoreHTTPSErrors: true });
+}
+
 async function open(browser, origin) {
-    const page = await browser.newPage();
+    const page = await newPage(browser);
     const response = await page.goto(`${origin}/readyz`);
     assert.equal(response.status(), 200);
     assert.deepEqual(await response.json(), { status: "ready" });
@@ -79,4 +84,4 @@ async function withBrowser(artifact, check) {
     }
 }
 
-module.exports = { request, open, login, withBrowser };
+module.exports = { request, newPage, open, login, withBrowser };

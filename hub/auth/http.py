@@ -112,7 +112,7 @@ def _csrf_matches(request: Request, expected: str) -> bool:
 
 
 class AuthHTTP:
-    def __init__(self, store: Store, origin: Origin) -> None:
+    def __init__(self, store: Store, origin: Origin | None) -> None:
         self.store = store
         self.origin = origin
         self.bootstrap_key = token_bytes(32)
@@ -129,13 +129,21 @@ class AuthHTTP:
                 if name in seen:
                     return JSONResponse({"detail": "Duplicate security header"}, 400)
                 seen.add(name)
-        if request.headers.get("host") != self.origin.authority:
+        host = request.headers.get("host")
+        origin = self.origin
+        if origin is None and host is not None:
+            # Without a configured origin, bind each request to the address the browser used.
+            try:
+                origin = canonical_origin(f"{request.scope['scheme']}://{host}")
+            except ValueError:
+                origin = None
+        if origin is None or host != origin.authority:
             return JSONResponse({"detail": "Invalid Host"}, 400)
         try:
             request.state.browser_cookies = _cookies(request)
         except ValueError:
             return JSONResponse({"detail": "Invalid request cookies"}, 400)
-        if request.method not in _SAFE_METHODS and request.headers.get("origin") != self.origin.url:
+        if request.method not in _SAFE_METHODS and request.headers.get("origin") != origin.url:
             return JSONResponse({"detail": "Invalid Origin"}, 403)
         response = await call_next(request)
         if request.url.path.startswith(("/api/v1/", "/auth/")):

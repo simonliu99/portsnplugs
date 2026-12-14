@@ -24,7 +24,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo staff-socket authenticated-profiles recovery export live portability docs-smoke) ;;
+    '') steps=(checkout python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container authenticated-profiles recovery export live portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
@@ -35,6 +35,8 @@ case "$focus" in
     schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-links|recovery-hub|backup-scrub|restore-occupancy|recovery-reset|recovery-reconcile|restore-schema|restore-wal)
         steps=(checkout python-env python-deps hub-tests) ;;
     inventory-export) steps=(checkout python-env python-deps hub-tests) ;;
+    origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
+        steps=(checkout python-env python-deps hub-tests) ;;
     live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
         steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
@@ -42,14 +44,15 @@ case "$focus" in
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-focus|browser-narrow)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
-    staff-socket) steps=(checkout image staff-socket) ;;
-    profile-demo|profile-staff) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
-    recovery-demo|recovery-staff) steps=(checkout image recovery) ;;
+    container-start) steps=(checkout web-deps image browser-install container) ;;
+    container-tls|container-address|container-mode) steps=(checkout image container) ;;
+    profile-demo) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
+    recovery-demo) steps=(checkout image recovery) ;;
     export-compose) steps=(checkout image export) ;;
-    portability-demo-dual|portability-staff-dual|portability-demo-minimal|portability-staff-minimal|portability-demo-training|portability-staff-training)
+    portability-demo-dual|portability-demo-minimal|portability-demo-training)
         steps=(checkout web-deps image browser-install portability) ;;
     portability-site-mismatch|portability-transport) steps=(checkout image portability) ;;
-    docs-smoke) steps=(checkout web-deps image browser-install docs-smoke) ;;
+    docs-smoke) steps=(checkout docs-smoke) ;;
     *) echo "Unknown focused case $focus" >&2; exit 2 ;;
 esac
 for index in "${!steps[@]}"; do
@@ -128,19 +131,7 @@ for phase in "${steps[@]}"; do
             revision=$(git rev-parse HEAD)
             step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
         image-metadata)
-            check "$phase" 30 bash -eo pipefail -c '
-                revision=$(docker image inspect --format '\''{{index .Config.Labels "org.opencontainers.image.revision"}}'\'' "$1")
-                source=$(docker image inspect --format '\''{{index .Config.Labels "org.opencontainers.image.source"}}'\'' "$1")
-                if [[ ! $revision =~ ^[0-9a-fA-F]{40}$ || $revision != "$2" ]]; then
-                    printf "OCI revision label %q does not match checked-out revision %s\n" "$revision" "$2" >&2
-                    exit 1
-                fi
-                if [[ $source != https://github.com/simonliu99/portsnplugs ]]; then
-                    printf "Unexpected OCI source label %q\n" "$source" >&2
-                    exit 1
-                fi
-                printf "2 checks passed: OCI revision %s and source %s\n" "$revision" "$source"
-            ' image-metadata "$image" "$revision" ;;
+            check "$phase" 30 deploy/tests/image-labels.sh "$image" "$revision" ;;
         assets)
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;
@@ -162,6 +153,20 @@ for phase in "${steps[@]}"; do
             case "$focus" in
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
+                origin-any) tests=(hub/tests/test_auth.py::test_unset_origin_accepts_any_host_and_requires_matching_origin) ;;
+                origin-exact) tests=(hub/tests/test_auth.py::test_set_origin_refuses_other_hosts) ;;
+                origin-mutation) tests=(hub/tests/test_auth.py::test_unset_origin_mutation_binds_to_connected_origin) ;;
+                serve-tls) tests=(hub/tests/test_serve.py::test_certificate_pair_rules) ;;
+                serve-origin) tests=(hub/tests/test_serve.py::test_serve_refuses_http_origin) ;;
+                serve-init)
+                    tests=(hub/tests/test_serve.py::test_fresh_volume_initializes_once
+                           hub/tests/test_serve.py::test_cli_init_restore_marker_precedence
+                           hub/tests/test_seed.py::test_cli_reports_file_refusals) ;;
+                serve-interrupted) tests=(hub/tests/test_serve.py::test_interrupted_initialization) ;;
+                serve-existing)
+                    tests=(hub/tests/test_serve.py::test_launcher_passes_existing_database
+                           hub/tests/test_serve.py::test_launcher_refuses_marker_only) ;;
+                generic-site) tests=(hub/tests/test_generic_site.py) ;;
                 read-navigation) tests=(hub/tests/test_read_api.py::test_read_round_trip) ;;
                 refresh-attribution|refresh-metric-identity|refresh-identity-history) tests=(hub/tests/test_refresh.py::test_identity_mismatch_keeps_verified_reading) ;;
                 refresh-age) tests=(hub/tests/test_refresh.py::test_observation_time_quality) ;;
@@ -248,10 +253,15 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" ;;
             esac ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;
-        staff-socket) check "$phase" 180 deploy/tests/staff-socket.sh "$image" "$run" "$project" ;;
+        container)
+            if [[ "$focus" == container-* ]]; then
+                check "$phase" 300 deploy/tests/container.sh "$image" "$run" "$project" "${focus#container-}"
+            else
+                check "$phase" 600 deploy/tests/container.sh "$image" "$run" "$project"
+            fi ;;
         authenticated-profiles)
             case "$focus" in
-                profile-demo|profile-staff)
+                profile-demo)
                     check "$phase" 240 deploy/tests/authenticated-profiles.sh "$image" "$run" "$project" "${focus#profile-}" ;;
                 *) check "$phase" 420 deploy/tests/authenticated-profiles.sh "$image" "$run" "$project" ;;
             esac ;;
@@ -269,7 +279,7 @@ for phase in "${steps[@]}"; do
             else
                 check "$phase" 780 deploy/tests/portability.sh "$image" "$run" "$project"
             fi ;;
-        docs-smoke) check "$phase" 420 deploy/tests/docs-smoke.sh "$image" "$run" "$project" ;;
+        docs-smoke) check "$phase" 120 deploy/tests/docs-smoke.sh ;;
     esac
     completed=$((completed + 1))
 done

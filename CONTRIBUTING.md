@@ -12,12 +12,19 @@ Install the web dependencies from the npm lockfile.
 npm --prefix web ci
 ```
 
-From `web/`, use `npx shadcn@4.24.1 add <component>` to add shadcn/ui source to `src/components/ui`. Import UI primitives through `@/components/ui` and keep Radix imports inside that layer. The [upstream license](web/src/components/ui/LICENSE-shadcn-ui.md) lives with the component source.
+To add shadcn/ui source to `src/components/ui`, run the shadcn CLI from `web/` with the component name, such as `button`.
+
+```sh
+cd web
+npx shadcn@4.24.1 add button
+```
+
+Import UI primitives through `@/components/ui` and keep Radix imports inside that layer. The [upstream license](web/src/components/ui/LICENSE-shadcn-ui.md) lives with the component source.
 
 ## Develop and submit a change
 
 1. Find or open an issue describing the change, then work on a branch from `master`.
-2. Use the [deployment guide](docs/DEPLOYMENT.md#stage-the-image) to build the image. Follow the [loopback demo](docs/DEPLOYMENT.md#loopback-demo) to try the application with synthetic inventory.
+2. Use the [deployment guide](docs/DEPLOYMENT.md#start) to start the application. See [Engineering checks](docs/ENGINEERING.md) for the packaged synthetic-site cases.
 3. Follow [Engineering checks](docs/ENGINEERING.md) for focused cases and the full validation sequence.
 4. Open a pull request that links the issue and records the checks you ran.
 
