@@ -6,10 +6,10 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
@@ -28,6 +28,7 @@ from hub.inventory.seed import import_seed
 from hub.models import utc_now
 from hub.readers.fixture import FIXTURES, Reply, Source, demo_seed, packaged_transport
 from hub.readers.refresh import Refresh
+from hub.tests.compat import materialize, provenance, provision_v2
 from hub.tests.support import (
     INVENTORY,
     Account,
@@ -40,11 +41,9 @@ from hub.tests.support import (
     seeded,
     write_headers,
 )
-from hub.tests.test_migrations import build_pr1_database
 
 PROFILE = "demo:dual"
 RECIPIENT = "age1" + "q" * 58
-PR2 = "86a3cebc0ebea7a370bc5842a1a06694bee6f8fb"
 
 
 @pytest.fixture
@@ -328,46 +327,19 @@ def test_restore_requires_the_shipped_schema(tmp_path: Path, staged_files: None)
     assert [entry.name for entry in target.parent.iterdir()] == [".initialize.lock"]
 
 
-def test_restore_scrubs_pr2_account_and_session(
+def test_restore_scrubs_v2_account_and_session(
     tmp_path: Path, staged_files: None, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    legacy = build_pr1_database(tmp_path)
-    source = directory(tmp_path, "pr2")
-    archive = tmp_path / "pr2.tar"
-    with archive.open("wb") as file:
-        subprocess.run(["git", "archive", PR2, "hub", "fixtures"], stdout=file, check=True, timeout=30)
-    with tarfile.open(archive) as tree:
-        tree.extractall(source, filter="data")
+    legacy = materialize("v2-session", tmp_path)
+    username, password, cookie, csrf = provision_v2(legacy, "v2-session")
+    assert cookie is not None and csrf is not None
     ciphertext = tmp_path / "legacy.age"
-    generated = subprocess.run(
-        [sys.executable, "-c", """
-import json
-import sqlite3
-import sys
-from contextlib import closing
-from pathlib import Path
-
-from hub.auth.store import Store
-from hub.demo import fixture_open
-from hub.models import utc_now
-from hub.tests.support import provision
-
-database, snapshot = map(Path, sys.argv[1:])
-volume = fixture_open(database, 'dual')
-account = provision(database, 'editor')
-store = Store(database, utc_now, volume.verify)
-store.prepare()
-assert (result := store.login(account.username, account.password, None)).session is not None
-with closing(sqlite3.connect(database)) as conn, closing(sqlite3.connect(snapshot)) as artifact:
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 2
-    hash_value, = conn.execute('SELECT password_hash FROM accounts').fetchone()
-    conn.backup(artifact)
-    assert artifact.execute('PRAGMA journal_mode = DELETE').fetchone()[0] == 'delete'
-print(json.dumps([account.username, account.password, hash_value, result.token, result.session.csrf_token]))
-""", str(legacy), str(ciphertext)],
-        cwd=source, stdout=subprocess.PIPE, text=True, check=True, timeout=30,
-    )
-    username, password, credential, cookie, csrf = json.loads(generated.stdout)
+    with closing(connect(legacy)) as conn, closing(sqlite3.connect(ciphertext)) as artifact:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        credential, = conn.execute("SELECT password_hash FROM accounts").fetchone()
+        conn.backup(artifact)
+        assert artifact.execute("PRAGMA journal_mode = DELETE").fetchone()[0] == "delete"
+        assert artifact.execute("PRAGMA user_version").fetchone()[0] == 2
     canaries = (password, credential, cookie, token_digest(cookie), csrf)
     for persisted in (credential, csrf, token_digest(cookie)):
         assert persisted.encode() in ciphertext.read_bytes(), "Legacy snapshot lacks a committed credential canary"
@@ -380,7 +352,8 @@ print(json.dumps([account.username, account.password, hash_value, result.token, 
     restored_id = check_locked(target, username)
     assert_removed(target, canaries)
     assert snapshot_rows(target)["observations"] == snapshot_rows(legacy)["observations"]
-    with fixture_client(legacy) as client:
+    clock = datetime.fromisoformat(provenance()["v2-session"]["clock"])
+    with fixture_client(legacy, clock=lambda: clock) as client:
         old_session = client.get("/api/v1/nodes/compute", headers={"Cookie": f"{SESSION_COOKIE}={cookie}"})
         assert old_session.status_code == 200
         login(client, Account(username, password))

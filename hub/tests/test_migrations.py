@@ -1,7 +1,4 @@
 import sqlite3
-import subprocess
-import sys
-import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -11,62 +8,17 @@ import pytest
 
 from hub.db import MIGRATIONS, connect
 from hub.demo import fixture_open
+from hub.tests.compat import materialize
 from hub.tests.support import INVENTORY, cli, fixture_client, login, provision, write_headers
 
-PR1 = "bcc4294e3c50cfea707b0b67b31acaf1e30f0611"
-V3 = "30957f8a489396975c1e18756b286c5834e641a2"
+
+@pytest.fixture
+def legacy_v1(tmp_path: Path) -> Path:
+    return materialize("v1-observed", tmp_path)
 
 
-def archive_hub(directory: Path, revision: str, label: str) -> Path:
-    archive = directory / f"{label}.tar"
-    with archive.open("wb") as file:
-        subprocess.run(
-            ["git", "archive", revision, "hub", "fixtures"],
-            stdout=file, check=True, timeout=30,
-        )
-    source = directory / label
-    source.mkdir()
-    with tarfile.open(archive) as tree:
-        tree.extractall(source, filter="data")
-    return source
-
-
-def build_pr1_database(directory: Path) -> Path:
-    source = archive_hub(directory, PR1, "pr1")
-    database = directory / "pr1.db"
-    subprocess.run(
-        [
-            sys.executable, "-c",
-            """
-import asyncio
-import sys
-from datetime import UTC, datetime
-from pathlib import Path
-
-from hub.demo import demo_import, demo_initialize, demo_open
-from hub.readers.refresh import Refresh
-
-database = Path(sys.argv[1])
-demo_initialize(database, "dual")
-demo_import(database, "dual", "fixture-operator")
-refresh = Refresh(database, demo_open(database, "dual"),
-                  clock=lambda: datetime(2026, 12, 5, 12, 0, 1, tzinfo=UTC))
-
-async def collect():
-    refresh.tick()
-    await refresh.drain()
-
-asyncio.run(collect())
-""",
-            str(database),
-        ],
-        cwd=source, check=True, timeout=30,
-    )
-    return database
-
-
-def test_pr1_database_upgrades_and_retains_history(tmp_path: Path) -> None:
-    database = build_pr1_database(tmp_path)
+def test_v1_database_upgrades_and_retains_history(legacy_v1: Path) -> None:
+    database = legacy_v1
     tables = ("assets", "components", "links", "source_bindings", "observations", "audit_events", "audit_event_assets")
     with closing(connect(database)) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
@@ -113,36 +65,7 @@ def test_pr1_database_upgrades_and_retains_history(tmp_path: Path) -> None:
 
 
 def test_v3_database_upgrades_and_keeps_fixture_bindings(tmp_path: Path) -> None:
-    source = archive_hub(tmp_path, V3, "v3")
-    database = tmp_path / "v3.db"
-    subprocess.run(
-        [
-            sys.executable, "-c",
-            """
-import asyncio
-import sys
-from datetime import UTC, datetime
-from pathlib import Path
-
-from hub.demo import fixture_import, fixture_initialize, fixture_open
-from hub.readers.refresh import Refresh
-
-database = Path(sys.argv[1])
-fixture_initialize(database, "dual")
-fixture_import(database, "dual", "fixture-operator")
-refresh = Refresh(database, fixture_open(database, "dual"),
-                  clock=lambda: datetime(2026, 12, 5, 12, 0, 1, tzinfo=UTC))
-
-async def collect():
-    refresh.tick()
-    await refresh.drain()
-
-asyncio.run(collect())
-""",
-            str(database),
-        ],
-        cwd=source, check=True, timeout=30,
-    )
+    database = materialize("v3-observed", tmp_path)
     bindings = "SELECT id, asset_id, object_id, generation, suspended, restore_inhibited FROM source_bindings ORDER BY id"
     observations = "SELECT * FROM observations ORDER BY source_id"
     with closing(connect(database)) as conn:
@@ -169,8 +92,8 @@ asyncio.run(collect())
     assert result.stdout.strip() == "Enabled: source-switch"
 
 
-def test_migration_fails_closed_and_rolls_back(tmp_path: Path) -> None:
-    database = build_pr1_database(tmp_path)
+def test_migration_fails_closed_and_rolls_back(legacy_v1: Path) -> None:
+    database = legacy_v1
     with closing(connect(database)) as conn:
         with pytest.raises(ValueError, match="site or profile"):
             fixture_open(database, "minimal")

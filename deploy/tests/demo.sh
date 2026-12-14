@@ -5,27 +5,27 @@ umask 077
 source deploy/tests/support.sh
 configure_test demo "$1" "$2/demo-upgrade" "$3-demo-upgrade"
 
-# Use the merged PR 1 source and its real initializer and seed command.
-pr1=bcc4294e3c50cfea707b0b67b31acaf1e30f0611
-pr1_source="$artifact/pr1"
-mkdir "$pr1_source"
-git archive "$pr1" hub fixtures | tar -xf - -C "$pr1_source"
-chmod -R a+rX "$pr1_source"
-old_cli=("${compose[@]}" run --rm --no-deps -T --workdir /pr1
-    --volume "$pr1_source:/pr1:ro" hub python -m hub.cli --database /data/inventory.db --demo dual)
-"${old_cli[@]}" init
-"${old_cli[@]}" seed --operator fixture-operator
+docker run --rm --network none --pull never --label "portsnplugs.test=$project" "$image" \
+    test ! -e /app/fixtures/compat
+compat="$artifact/compat"
+mkdir "$compat"
+cp hub/tests/compat.py fixtures/compat/v1-seeded.sql fixtures/compat/provenance.json "$compat/"
+chmod -R a+rX "$compat"
+"${compose[@]}" run --rm --no-deps -T --volume "$compat:/compat:ro" hub \
+    python /compat/compat.py load /compat/v1-seeded.sql /data/inventory.db
 schema_version() {
     "${compose[@]}" run --rm --no-deps -T hub python -c '
 import sqlite3
 import sys
 
+from hub.db import MIGRATIONS
+
 with sqlite3.connect("file:/data/inventory.db?mode=ro", uri=True) as db:
     version, = db.execute("PRAGMA user_version").fetchone()
-    assert (version == 1 if sys.argv[1] == "pr1" else version > 1), version
+    assert version == (1 if sys.argv[1] == "v1" else len(MIGRATIONS)), version
 ' "$1"
 }
-schema_version pr1
+schema_version v1
 start_service hub
 assert_loopback hub
 schema_version upgraded
@@ -69,4 +69,4 @@ startup_case unknown-fixture refused "${settings[@]}" --env PORTSNPLUGS_FIXTURE=
 startup_case mismatched-settings refused "${fixture[@]}" "${minimal_settings[@]}"
 startup_case mismatched-database refused "${minimal_settings[@]}" --env PORTSNPLUGS_FIXTURE=minimal
 startup_case legacy-anonymous-profile refused "${fixture[@]}" "${settings[@]}" --env PORTSNPLUGS_DEMO=dual
-result='6 cases passed: authenticated PR 1 volume upgrade and restart, missing settings, unknown fixture, mismatched settings, mismatched database, legacy anonymous profile'
+result='6 cases passed: authenticated v1 volume upgrade and restart, missing settings, unknown fixture, mismatched settings, mismatched database, legacy anonymous profile'

@@ -2,7 +2,7 @@
 
 ## Set up a source checkout
 
-Use a full Git clone. The migration and recovery tests use earlier revisions to build legacy volumes, so keep the repository history available locally.
+The migration and recovery tests load [checked-in legacy databases](fixtures/compat/README.md) and work from a fresh or shallow clone.
 
 You need Python 3.13, Node.js 22 or later with npm, Docker with Compose 2.24.4 or later, and Chromium for browser validation.
 
