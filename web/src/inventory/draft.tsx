@@ -1,4 +1,9 @@
-import { Button, Checkbox, Dialog, Field, Notice, Spinner } from '@simonliu99/core';
+import { AppButton as Button } from '@/components/ui/app-button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { AppDialog as Dialog } from '@/components/ui/app-dialog';
+import { FormField as Field } from '@/components/ui/form-field';
+import { Notice } from '@/components/ui/notice';
+import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useSession } from '../auth';
@@ -307,7 +312,12 @@ function ItemForm({ draft, formId, opened, inventory, submit }: {
   );
 }
 
-export function DraftDialog({ draft, cancel, saved }: { draft: Draft; cancel: () => void; saved: () => void }) {
+export function DraftDialog({ draft, opener, cancel, saved }: {
+  draft: Draft;
+  opener: HTMLButtonElement;
+  cancel: () => void;
+  saved: () => void;
+}) {
   const { session, expire } = useSession();
   const [snapshots, setSnapshots] = useState<{ opened: Snapshot; current: Snapshot }>();
   const [attempt, setAttempt] = useState(0);
@@ -366,16 +376,16 @@ export function DraftDialog({ draft, cancel, saved }: { draft: Draft; cancel: ()
   const destructive = draft.type === 'retireAsset' || draft.type === 'retireComponent' || draft.type === 'endLink';
   const title = draftTitle(draft);
   return (
-    <Dialog open title={title} onOpenChange={(open) => { if (!open && !busy) cancel(); }}
+    <Dialog open title={title} opener={opener} onOpenChange={(open) => { if (!open && !busy) cancel(); }}
       footer={<>
         <Button variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
-        <Button type="submit" form={formId} variant={destructive ? 'danger' : 'primary'}
+        <Button type="submit" form={formId} variant={destructive ? 'destructive' : 'default'}
           loading={busy} disabled={!available || stale || refreshing}>{destructive ? title : 'Save'}</Button>
       </>}>
       <div className="entry-form">
         {error && <Notice tone="neg" action={(stale || !current)
           && <Button onClick={refresh} disabled={refreshing}>Refresh and review</Button>}>{error}</Notice>}
-        {refreshing && <Spinner label="Loading inventory" />}
+        {refreshing && <Spinner aria-label="Loading inventory" />}
         {snapshots && items && <>
           <p className="draft-revision">
             Inventory revision {snapshots.current.inventory.revision}

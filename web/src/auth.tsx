@@ -1,4 +1,9 @@
-import { Button, CenteredPage, Field, Notice, Panel, Spinner } from '@simonliu99/core';
+import { AppButton as Button } from '@/components/ui/app-button';
+import { CenteredPage } from '@/components/ui/centered-page';
+import { FormField as Field } from '@/components/ui/form-field';
+import { Notice } from '@/components/ui/notice';
+import { Panel } from '@/components/ui/panel';
+import { Spinner } from '@/components/ui/spinner';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
@@ -44,13 +49,13 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   }
 
   return (
-    <CenteredPage name="Ports and Plugs">
+    <CenteredPage>
       <Panel title="Sign in">
         <form className="entry-form" onSubmit={signIn}>
           {error && <Notice tone="neg">{error}</Notice>}
           <Field label="Username" name="username" autoComplete="username" required />
           <Field label="Password" name="password" type="password" autoComplete="current-password" required />
-          <Button type="submit" variant="primary" loading={busy}>Sign in</Button>
+          <Button type="submit" variant="default" loading={busy}>Sign in</Button>
         </form>
       </Panel>
     </CenteredPage>
@@ -84,9 +89,9 @@ export function RequireSession({ children }: { children: ReactNode }) {
 
   if (state.pending || state.error) {
     return (
-      <CenteredPage name="Ports and Plugs">
+      <CenteredPage>
         <Panel>
-          {state.pending ? <Spinner label="Checking session" /> : (
+          {state.pending ? <Spinner aria-label="Checking session" /> : (
             <Notice tone="neg" action={<Button onClick={() => {
               setState({ pending: true });
               setAttempt((current) => current + 1);

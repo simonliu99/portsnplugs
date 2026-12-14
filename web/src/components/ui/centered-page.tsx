@@ -1,0 +1,13 @@
+import type { ReactNode } from 'react';
+import { Panel } from './panel';
+
+export function CenteredPage({ children }: { children: ReactNode }) {
+  return (
+    <main className="grid min-h-dvh items-center px-4 py-8">
+      <div className="mx-auto grid w-full max-w-md gap-4">
+        <header><h1 className="text-xl font-semibold tracking-tight">Ports and Plugs</h1></header>
+        <Panel flush>{children}</Panel>
+      </div>
+    </main>
+  );
+}

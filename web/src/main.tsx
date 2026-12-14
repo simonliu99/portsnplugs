@@ -1,7 +1,7 @@
-import { Shell, Sidebar, TabBar } from '@simonliu99/core';
+import { AppShell } from '@/components/ui/app-shell';
 import { Activity, Boxes, ClipboardList, Network, Zap } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
-import '@simonliu99/core/css';
+import './index.css';
 import './style.css';
 import { AccountControls, RequireSession, useSession } from './auth';
 import { Audit } from './pages/Audit';
@@ -34,26 +34,10 @@ function App() {
   }[active];
 
   return (
-    <Shell
-      sidebar={(
-        <Sidebar label="Ports and Plugs">
-          <Sidebar.Brand name="Ports and Plugs" href="/networking" />
-          <Sidebar.Nav label="Inventory">
-            {navigation.map((item) => <Sidebar.Item key={item.href} {...item} current={active === item.href} />)}
-            {isEditor && <Sidebar.Item {...auditNavigation} current={active === '/audit'} />}
-          </Sidebar.Nav>
-        </Sidebar>
-      )}
-      tabBar={(
-        <TabBar label="Inventory">
-          {navigation.map((item) => <TabBar.Item key={item.href} {...item} current={active === item.href} />)}
-          {isEditor && <TabBar.More />}
-        </TabBar>
-      )}
-    >
+    <AppShell items={navigation} moreItem={isEditor ? auditNavigation : undefined} active={active}>
       <AccountControls />
       {page}
-    </Shell>
+    </AppShell>
   );
 }
 

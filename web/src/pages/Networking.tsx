@@ -1,4 +1,5 @@
-import { DataTable, Panel } from '@simonliu99/core';
+import { DataTable } from '@/components/ui/data-table';
+import { Panel } from '@/components/ui/panel';
 import { type Schema, useRead } from '../api';
 import { InventoryTools } from '../inventory/InventoryTools';
 import { LinkCell, ReadPage, SourceDetails, amount, assetAnchor, sequence } from './shared';

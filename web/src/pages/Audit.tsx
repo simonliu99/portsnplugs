@@ -1,4 +1,9 @@
-import { Button, DataTable, Field, Notice, PageHeader, Panel } from '@simonliu99/core';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { FormField as Field } from '@/components/ui/form-field';
+import { Notice } from '@/components/ui/notice';
+import { PageHeader } from '@/components/ui/page-header';
+import { Panel } from '@/components/ui/panel';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Schema } from '../api';
