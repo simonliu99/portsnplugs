@@ -5,12 +5,14 @@ umask 077
 source deploy/tests/support.sh
 configure_test demo "$1" "$2/demo-upgrade" "$3-demo-upgrade"
 
-docker run --rm --network none --pull never --label "portsnplugs.test=$project" "$image" +    test ! -e /app/fixtures/compat
+docker run --rm --network none --pull never --label "portsnplugs.test=$project" "$image" \
+    test ! -e /app/fixtures/compat
 compat="$artifact/compat"
 mkdir "$compat"
 cp hub/tests/compat.py fixtures/compat/v1-seeded.sql fixtures/compat/provenance.json "$compat/"
 chmod -R a+rX "$compat"
-"${compose[@]}" run --rm --no-deps -T --volume "$compat:/compat:ro" hub +    python /compat/compat.py load /compat/v1-seeded.sql /data/inventory.db
+"${compose[@]}" run --rm --no-deps -T --volume "$compat:/compat:ro" hub \
+    python /compat/compat.py load /compat/v1-seeded.sql /data/inventory.db
 schema_version() {
     "${compose[@]}" run --rm --no-deps -T hub python -c '
 import sqlite3

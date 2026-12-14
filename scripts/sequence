@@ -129,6 +129,7 @@ for phase in "${steps[@]}"; do
             ' api-types "$python" "$run" ;;
         hub-tests)
             tests=(hub/tests)
+            verbosity=-q
             live_tests=hub/tests/test_live_readers.py
             case "$focus" in
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
@@ -159,7 +160,9 @@ for phase in "${steps[@]}"; do
                 schema-upgrade) tests=(hub/tests/test_migrations.py::test_v1_database_upgrades_and_retains_history) ;;
                 schema-upgrade-v3) tests=(hub/tests/test_migrations.py::test_v3_database_upgrades_and_keeps_fixture_bindings) ;;
                 schema-rollback) tests=(hub/tests/test_migrations.py::test_migration_fails_closed_and_rolls_back) ;;
-                compat-fixtures) tests=(hub/tests/test_compat_fixtures.py) ;;
+                compat-fixtures)
+                    tests=(hub/tests/test_compat_fixtures.py)
+                    verbosity=-v ;;
                 live-profile)
                     tests=("$live_tests::test_live_profile_cli_and_startup" "$live_tests::test_live_profile_loader"
                            "$live_tests::test_live_export_does_not_reconcile") ;;
@@ -192,7 +195,7 @@ for phase in "${steps[@]}"; do
                 restore-legacy) tests=(hub/tests/test_backup.py::test_restore_scrubs_v2_account_and_session) ;;
                 restore-wal) tests=(hub/tests/test_backup.py::test_online_scrub_and_restore) ;;
             esac
-            check "$phase" 180 "$python" -m pytest -q --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
+            check "$phase" 180 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
         browser-install) step "$phase" 300 web/node_modules/.bin/playwright install chromium --only-shell ;;
         browser)
             mkdir "$run/browser"
