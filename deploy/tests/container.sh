@@ -312,8 +312,10 @@ elif [[ "$case_name" == setup ]]; then
     fi
     echo 'setup codes: one line after the first start, two different lines after a restart'
     mkdir "$artifact/browser"
-    printf '%s\n%s\n' "$older" "$newest" | run_browser_test deploy/tests/setup-browser.cjs --run \
-        "$browser_origin" "$artifact/browser"
+    # As run_browser_test, without Playwright debug output, which would bypass the helper's redaction.
+    helper=(env -u DEBUG -u DEBUG_FILE -u PWDEBUG node deploy/tests/setup-browser.cjs --run "$browser_origin" "$artifact/browser")
+    if [[ "$(uname -s)" == Darwin ]]; then helper=(caffeinate -d -i "${helper[@]}"); fi
+    printf '%s\n%s\n' "$older" "$newest" | "${helper[@]}"
 
     # Once an account exists, a restart arms nothing.
     "${compose[@]}" restart --timeout 10 hub
