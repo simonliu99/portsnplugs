@@ -75,6 +75,15 @@ def password_matches(hash_value: str, password: str) -> bool:
         return False
 
 
+class AccountsExist(Exception):
+    """An account exists, so first-account setup is closed."""
+
+
+def accounts_exist(conn: sqlite3.Connection) -> bool:
+    # Any row closes setup, whatever its state: enabled, disabled or pending recovery.
+    return bool(conn.execute("SELECT EXISTS (SELECT 1 FROM accounts)").fetchone()[0])
+
+
 def lookup_account(conn: sqlite3.Connection, username: str) -> sqlite3.Row | None:
     account: sqlite3.Row | None = conn.execute(
         "SELECT * FROM accounts WHERE username = ?", (username,),
@@ -91,6 +100,7 @@ def create_account(
     now: datetime,
     *,
     verify_site: SiteCheck | None = None,
+    first: bool = False,
 ) -> None:
     username = TypeAdapter(Username).validate_python(username)
     operator = TypeAdapter(Label).validate_python(operator)
@@ -99,6 +109,8 @@ def create_account(
     with closing(connect(database)) as conn, transaction(conn, write=True):
         if verify_site is not None:
             verify_site(conn)
+        if first and accounts_exist(conn):
+            raise AccountsExist
         if lookup_account(conn, username) is not None:
             raise ValueError("Account already exists")
         conn.execute(

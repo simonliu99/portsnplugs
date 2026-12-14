@@ -56,6 +56,8 @@ async def serve_case(run_dir: Path, seeded: bool) -> None:
         app = create_app(
             database=database, fixture="dual", origin=origin, clock=clock, transport=transport,
             static=Path(os.environ["PORTSNPLUGS_BROWSER_STATIC"]),
+            # Stdout carries the harness protocol; the harness creates its accounts directly.
+            announce=lambda _line: None,
         )
         ready = asyncio.Event()
         server = BrowserServer(uvicorn.Config(app, log_level="warning", proxy_headers=False), ready)
