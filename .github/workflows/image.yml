@@ -1,0 +1,109 @@
+name: Container image
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BUILD_IMAGE: portsnplugs:build
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - &checkout
+        name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &build_image
+        name: Build Linux amd64 image
+        run: |
+          docker build --platform linux/amd64 --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile --tag "$BUILD_IMAGE" .
+
+  publish:
+    if: github.event_name == 'push' && github.repository == 'simonliu99/portsnplugs' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/master' && 'image-edge' || 'image-latest' }}
+      queue: max
+      cancel-in-progress: false
+    steps:
+      - *checkout
+      - *build_image
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Push image tags
+        run: |
+          image=ghcr.io/simonliu99/portsnplugs
+          repository=https://github.com/simonliu99/portsnplugs.git
+
+          if [[ $GITHUB_REF == refs/heads/master ]]; then
+            revision=$(git rev-parse HEAD)
+            identifier=$revision
+          elif [[ $GITHUB_REF =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            identifier=${GITHUB_REF#refs/tags/}
+          else
+            printf 'Unsupported publish ref: %s\n' "$GITHUB_REF" >&2
+            exit 1
+          fi
+
+          push_tag() {
+            docker tag "$BUILD_IMAGE" "$image:$1"
+            docker push "$image:$1"
+          }
+          push_tag "$identifier"
+
+          if [[ $GITHUB_REF == refs/heads/master ]]; then
+            rows=$(git ls-remote --exit-code "$repository" refs/heads/master)
+            master_row=$'^([0-9a-fA-F]{40})\trefs/heads/master$'
+            if [[ ! $rows =~ $master_row ]]; then
+              printf 'Expected one valid master ref from the upstream lookup\n' >&2
+              exit 1
+            fi
+            if [[ ${BASH_REMATCH[1]} == "$revision" ]]; then
+              push_tag edge
+            else
+              printf 'Skipping edge: upstream master points to %s\n' "${BASH_REMATCH[1]}"
+            fi
+          else
+            rows=$(git ls-remote --exit-code --refs --tags --sort=-version:refname "$repository" 'v*')
+            highest_ref=
+            while IFS= read -r row; do
+              ref=${row#*$'\t'}
+              if [[ $ref =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                oid=${row%%$'\t'*}
+                if [[ ! $oid =~ ^[0-9a-fA-F]{40}$ ]]; then
+                  printf 'Invalid object ID for stable upstream tag %s\n' "$ref" >&2
+                  exit 1
+                fi
+                highest_ref=$ref
+                break
+              fi
+            done <<< "$rows"
+            if [[ -z $highest_ref ]]; then
+              printf 'Expected a stable version tag from the upstream lookup\n' >&2
+              exit 1
+            fi
+            if [[ $highest_ref == "$GITHUB_REF" ]]; then
+              push_tag latest
+            else
+              printf 'Skipping latest: highest stable upstream tag is %s\n' "$highest_ref"
+            fi
+          fi
