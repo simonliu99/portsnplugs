@@ -1,0 +1,123 @@
+import asyncio
+import json
+import os
+import secrets
+import socket
+import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+import uvicorn
+
+from hub.app import create_app
+from hub.auth.store import create_account
+from hub.demo import fixture_import, fixture_initialize
+from hub.readers.fixture import Reply, Source, packaged_transport
+from hub.tests.support import CAPTURED
+
+
+class BrowserServer(uvicorn.Server):
+    def __init__(self, config: uvicorn.Config, ready: asyncio.Event) -> None:
+        super().__init__(config)
+        self.ready = ready
+
+    async def startup(self, sockets: Any = None) -> None:
+        await super().startup(sockets)
+        if self.started:
+            self.ready.set()
+
+
+async def serve_case(run_dir: Path, seeded: bool) -> None:
+    database = run_dir / "inventory.db"
+    fixture_initialize(database, "dual")
+    if seeded:
+        fixture_import(database, "dual", "browser-fixture")
+
+    control = run_dir / "conditions.json"
+    control.write_text('{"seconds": 1, "lost": []}')
+
+    def conditions() -> dict[str, Any]:
+        result: dict[str, Any] = json.loads(control.read_text())
+        return result
+
+    def clock() -> datetime:
+        return CAPTURED + timedelta(seconds=conditions()["seconds"])
+
+    async def transport(source: Source) -> Reply:
+        if source.id in conditions()["lost"]:
+            raise OSError("Synthetic transport loss")
+        return await packaged_transport(source)
+
+    @asynccontextmanager
+    async def running(listener: socket.socket, origin: str) -> AsyncIterator[None]:
+        app = create_app(
+            database=database, fixture="dual", origin=origin, clock=clock, transport=transport,
+            static=Path(os.environ["PORTSNPLUGS_BROWSER_STATIC"]),
+        )
+        ready = asyncio.Event()
+        server = BrowserServer(uvicorn.Config(app, log_level="warning", proxy_headers=False), ready)
+        with listener.dup() as connection:
+            task = asyncio.create_task(server.serve(sockets=[connection]))
+            started = asyncio.create_task(ready.wait())
+            try:
+                await asyncio.wait((task, started), return_when=asyncio.FIRST_COMPLETED)
+                if not server.started:
+                    raise RuntimeError("Fixture server did not start")
+                yield
+            finally:
+                started.cancel()
+                await asyncio.gather(started, return_exceptions=True)
+                server.should_exit = True
+                await task
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        async with running(listener, origin):
+            accounts = {}
+            roles: list[tuple[str, Literal["viewer", "editor"]]] = [("viewer", "viewer")]
+            if not seeded:
+                roles.extend((("editor", "editor"), ("otherEditor", "editor")))
+            for identity, role in roles:
+                username = role + "-" + secrets.token_hex(6)
+                password = secrets.token_urlsafe(24)
+                create_account(database, username, role, password, "browser-fixture", clock())
+                accounts[identity] = {"username": username, "password": password}
+            print(json.dumps({"origin": origin, "control": str(control), "accounts": accounts}), flush=True)
+            command = await asyncio.to_thread(sys.stdin.readline)
+
+        while command == "restart\n":
+            async with running(listener, origin):
+                print("ready", flush=True)
+                command = await asyncio.to_thread(sys.stdin.readline)
+        if command:
+            raise ValueError("Unknown browser harness command")
+
+
+async def run(run_dir: Path, extra: list[str]) -> int:
+    runner = ["npm", "run", "test:e2e", "--", *extra]
+    if sys.platform == "darwin":
+        runner = ["caffeinate", "-d", "-i", *runner]
+    # The Playwright fixture overrides the config URL with its own bound origin.
+    env = dict(
+        os.environ, PORTSNPLUGS_BROWSER_URL="http://127.0.0.1",
+        PORTSNPLUGS_BROWSER_RUN=str(run_dir.resolve()), PORTSNPLUGS_BROWSER_PYTHON=sys.executable,
+    )
+    process = await asyncio.create_subprocess_exec(*runner, cwd="web", env=env)
+    try:
+        async with asyncio.timeout(120):
+            return await process.wait()
+    finally:
+        if process.returncode is None:
+            process.terminate()
+            await process.wait()
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--serve":
+        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3] == "seeded"))
+    else:
+        raise SystemExit(asyncio.run(run(Path(sys.argv[1]), sys.argv[2:])))

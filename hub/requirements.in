@@ -1,0 +1,5 @@
+argon2-cffi==25.1.0
+fastapi==0.165.2
+pydantic==2.14.4
+PyYAML==6.0.2
+uvicorn==0.55.0

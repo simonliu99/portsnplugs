@@ -1,0 +1,9 @@
+{
+  "endpoint":"switch.test", "identity":"fixture-switch", "provenance":"Synthetic switch snapshot",
+  "sample_at":"2026-12-05T12:00:00Z",
+  "sample":{"kind":"switch","ports":[
+    {"id":"p1","speed_mbps":10000,"vlans":[20,40],"macs":[]},
+    {"id":"p2","speed_mbps":10000,"vlans":[20,40],"macs":[]},
+    {"id":"p3","speed_mbps":1000,"vlans":[20],"macs":["02:00:00:00:00:01","02:00:00:00:00:02"]}
+  ]}
+}

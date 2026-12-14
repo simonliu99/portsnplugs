@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+
+core=web/vendor/core
+expected=92a6ae5ea37cf71ca4566729957319725d25f042
+pinned=$(git rev-parse --verify "HEAD:$core")
+[[ "$pinned" == "$expected" ]] || { echo "Core gitlink differs from $expected" >&2; exit 1; }
+[[ -e "$core/.git" ]] || { echo "Core submodule is not initialized" >&2; exit 1; }
+actual=$(git -C "$core" rev-parse --verify HEAD)
+[[ "$actual" == "$pinned" ]] || { echo "Core checkout differs from $pinned" >&2; exit 1; }
+[[ -s "$core/dist/core.css" && -s "$core/dist/react/index.js" ]] ||
+    { echo "Core dist is missing or empty" >&2; exit 1; }
+[[ -s "$core/fonts/DMSans-latin-wght.woff2" && -s "$core/fonts/DMMono-latin-400.woff2" ]] ||
+    { echo "Core fonts are missing or empty" >&2; exit 1; }
+printf 'Core gitlink %s checkout %s\n' "$pinned" "$actual"

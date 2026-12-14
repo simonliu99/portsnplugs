@@ -1,0 +1,3 @@
+[submodule "web/vendor/core"]
+	path = web/vendor/core
+	url = ../core.git

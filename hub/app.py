@@ -1,0 +1,149 @@
+import asyncio
+import os
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, closing, suppress
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from hub.api.audit import audit_router
+from hub.api.inventory import inventory_router
+from hub.api.read import Catalog, read_router
+from hub.audit.write import host_actor
+from hub.auth.http import AuthHTTP, canonical_origin
+from hub.auth.store import Store
+from hub.db import connect, open_site, transaction
+from hub.demo import FixtureVolume, fixture_open
+from hub.live import LiveVolume, ReadSource, load_site, reconcile
+from hub.models import utc_now
+from hub.readers.fixture import Transport, packaged_settings, packaged_transport
+from hub.readers.refresh import Clock, Refresh
+
+STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+
+def create_app(
+    *,
+    database: Path | None = None,
+    fixture: str | None = None,
+    site: Path | None = None,
+    origin: str | None = None,
+    static: Path = STATIC,
+    clock: Clock = utc_now,
+    transport: Transport = packaged_transport,
+    schedule: bool = True,
+) -> FastAPI:
+    database = database or Path(os.environ.get("PORTSNPLUGS_DATABASE", "/data/inventory.db"))
+    profile = fixture if fixture is not None else os.environ.get("PORTSNPLUGS_FIXTURE", "")
+    configured_site = os.environ.get("PORTSNPLUGS_SITE")
+    if site is None and configured_site:
+        site = Path(configured_site)
+    browser_origin = canonical_origin(origin if origin is not None else os.environ.get("PORTSNPLUGS_ORIGIN", ""))
+    volume: FixtureVolume | LiveVolume | None = None
+
+    def active_volume() -> FixtureVolume | LiveVolume:
+        if volume is None:
+            raise RuntimeError("Application has not started")
+        return volume
+
+    def verify_volume(conn: sqlite3.Connection) -> sqlite3.Row:
+        return active_volume().verify(conn)
+
+    def catalog() -> Catalog:
+        current = active_volume()
+        if isinstance(current, LiveVolume):
+            return Catalog(tuple(
+                ReadSource(
+                    source.entry.id, source.entry.asset_id, source.entry.identity, "switch",
+                    "captured_snapshot", "snapshot", source.entry.freshness_seconds, source.digest,
+                    source.entry.ports,
+                )
+                for source in current.site.sources.values()
+            ), None)
+        return Catalog(tuple(
+            ReadSource(
+                source.id, source.asset_id, source.object_id, source.kind, source.mode,
+                "fixture", source.freshness_seconds,
+            )
+            for source in current.settings.sources
+        ), current.settings.grafana_url)
+
+    store = Store(database, clock, verify_volume)
+    auth = AuthHTTP(store, browser_origin)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        nonlocal volume
+        if site is not None:
+            if profile:
+                raise ValueError("Configure either PORTSNPLUGS_SITE or PORTSNPLUGS_FIXTURE")
+            live = LiveVolume(load_site(site))
+            open_site(database, live.site.site_id, live.profile)
+            with closing(connect(database)) as conn, transaction(conn, write=True):
+                live.verify(conn)
+                reconcile(conn, live.site, host_actor("hub-startup"), clock())
+            volume = live
+            store.prepare()
+            yield
+            return
+        if fixture is None:
+            if "PORTSNPLUGS_DEMO" in os.environ:
+                raise ValueError("The legacy anonymous demo setting was removed")
+            selected = os.environ.get("PORTSNPLUGS_SETTINGS")
+            if selected is None or Path(selected).read_bytes() != packaged_settings(profile):
+                raise ValueError("Runtime requires the exact packaged synthetic settings")
+        volume = fixture_open(database, profile)
+        store.prepare()
+        refresh = Refresh(database, volume, clock=clock, transport=transport)
+        task = asyncio.create_task(refresh.run()) if schedule else None
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(
+        title="Ports and Plugs", version="1", lifespan=lifespan,
+        docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False,
+        max_body_size=16_384,
+    )
+    app.middleware("http")(auth.guard)
+    app.include_router(auth.router())
+
+    api = APIRouter(prefix="/api/v1", dependencies=[Depends(auth.api_read, scope="function")])
+    api.include_router(read_router(auth, catalog, clock))
+    api.include_router(inventory_router(auth))
+    api.include_router(audit_router(auth))
+    app.include_router(api)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:
+        # Request data can contain credentials or a private draft.
+        return JSONResponse(
+            {"detail": [{"type": "invalid_request", "loc": ["body"], "msg": "Invalid request"}]},
+            status_code=422,
+        )
+
+    @app.get("/readyz", include_in_schema=False)
+    def ready() -> dict[str, str]:
+        return {"status": "ready"}
+
+    if (static / "index.html").is_file():
+        app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+
+        def page() -> FileResponse:
+            return FileResponse(static / "index.html")
+
+        def node_page(node_id: str) -> FileResponse:
+            return page()
+
+        for route in ("/", "/networking", "/power", "/nodes", "/sources", "/audit"):
+            app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
+        app.add_api_route("/nodes/{node_id}", node_page, methods=["GET"], include_in_schema=False)
+    return app

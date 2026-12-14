@@ -1,0 +1,134 @@
+import { Button, CenteredPage, Field, Notice, Panel, Spinner } from '@simonliu99/core';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+
+import type { Schema } from './api';
+
+type Session = Schema['SessionView'];
+type AuthState = { pending: true } | { pending: false; session?: Session; error?: string };
+
+const SessionContext = createContext<{ session: Session; expire: () => void } | null>(null);
+
+export function useSession() {
+  const value = useContext(SessionContext);
+  if (!value) throw new Error('A signed-in session is required');
+  return value;
+}
+
+function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      const bootstrap = await fetch('/auth/bootstrap', { cache: 'no-store' });
+      if (!bootstrap.ok) throw new Error('Could not start sign-in. Try again.');
+      const { csrf_token } = await bootstrap.json() as Schema['Bootstrap'];
+      const response = await fetch('/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+        body: JSON.stringify({ username: fields.get('username'), password: fields.get('password') }),
+      });
+      if (!response.ok) throw new Error('Could not sign in. Check your credentials and try again.');
+      onSignIn(await response.json() as Session);
+    } catch (failure: unknown) {
+      setError(failure instanceof Error ? failure.message : 'Could not sign in');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CenteredPage name="Ports and Plugs">
+      <Panel title="Sign in">
+        <form className="entry-form" onSubmit={signIn}>
+          {error && <Notice tone="neg">{error}</Notice>}
+          <Field label="Username" name="username" autoComplete="username" required />
+          <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+          <Button type="submit" variant="primary" loading={busy}>Sign in</Button>
+        </form>
+      </Panel>
+    </CenteredPage>
+  );
+}
+
+export function RequireSession({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<AuthState>({ pending: true });
+  const [attempt, setAttempt] = useState(0);
+  const expire = useCallback(() => setState({ pending: false }), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function restore() {
+      try {
+        const response = await fetch('/auth/session', { cache: 'no-store', signal: controller.signal });
+        if (response.status === 401) {
+          if (!controller.signal.aborted) expire();
+          return;
+        }
+        if (!response.ok) throw new Error('Session unavailable');
+        const session = await response.json() as Session;
+        if (!controller.signal.aborted) setState({ pending: false, session });
+      } catch {
+        if (!controller.signal.aborted) setState({ pending: false, error: 'Could not check your session' });
+      }
+    }
+    void restore();
+    return () => controller.abort();
+  }, [attempt, expire]);
+
+  if (state.pending || state.error) {
+    return (
+      <CenteredPage name="Ports and Plugs">
+        <Panel>
+          {state.pending ? <Spinner label="Checking session" /> : (
+            <Notice tone="neg" action={<Button onClick={() => {
+              setState({ pending: true });
+              setAttempt((current) => current + 1);
+            }}>Retry</Button>}>{state.error}</Notice>
+          )}
+        </Panel>
+      </CenteredPage>
+    );
+  }
+  if (!state.session) return <SignIn onSignIn={(session) => setState({ pending: false, session })} />;
+
+  return <SessionContext.Provider value={{ session: state.session, expire }}>{children}</SessionContext.Provider>;
+}
+
+export function AccountControls() {
+  const { session, expire } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function signOut() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/auth/logout', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': session.csrf_token },
+      });
+      if (!response.ok && response.status !== 401) throw new Error('Logout failed');
+      expire();
+    } catch {
+      setError('Could not sign out. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="account-controls">
+      <span>{session.username} · {session.role}</span>
+      <Button size="sm" onClick={signOut} loading={busy}>Sign out</Button>
+      {error && <Notice tone="neg">{error}</Notice>}
+    </div>
+  );
+}

@@ -1,0 +1,136 @@
+.source-meta {
+  margin: 0 0 1rem;
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
+.source-meta p {
+  margin: 0.2rem 0;
+}
+
+.source-meta strong {
+  text-transform: capitalize;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  margin: 0 0 1rem;
+}
+
+.facts dt {
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
+.facts dd {
+  margin: 0.25rem 0 0;
+}
+
+.link-id,
+.link-proof {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+}
+
+.link-proof {
+  max-width: 28rem;
+  white-space: normal;
+}
+
+.section {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.section h2 {
+  margin: 0;
+}
+
+[id]:target {
+  outline: 2px solid currentColor;
+  outline-offset: 0.2rem;
+}
+
+.account-controls,
+.inventory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.account-controls {
+  justify-content: flex-end;
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
+.entry-form,
+.inventory-item {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.entry-form p,
+.inventory-item p {
+  margin: 0;
+}
+
+.entry-form summary {
+  cursor: pointer;
+}
+
+.inventory-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inventory-components {
+  margin: 0;
+  padding-inline-start: 1rem;
+}
+
+.draft-revision {
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
+.audit-filters {
+  align-items: end;
+}
+
+.audit-subject,
+.audit-values dd {
+  overflow-wrap: anywhere;
+}
+
+.audit-changes {
+  min-width: 10rem;
+}
+
+.audit-changes summary {
+  cursor: pointer;
+}
+
+.audit-changes strong {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.audit-values {
+  margin: 0;
+  white-space: normal;
+}
+
+.audit-values dt {
+  color: var(--ink-muted);
+}
+
+.audit-values dd {
+  margin: 0 0 0.25rem;
+}

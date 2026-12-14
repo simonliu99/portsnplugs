@@ -1,0 +1,31 @@
+services:
+  hub:
+    image: "${PORTSNPLUGS_IMAGE:-portsnplugs:demo}"
+    pull_policy: never
+    init: true
+    network_mode: none
+    command: ["python", "-m", "deploy.runtime", "staff"]
+    environment:
+      PORTSNPLUGS_FIXTURE: "${PORTSNPLUGS_FIXTURE:-dual}"
+      PORTSNPLUGS_ORIGIN: "${PORTSNPLUGS_ORIGIN:?Set the exact staff browser origin}"
+      PORTSNPLUGS_SETTINGS: "/run/portsnplugs/settings.json"
+    volumes:
+      - inventory:/data
+      - type: bind
+        source: "../fixtures/settings/${PORTSNPLUGS_FIXTURE:-dual}.json"
+        target: /run/portsnplugs/settings.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PORTSNPLUGS_SOCKET_DIR:?Set the protected Linux socket directory}"
+        target: /run/portsnplugs/staff
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-m", "deploy.runtime", "ready", "unix"]
+      interval: 1s
+      timeout: 2s
+      retries: 15
+volumes:
+  inventory:

@@ -1,0 +1,19 @@
+schema_version: 1
+site_id: training-inventory
+site_name: Training Inventory
+inventory_revision: training-001
+assets:
+  - {id: training-switch-a, kind: switch, name: Training switch A}
+  - {id: training-switch-b, kind: switch, name: Training switch B}
+  - {id: training-switch-c, kind: switch, name: Training switch C}
+  - {id: training-pdu-a, kind: pdu, name: Training PDU A}
+  - {id: training-pdu-b, kind: pdu, name: Training PDU B}
+  - {id: training-pdu-c, kind: pdu, name: Training PDU C}
+  - {id: training-ups, kind: ups, name: Training UPS}
+  - {id: training-workstation, kind: node, name: Training workstation}
+  - {id: training-service, kind: node, name: Training service node}
+  - {id: training-build, kind: node, name: Training build node}
+  - {id: training-archive, kind: node, name: Training archive node}
+  - {id: training-kiosk, kind: node, name: Training kiosk}
+links: []
+sources: []

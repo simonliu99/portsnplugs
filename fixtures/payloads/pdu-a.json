@@ -1,0 +1,1 @@
+{"endpoint":"pdu-a.test","identity":"fixture-pdu-a","provenance":"Synthetic PDU A fixture","sample_at":"2026-12-05T12:00:00Z","sample":{"kind":"pdu","outlets":[{"id":"o1","energized":true},{"id":"o2","energized":false}]}}

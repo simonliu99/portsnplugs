@@ -1,0 +1,157 @@
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+
+from hub.auth.http import AuthHTTP, ReadAccess
+from hub.db import connect, transaction
+from hub.demo import FixtureUnavailable
+from hub.inventory import write
+from hub.models import ID, AssetKind, LinkKind
+
+
+class EditComponent(BaseModel):
+    id: str
+    kind: write.ComponentKind
+    label: str
+    bank_id: str | None
+    retired_at: datetime | None
+
+
+class EditAsset(BaseModel):
+    id: str
+    kind: AssetKind
+    name: str
+    management_address: str | None
+    retired_at: datetime | None
+    components: list[EditComponent]
+
+
+class EditLink(BaseModel):
+    id: str
+    kind: LinkKind
+    a: write.LinkEndpoint
+    b: write.LinkEndpoint
+    source: str
+    verifier: str
+    verified_at: datetime
+    evidence_note: str | None
+    ended_at: datetime | None
+    revision: int
+    source_revision: str | None
+
+
+class InventorySnapshot(BaseModel):
+    revision: int
+    assets: list[EditAsset]
+    links: list[EditLink]
+
+
+class MutationResult(BaseModel):
+    id: str
+    revision: int
+
+
+def etag(revision: int) -> str:
+    return f'"inventory-{revision}"'
+
+
+def snapshot(access: ReadAccess) -> InventorySnapshot:
+    conn = access.conn
+    parts: dict[str, list[EditComponent]] = {}
+    for row in conn.execute("SELECT * FROM components ORDER BY asset_id, label, id"):
+        parts.setdefault(row["asset_id"], []).append(EditComponent.model_validate(dict(row)))
+    assets = [
+        EditAsset.model_validate({**dict(row), "components": parts.get(row["id"], [])})
+        for row in conn.execute("SELECT * FROM assets ORDER BY name, id")
+    ]
+    links = [
+        EditLink(
+            id=row["id"], kind=row["kind"],
+            a=write.LinkEndpoint(asset_id=row["a_asset"], component_id=row["a_component"]),
+            b=write.LinkEndpoint(asset_id=row["b_asset"], component_id=row["b_component"]),
+            source=row["verification_source"], verifier=row["verifier_label"],
+            verified_at=row["verified_at"], evidence_note=row["evidence_note"],
+            ended_at=row["ended_at"], revision=row["revision"], source_revision=row["source_revision"],
+        )
+        for row in conn.execute("SELECT * FROM links ORDER BY revision DESC, id")
+    ]
+    return InventorySnapshot(revision=access.site["revision"], assets=assets, links=links)
+
+
+def inventory_router(auth: AuthHTTP) -> APIRouter:
+    router = APIRouter(prefix="/inventory")
+
+    @router.get("")
+    def read_inventory(
+        response: Response, access: Annotated[ReadAccess | None, Depends(auth.api_read, scope="function")],
+    ) -> InventorySnapshot:
+        assert access is not None
+        inventory = snapshot(access)
+        response.headers["ETag"] = etag(inventory.revision)
+        return inventory
+
+    def mutate(
+        request: Request, response: Response, change: Callable[[write.Edit], str],
+    ) -> MutationResult:
+        try:
+            with closing(connect(auth.store.database)) as conn, transaction(conn, write=True):
+                site = auth.store.verify_site(conn)
+                session = auth.require_session(conn, request)
+                auth.require_csrf(request, session)
+                if session.role != "editor":
+                    raise HTTPException(403, "Editor access required")
+                expected = request.headers.get("if-match")
+                if expected is None:
+                    raise HTTPException(428, "If-Match is required")
+                if expected != etag(site["revision"]):
+                    raise HTTPException(412, "Inventory revision changed")
+                revision = site["revision"] + 1
+                identity = change(write.Edit(conn, session.actor, auth.store.clock(), revision))
+        except write.MutationError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        except (FixtureUnavailable, sqlite3.Error) as exc:
+            raise HTTPException(503, "Inventory change could not be committed") from exc
+        response.headers["ETag"] = etag(revision)
+        return MutationResult(id=identity, revision=revision)
+
+    @router.post("/assets", status_code=201)
+    def create_asset(request: Request, response: Response, draft: write.AssetDraft) -> MutationResult:
+        return mutate(request, response, lambda edit: write.create_asset(edit, draft))
+
+    @router.patch("/assets/{asset_id}")
+    def change_asset(
+        request: Request, response: Response, asset_id: ID, draft: write.AssetUpdate | write.Retirement,
+    ) -> MutationResult:
+        return mutate(request, response, lambda edit: write.change_asset(edit, asset_id, draft))
+
+    @router.post("/assets/{asset_id}/components", status_code=201)
+    def create_component(
+        request: Request, response: Response, asset_id: ID, draft: write.ComponentDraft,
+    ) -> MutationResult:
+        return mutate(request, response, lambda edit: write.create_component(edit, asset_id, draft))
+
+    @router.patch("/assets/{asset_id}/components/{component_id}")
+    def change_component(
+        request: Request, response: Response, asset_id: ID, component_id: ID,
+        draft: write.ComponentUpdate | write.Retirement,
+    ) -> MutationResult:
+        return mutate(
+            request, response, lambda edit: write.change_component(edit, asset_id, component_id, draft),
+        )
+
+    @router.post("/links", status_code=201)
+    def create_link(request: Request, response: Response, draft: write.LinkDraft) -> MutationResult:
+        return mutate(request, response, lambda edit: write.create_link(edit, draft))
+
+    @router.patch("/links/{link_id}")
+    def change_link(
+        request: Request, response: Response, link_id: ID, draft: write.LinkDraft | write.EndLink,
+    ) -> MutationResult:
+        return mutate(request, response, lambda edit: write.change_link(edit, link_id, draft))
+
+    return router

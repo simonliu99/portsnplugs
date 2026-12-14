@@ -1,0 +1,12 @@
+{
+  "site_id": "demo-dual",
+  "name": "Dual Feed Demo",
+  "grafana_url": "https://grafana.example.test/d/demo-node",
+  "sources": [
+    {"id":"source-switch","asset_id":"fabric","object_id":"fixture-switch","endpoint":"switch.test","payload":"switch","kind":"switch","mode":"captured_snapshot","freshness_seconds":60,"timeout_seconds":2,"interval_seconds":5,"future_tolerance_seconds":5},
+    {"id":"source-pdu-a","asset_id":"strip-a","object_id":"fixture-pdu-a","endpoint":"pdu-a.test","payload":"pdu-a","kind":"pdu","mode":"synthetic","freshness_seconds":60,"timeout_seconds":2,"interval_seconds":5,"future_tolerance_seconds":5},
+    {"id":"source-pdu-b","asset_id":"strip-b","object_id":"fixture-pdu-b","endpoint":"pdu-b.test","payload":"pdu-b","kind":"pdu","mode":"synthetic","freshness_seconds":60,"timeout_seconds":2,"interval_seconds":5,"future_tolerance_seconds":5},
+    {"id":"source-ups","asset_id":"standby","object_id":"fixture-ups","endpoint":"ups.test","payload":"ups","kind":"ups","mode":"synthetic","freshness_seconds":60,"timeout_seconds":2,"interval_seconds":5,"future_tolerance_seconds":5},
+    {"id":"source-metrics","asset_id":"compute","object_id":"fixture-compute","endpoint":"metrics.test","payload":"metrics","kind":"metrics","mode":"synthetic","freshness_seconds":60,"timeout_seconds":2,"interval_seconds":5,"future_tolerance_seconds":5}
+  ]
+}

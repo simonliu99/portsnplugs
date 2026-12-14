@@ -1,0 +1,46 @@
+schema_version: 1
+site_id: demo-dual
+site_name: Dual Feed Demo
+inventory_revision: dual-002
+assets:
+  - id: fabric
+    kind: switch
+    name: Demo switch
+    ports: [{id: p1}, {id: p2}, {id: p3}]
+    lags: [{id: lag1, members: [p1, p2]}]
+  - id: strip-a
+    kind: pdu
+    name: Demo PDU A
+    banks: [{id: b1}]
+    outlets: [{id: o1, bank: b1}, {id: o2, bank: b1}]
+  - id: strip-b
+    kind: pdu
+    name: Demo PDU B
+    banks: [{id: b1}]
+    outlets: [{id: o1, bank: b1}, {id: o2, bank: b1}]
+  - id: standby
+    kind: ups
+    name: Demo UPS
+  - id: compute
+    kind: node
+    name: Dual-fed node
+    interfaces: [{id: eth0}]
+    psus: [{id: ps1}, {id: ps2}]
+  - id: inventory-only
+    kind: node
+    name: Inventory-only node
+    psus: [{id: ps1}]
+links:
+  - id: network-compute
+    kind: ethernet
+    endpoints: [fabric/p3, compute/eth0]
+    verification: {source: synthetic-demo, verifier: fixture-author, date: "2026-12-05", revision: dual-001}
+  - id: power-compute-a
+    kind: power_feed
+    endpoints: [strip-a/o1, compute/ps1]
+    verification: {source: synthetic-demo, verifier: fixture-author, date: "2026-12-05", revision: dual-001}
+  - id: power-compute-b
+    kind: power_feed
+    endpoints: [strip-b/o1, compute/ps2]
+    verification: {source: synthetic-demo, verifier: fixture-author, date: "2026-12-05", revision: dual-001}
+sources: []

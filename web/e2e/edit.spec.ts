@@ -1,0 +1,328 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { Inventory, InventoryAsset, InventoryLink } from '../src/inventory/api';
+import { signIn, test } from './fixtures';
+
+test.use({ seeded: false });
+
+async function startDraft(page: Page, trigger: string, title = trigger) {
+  await page.getByRole('button', { name: trigger, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: title, exact: true });
+  await expect(dialog.getByText(/Inventory revision \d+/)).toBeVisible();
+  return dialog;
+}
+
+async function addAsset(page: Page, kind: string, name: string) {
+  const dialog = await startDraft(page, 'Add ' + kind);
+  await dialog.getByLabel('Name', { exact: true }).fill(name);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+async function addComponent(page: Page, kind: string, label: string, bank?: string) {
+  const dialog = await startDraft(page, 'Add ' + kind);
+  await dialog.getByLabel('Label', { exact: true }).fill(label);
+  if (bank) await dialog.getByLabel('Bank', { exact: true }).selectOption({ label: bank });
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+async function openDetails(page: Page, name: string) {
+  await page.locator('summary').filter({ hasText: name }).click();
+}
+
+async function readInventory(page: Page): Promise<{ inventory: Inventory; etag: string }> {
+  return page.evaluate(async () => {
+    const response = await fetch('/api/v1/inventory', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Inventory read failed with status ' + response.status);
+    const etag = response.headers.get('ETag');
+    if (!etag) throw new Error('Inventory read did not return an ETag');
+    return { inventory: await response.json() as Inventory, etag };
+  });
+}
+
+function namedAsset(inventory: Inventory, name: string): InventoryAsset {
+  const asset = inventory.assets.find((entry) => entry.name === name);
+  if (!asset) throw new Error('Missing asset ' + name);
+  return asset;
+}
+
+function activeLink(inventory: Inventory): InventoryLink {
+  const active = inventory.links.filter(({ ended_at }) => !ended_at);
+  expect(active).toHaveLength(1);
+  return active[0];
+}
+
+test('edits unseeded inventory, checks shared wiring and history, and enforces viewer access', async ({
+  page, fixtureServer,
+}) => {
+  test.setTimeout(75_000);
+  const { editor, viewer } = fixtureServer.accounts;
+  if (!editor) throw new Error('Editor account was not provisioned');
+  await signIn(page, '/networking', editor);
+  const empty = await readInventory(page);
+  expect(empty.inventory.assets).toEqual([]);
+  expect(empty.inventory.links).toEqual([]);
+
+  await addAsset(page, 'switch', 'Workshop switch');
+  await openDetails(page, 'Manage assets and components');
+  await addComponent(page, 'port', 'Uplink');
+  const switchPanel = page.getByRole('region', { name: 'Workshop switch', exact: true });
+  await expect(switchPanel.getByRole('cell', { name: 'Uplink', exact: true })).toBeVisible();
+
+  await page.goto('/power');
+  await addAsset(page, 'PDU', 'Workshop PDU');
+  await addAsset(page, 'UPS', 'Workshop UPS');
+  await openDetails(page, 'Manage assets and components');
+  await addComponent(page, 'bank', 'Bank one');
+  await addComponent(page, 'outlet', 'Outlet one', 'Bank one');
+  await addComponent(page, 'outlet', 'Outlet two', 'Bank one');
+
+  await page.goto('/nodes');
+  await addAsset(page, 'node', 'Workshop server');
+  await openDetails(page, 'Manage assets and components');
+  await addComponent(page, 'PSU inlet', 'Primary inlet');
+  const added = await readInventory(page);
+  const node = namedAsset(added.inventory, 'Workshop server');
+  const pdu = namedAsset(added.inventory, 'Workshop PDU');
+  expect(node.components.map(({ kind, label }) => [kind, label])).toEqual([['psu', 'Primary inlet']]);
+  const uplink = namedAsset(added.inventory, 'Workshop switch').components;
+  expect(uplink).toHaveLength(1);
+  expect(uplink[0]).toMatchObject({ kind: 'port', label: 'Uplink' });
+  expect(namedAsset(added.inventory, 'Workshop UPS').kind).toBe('ups');
+  const bank = pdu.components.find(({ kind }) => kind === 'bank');
+  const firstOutlet = pdu.components.find(({ label }) => label === 'Outlet one');
+  const secondOutlet = pdu.components.find(({ label }) => label === 'Outlet two');
+  if (!bank || !firstOutlet || !secondOutlet) throw new Error('PDU bank and outlets were not created');
+  expect(firstOutlet.bank_id).toBe(bank.id);
+  expect(secondOutlet.bank_id).toBe(bank.id);
+
+  await page.goto('/power');
+  await openDetails(page, 'Manage assets and components');
+  const create = await startDraft(page, 'Add link from Workshop PDU / Outlet one', 'Add link');
+  await expect(create.getByLabel('PDU outlet')).toHaveValue(pdu.id + '/' + firstOutlet.id);
+  await create.getByLabel('Node PSU inlet').selectOption({ label: 'Workshop server / Primary inlet' });
+  await create.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(create).toBeVisible();
+  expect((await readInventory(page)).inventory.links).toEqual([]);
+  await create.getByLabel('Evidence note').fill('Traced the primary power cable');
+  await create.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(create).toBeVisible();
+  expect((await readInventory(page)).inventory.links).toEqual([]);
+  await create.getByLabel('I verified these endpoints').check();
+  await create.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(create).toBeHidden();
+
+  const firstLink = activeLink((await readInventory(page)).inventory);
+  expect(firstLink).toMatchObject({
+    kind: 'power_feed', a: { asset_id: pdu.id, component_id: firstOutlet.id },
+    b: { asset_id: node.id, component_id: node.components[0].id },
+    evidence_note: 'Traced the primary power cable',
+  });
+  const proof = 'Verified by ' + editor.username;
+  const pduPanel = page.getByRole('region', { name: 'Workshop PDU', exact: true });
+  await expect(pduPanel.getByText(firstLink.id, { exact: true })).toBeVisible();
+  await expect(pduPanel.getByText(proof)).toBeVisible();
+  await page.getByRole('link', { name: 'Workshop server / Primary inlet' }).click();
+  await expect(page).toHaveURL('/nodes/' + node.id);
+  await expect(pduPanel.getByText(firstLink.id, { exact: true })).toBeVisible();
+  await expect(pduPanel.getByText(proof)).toBeVisible();
+
+  await openDetails(page, 'Manage active links');
+  const replace = await startDraft(page, 'Replace link');
+  await replace.getByLabel('PDU outlet').selectOption({ label: 'Workshop PDU / Outlet two' });
+  await replace.getByLabel('Evidence note').fill('Moved the primary cable to outlet two');
+  await replace.getByLabel('I verified these endpoints').check();
+  await replace.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(replace).toBeHidden();
+  const replacement = activeLink((await readInventory(page)).inventory);
+  expect(replacement.id).not.toBe(firstLink.id);
+  expect(replacement.a).toEqual({ asset_id: pdu.id, component_id: secondOutlet.id });
+  await expect(page.getByRole('link', { name: 'Workshop PDU / Outlet two' })).toBeVisible();
+  await openDetails(page, 'Ended link history');
+  await expect(page.getByText('Traced the primary power cable')).toBeVisible();
+
+  await openDetails(page, 'Manage assets and components');
+  const rename = await startDraft(page, 'Edit Workshop server', 'Edit asset');
+  await rename.getByLabel('Name', { exact: true }).fill('Renamed server');
+  await rename.getByLabel('Management address').fill('192.0.2.42');
+  await rename.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(rename).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Renamed server', level: 1 })).toBeVisible();
+
+  const retire = await startDraft(page, 'Retire Renamed server', 'Retire asset');
+  await retire.getByRole('button', { name: 'Retire asset', exact: true }).click();
+  await expect(retire).toBeHidden();
+  await expect(page.getByText('Node not found', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Renamed server', level: 1 })).toHaveCount(0);
+  await page.goto('/power');
+  await openDetails(page, 'Ended link history');
+  await expect(page.getByText('Moved the primary cable to outlet two')).toBeVisible();
+  await expect(page.getByText('Traced the primary power cable')).toBeVisible();
+
+  const beforeRestart = await readInventory(page);
+  const retired = namedAsset(beforeRestart.inventory, 'Renamed server');
+  expect(retired.id).toBe(node.id);
+  expect(retired.management_address).toBe('192.0.2.42');
+  expect(retired.retired_at).toBeTruthy();
+  expect(beforeRestart.inventory.links).toHaveLength(2);
+  expect(beforeRestart.inventory.links.every(({ ended_at }) => ended_at)).toBe(true);
+  await fixtureServer.restart();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Power', level: 1 })).toBeVisible();
+  expect(await readInventory(page)).toEqual(beforeRestart);
+  await openDetails(page, 'Ended link history');
+  await expect(page.getByText(replacement.id, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByLabel('Username')).toBeVisible();
+  expect(await page.evaluate(async () => (await fetch('/api/v1/power')).status)).toBe(401);
+
+  await signIn(page, '/power', viewer);
+  for (const [path, heading] of [['/power', 'Power'], ['/networking', 'Networking'], ['/nodes', 'Nodes']]) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Add / })).toHaveCount(0);
+    await expect(page.getByText('Manage assets and components')).toHaveCount(0);
+  }
+  const viewerWrite = await page.evaluate(async (etag) => {
+    const session = await fetch('/auth/session');
+    const { csrf_token } = await session.json() as { csrf_token: string };
+    const response = await fetch('/api/v1/inventory/assets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token, 'If-Match': etag },
+      body: JSON.stringify({ kind: 'ups', name: 'Viewer write check' }),
+    });
+    return { session: session.status, write: response.status };
+  }, beforeRestart.etag);
+  expect(viewerWrite).toEqual({ session: 200, write: 403 });
+});
+
+test('keeps a stale draft open until the editor reviews and resubmits', async ({ page, context, fixtureServer }) => {
+  const { editor } = fixtureServer.accounts;
+  if (!editor) throw new Error('Editor account was not provisioned');
+  await signIn(page, '/networking', editor);
+  const opened = await readInventory(page);
+  const draft = await startDraft(page, 'Add switch');
+  await draft.getByLabel('Name', { exact: true }).fill('Draft switch');
+  await draft.getByLabel('Management address').fill('192.0.2.43');
+
+  const other = await context.newPage();
+  await other.goto('/networking');
+  await addAsset(other, 'switch', 'Concurrent switch');
+  const concurrent = await readInventory(other);
+  expect(concurrent.etag).not.toBe(opened.etag);
+  await other.close();
+
+  const [stale] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.url().endsWith('/api/v1/inventory/assets') && response.request().method() === 'POST'),
+    draft.getByRole('button', { name: 'Save', exact: true }).click(),
+  ]);
+  expect(stale.status()).toBe(412);
+  expect(stale.request().headers()['if-match']).toBe(opened.etag);
+  await expect(draft.getByText(/Inventory changed while this draft was open/)).toBeVisible();
+  await expect(draft.getByLabel('Name', { exact: true })).toHaveValue('Draft switch');
+  await expect(draft.getByLabel('Management address')).toHaveValue('192.0.2.43');
+  await expect(draft.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  expect(await readInventory(page)).toEqual(concurrent);
+
+  await draft.getByRole('button', { name: 'Refresh and review' }).click();
+  await expect(draft.getByText(/Review the latest inventory before saving your draft/)).toBeVisible();
+  await expect(draft.getByText('Existing assets of this type · Concurrent switch')).toBeVisible();
+  await expect(draft.getByLabel('Name', { exact: true })).toHaveValue('Draft switch');
+  await expect(draft.getByLabel('Management address')).toHaveValue('192.0.2.43');
+  expect(await readInventory(page)).toEqual(concurrent);
+  await draft.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(draft).toBeHidden();
+  const final = await readInventory(page);
+  expect(final.inventory.revision).toBe(concurrent.inventory.revision + 1);
+  expect(final.inventory.assets.map(({ name }) => name).sort()).toEqual(['Concurrent switch', 'Draft switch']);
+  expect(namedAsset(final.inventory, 'Draft switch').management_address).toBe('192.0.2.43');
+});
+
+async function saveEdit(dialog: Locator) {
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+async function reviewStaleEdit(page: Page, dialog: Locator) {
+  const [response] = await Promise.all([
+    page.waitForResponse((reply) => reply.request().method() === 'PATCH'
+      && reply.url().includes('/api/v1/inventory/assets/')),
+    dialog.getByRole('button', { name: 'Save', exact: true }).click(),
+  ]);
+  expect(response.status()).toBe(412);
+  await dialog.getByRole('button', { name: 'Refresh and review' }).click();
+  await expect(dialog.getByText(/Review the latest inventory before saving your draft/)).toBeVisible();
+}
+
+test('keeps a stale draft open while preserving another editor’s changes', async ({
+  page, browser, fixtureServer,
+}) => {
+  test.setTimeout(60_000);
+  const { editor, otherEditor } = fixtureServer.accounts;
+  if (!editor || !otherEditor) throw new Error('Two editor accounts are required');
+  const otherContext = await browser.newContext({ baseURL: fixtureServer.origin });
+  try {
+    const other = await otherContext.newPage();
+    await signIn(page, '/networking', editor);
+    await addAsset(page, 'switch', 'Shared switch');
+    await openDetails(page, 'Manage assets and components');
+    await signIn(other, '/networking', otherEditor);
+    await openDetails(other, 'Manage assets and components');
+
+    const rename = await startDraft(page, 'Edit Shared switch', 'Edit asset');
+    await rename.getByLabel('Name', { exact: true }).fill('Renamed switch');
+    const address = await startDraft(other, 'Edit Shared switch', 'Edit asset');
+    await address.getByLabel('Management address').fill('192.0.2.50');
+    await saveEdit(address);
+
+    await reviewStaleEdit(page, rename);
+    await expect(rename.getByLabel('Name', { exact: true })).toHaveValue('Renamed switch');
+    await expect(rename.getByLabel('Overwrite these fields')).toHaveCount(0);
+    await saveEdit(rename);
+    const renamed = namedAsset((await readInventory(page)).inventory, 'Renamed switch');
+    expect(renamed.management_address).toBe('192.0.2.50');
+
+    await other.reload();
+    await openDetails(other, 'Manage assets and components');
+    const sameField = await startDraft(page, 'Edit Renamed switch', 'Edit asset');
+    await sameField.getByLabel('Name', { exact: true }).fill('Chosen name');
+    const concurrent = await startDraft(other, 'Edit Renamed switch', 'Edit asset');
+    await concurrent.getByLabel('Name', { exact: true }).fill('Concurrent name');
+    await saveEdit(concurrent);
+    await reviewStaleEdit(page, sameField);
+    await expect(sameField.getByText('Name changed to Concurrent name while this draft was open.')).toBeVisible();
+    await expect(sameField.getByLabel('Name', { exact: true })).toHaveValue('Chosen name');
+    await expect(sameField.getByLabel('Overwrite these fields')).not.toBeChecked();
+    await sameField.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(sameField).toBeVisible();
+    expect(namedAsset((await readInventory(page)).inventory, 'Concurrent name').id).toBe(renamed.id);
+    await sameField.getByLabel('Overwrite these fields').check();
+    await saveEdit(sameField);
+    expect(namedAsset((await readInventory(page)).inventory, 'Chosen name').id).toBe(renamed.id);
+
+    await page.goto('/power');
+    await addAsset(page, 'PDU', 'Shared PDU');
+    await openDetails(page, 'Manage assets and components');
+    await addComponent(page, 'bank', 'Original bank');
+    await addComponent(page, 'bank', 'New bank');
+    await addComponent(page, 'outlet', 'Shared outlet', 'Original bank');
+    await other.goto('/power');
+    await openDetails(other, 'Manage assets and components');
+    const relabel = await startDraft(page, 'Edit Shared PDU / Shared outlet', 'Edit component');
+    await relabel.getByLabel('Label', { exact: true }).fill('Named outlet');
+    const move = await startDraft(other, 'Edit Shared PDU / Shared outlet', 'Edit component');
+    await move.getByLabel('Bank', { exact: true }).selectOption({ label: 'New bank' });
+    await saveEdit(move);
+    await reviewStaleEdit(page, relabel);
+    await expect(relabel.getByLabel('Label', { exact: true })).toHaveValue('Named outlet');
+    await expect(relabel.getByLabel('Overwrite these fields')).toHaveCount(0);
+    await saveEdit(relabel);
+    const { components } = namedAsset((await readInventory(page)).inventory, 'Shared PDU');
+    const bank = components.find(({ label }) => label === 'New bank');
+    expect(bank).toBeDefined();
+    expect(components.find(({ label }) => label === 'Named outlet')?.bank_id).toBe(bank?.id);
+  } finally {
+    await otherContext.close();
+  }
+});

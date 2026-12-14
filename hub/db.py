@@ -1,0 +1,111 @@
+import fcntl
+import os
+import sqlite3
+import stat
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+MIGRATIONS = tuple(
+    Path(__file__).with_name("migrations") / name for name in ("001.sql", "002.sql", "003.sql", "004.sql")
+)
+VOLUME_LOCK = ".initialize.lock"
+
+
+def connect(database: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
+    uri = database.resolve().as_uri() + "?mode=rw"
+    conn = sqlite3.connect(
+        uri, uri=True, isolation_level=None, timeout=3, check_same_thread=check_same_thread,
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA recursive_triggers = ON")
+    return conn
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection, *, write: bool = False) -> Iterator[None]:
+    conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+    try:
+        yield
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+@contextmanager
+def volume_lock(directory: Path) -> Iterator[None]:
+    descriptor = os.open(directory / VOLUME_LOCK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "a") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Invalid volume lock file")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def migrate(conn: sqlite3.Connection, version: int, *, target: int = len(MIGRATIONS)) -> None:
+    for number, migration in enumerate(MIGRATIONS[version:target], start=version + 1):
+        statement = ""
+        for line in migration.read_text().splitlines(keepends=True):
+            statement += line
+            if sqlite3.complete_statement(statement):
+                conn.execute(statement)
+                statement = ""
+        if statement.strip():
+            raise ValueError(f"Incomplete migration {number}")
+        conn.execute(f"PRAGMA user_version = {number}")
+
+
+def initialize(database: Path, site_id: str, name: str, profile: str) -> None:
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with volume_lock(database.parent):
+        if any(entry.name.startswith(".restore-") for entry in database.parent.iterdir()):
+            raise ValueError("Volume contains an interrupted restore; use a fresh volume")
+        database.touch(mode=0o600, exist_ok=False)
+        try:
+            with closing(connect(database)) as conn:
+                conn.execute("PRAGMA journal_mode = WAL")
+                with transaction(conn, write=True):
+                    migrate(conn, 0)
+                    conn.execute(
+                        "INSERT INTO site (singleton, id, name, profile) VALUES (1, ?, ?, ?)",
+                        (site_id, name, profile),
+                    )
+        except BaseException:
+            database.unlink()
+            raise
+
+
+def require_site(conn: sqlite3.Connection, site_id: str, profile: str) -> sqlite3.Row:
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT * FROM site WHERE singleton = 1"
+    ).fetchone()
+    if row is None or row["id"] != site_id or row["profile"] != profile:
+        raise ValueError("Database site or profile does not match settings")
+    return row
+
+
+def open_site(database: Path, site_id: str, profile: str) -> None:
+    with closing(connect(database)) as conn:
+        if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+            schema_version(conn)
+            require_site(conn, site_id, profile)
+            if conn.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
+                raise ValueError("Could not enable WAL mode for the site database")
+        with transaction(conn, write=True):
+            migrate_site(conn, site_id, profile)
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    version: int = conn.execute("PRAGMA user_version").fetchone()[0]
+    if not 1 <= version <= len(MIGRATIONS):
+        raise ValueError("Unsupported or uninitialized schema")
+    return version
+
+
+def migrate_site(conn: sqlite3.Connection, site_id: str, profile: str) -> None:
+    version = schema_version(conn)
+    require_site(conn, site_id, profile)
+    migrate(conn, version)

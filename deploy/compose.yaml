@@ -1,0 +1,29 @@
+services:
+  hub:
+    image: "${PORTSNPLUGS_IMAGE:-portsnplugs:demo}"
+    pull_policy: never
+    init: true
+    environment:
+      PORTSNPLUGS_FIXTURE: "${PORTSNPLUGS_FIXTURE:-dual}"
+      PORTSNPLUGS_ORIGIN: "${PORTSNPLUGS_ORIGIN:-http://portsnplugs.localhost:8080}"
+      PORTSNPLUGS_SETTINGS: "/run/portsnplugs/settings.json"
+    ports:
+      - target: 8000
+        published: "${PORTSNPLUGS_PORT:-8080}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - inventory:/data
+      - type: bind
+        source: "../fixtures/settings/${PORTSNPLUGS_FIXTURE:-dual}.json"
+        target: /run/portsnplugs/settings.json
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-m", "deploy.runtime", "ready", "tcp"]
+      interval: 1s
+      timeout: 2s
+      retries: 15
+volumes:
+  inventory:

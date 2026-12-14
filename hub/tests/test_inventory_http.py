@@ -1,0 +1,188 @@
+import select
+import sqlite3
+import subprocess
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from pathlib import Path
+from threading import Event
+
+import pytest
+from fastapi import FastAPI
+
+from hub.api import inventory
+from hub.auth.http import ReadAccess
+from hub.db import connect, transaction
+from hub.tests.support import (
+    INVENTORY,
+    cli,
+    cli_argv,
+    fixture_client,
+    login,
+    mounted_api,
+    provision,
+    seeded,
+)
+
+
+def endpoint(asset_id: str, component_id: str) -> dict[str, str]:
+    return {"asset_id": asset_id, "component_id": component_id}
+
+
+def feed(a: dict[str, str], b: dict[str, str]) -> dict[str, object]:
+    return {
+        "kind": "power_feed", "a": a, "b": b, "confirmed": True,
+        "evidence_note": "Verified against both fixture endpoint labels",
+    }
+
+
+def test_mounted_inventory_write_matrix(tmp_path: Path) -> None:
+    database = seeded(tmp_path)
+    editor, viewer = provision(database, "editor"), provision(database)
+    with fixture_client(database) as admin, fixture_client(database) as reader, fixture_client(database) as anon:
+        write = login(admin, editor)
+        view = login(reader, viewer)
+        spare = admin.post(
+            INVENTORY + "/assets/compute/components", headers={**write, "If-Match": '"inventory-1"'},
+            json={"kind": "psu", "label": "Spare inlet"},
+        )
+        assert spare.status_code == 201
+        spare_id = spare.json()["id"]
+        cases = [
+            ("POST", "/assets", "/assets", {"kind": "ups", "name": "Other UPS"}, 201),
+            ("PATCH", "/assets/{asset_id}", "/assets/compute", {"name": "Renamed node"}, 200),
+            ("POST", "/assets/{asset_id}/components", "/assets/fabric/components", {"kind": "port", "label": "New port"}, 201),
+            ("PATCH", "/assets/{asset_id}/components/{component_id}", "/assets/compute/components/ps1", {"label": "Renamed inlet"}, 200),
+            ("POST", "/links", "/links", feed(endpoint("strip-a", "o2"), endpoint("compute", spare_id)), 201),
+            ("PATCH", "/links/{link_id}", "/links/power-compute-b", feed(endpoint("strip-b", "o2"), endpoint("compute", "ps2")), 200),
+        ]
+        assert isinstance(admin.app, FastAPI)
+        assert mounted_api(admin.app, {"POST", "PUT", "PATCH", "DELETE"}) == {
+            (method, INVENTORY + pattern) for method, pattern, *_ in cases
+        }
+        for method, _, suffix, body, success in cases:
+            path = INVENTORY + suffix
+            current = admin.get(INVENTORY)
+            assert current.status_code == 200
+            tag = current.headers["etag"]
+            headers = {**write, "If-Match": tag}
+            assert anon.request(method, path, headers=headers, json=body).status_code == 401
+            for rejection, expected, detail in (
+                ({**view, "If-Match": tag}, 403, "Editor access required"),
+                ({**headers, "Origin": "https://invalid.test"}, 403, "Invalid Origin"),
+                ({**headers, "X-CSRF-Token": "invalid"}, 403, "Invalid CSRF token"),
+                ({**headers, "If-Match": '"inventory-0"'}, 412, "Inventory revision changed"),
+                (write, 428, "If-Match is required"),
+            ):
+                client = reader if detail == "Editor access required" else admin
+                response = client.request(method, path, headers=rejection, json=body)
+                assert response.status_code == expected, path
+                assert response.json()["detail"] == detail, path
+            assert admin.get(INVENTORY).json() == current.json()
+            changed = admin.request(method, path, headers=headers, json=body)
+            assert changed.status_code == success, changed.text
+            assert changed.json()["revision"] == current.json()["revision"] + 1
+            assert changed.headers["etag"] == f'"inventory-{changed.json()["revision"]}"'
+
+    with closing(connect(database)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM audit_events WHERE revision IS NOT NULL").fetchone()[0] == 8
+
+
+def test_read_snapshot_survives_worker_thread_handoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = seeded(tmp_path)
+    viewer = provision(database)
+    project = inventory.snapshot
+    called = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def read_in_worker(access: ReadAccess) -> inventory.InventorySnapshot:
+            called.set()
+            return pool.submit(project, access).result(timeout=20)
+
+        monkeypatch.setattr(inventory, "snapshot", read_in_worker)
+        with fixture_client(database) as client:
+            login(client, viewer)
+            result = client.get(INVENTORY)
+            assert called.is_set()
+            assert result.status_code == 200, result.text
+            assert result.json()["revision"] == 1
+            assert result.headers["etag"] == '"inventory-1"'
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_real_cli_demotion_at_writer_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str,
+) -> None:
+    database = seeded(tmp_path)
+    account = provision(database, "editor")
+    entered, proceed = Event(), Event()
+
+    @contextmanager
+    def pause(conn: sqlite3.Connection, *, write: bool = False) -> Iterator[None]:
+        assert write
+        if when == "before":
+            entered.set()
+            assert proceed.wait(25)
+        with transaction(conn, write=write):
+            if when == "after":
+                entered.set()
+                assert proceed.wait(25)
+            yield
+
+    monkeypatch.setattr(inventory, "transaction", pause)
+    with fixture_client(database) as client, ThreadPoolExecutor() as pool:
+        headers = {**login(client, account), "If-Match": '"inventory-1"'}
+        edit = pool.submit(
+            client.post, INVENTORY + "/assets", headers=headers,
+            json={"kind": "ups", "name": "Before demotion"},
+        )
+        arguments = ("accounts", "role", account.username, "--role", "viewer", "--operator", "host-test")
+        try:
+            assert entered.wait(25)
+            if when == "before":
+                demotion = cli(database, *arguments)
+                assert demotion.returncode == 0, demotion.stderr
+            else:
+                # Print from the CLI process immediately before its first real SQLite BEGIN IMMEDIATE.
+                hook = (
+                    "import runpy, sys; from contextlib import contextmanager; import hub.db as db\n"
+                    "real = db.transaction\n"
+                    "@contextmanager\n"
+                    "def traced(conn, *, write=False):\n"
+                    "    if write: print('writer requested', flush=True)\n"
+                    "    with real(conn, write=write): yield\n"
+                    "db.transaction = traced\n"
+                    "sys.argv = ['hub.cli', *sys.argv[1:]]\n"
+                    "runpy.run_module('hub.cli', run_name='__main__')"
+                )
+                argv = cli_argv(database, *arguments)
+                with subprocess.Popen(
+                    [argv[0], "-c", hook, *argv[3:]], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ) as child:
+                    try:
+                        output = child.stdout
+                        assert output is not None
+                        ready, _, _ = select.select([output], [], [], 20)
+                        assert ready and output.readline() == "writer requested\n"
+                    finally:
+                        proceed.set()
+                        try:
+                            _, stderr = child.communicate(timeout=25)
+                        except subprocess.TimeoutExpired:
+                            child.kill()
+                            child.communicate()
+                            raise
+                    assert child.returncode == 0, stderr
+        finally:
+            proceed.set()
+        response = edit.result(timeout=25)
+        assert response.status_code == (401 if when == "before" else 201), response.text
+        assert client.get("/api/v1/inventory").status_code == 401
+    with closing(connect(database)) as conn:
+        audit = [row[0] for row in conn.execute("SELECT action FROM audit_events ORDER BY id")]
+        assert audit[-2:] == (
+            ["login.success", "account.role"] if when == "before" else ["asset.create", "account.role"]
+        )
+        assert conn.execute("SELECT revision FROM site").fetchone()[0] == (1 if when == "before" else 2)

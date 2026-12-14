@@ -1,0 +1,23 @@
+schema_version: 1
+site_id: example-live
+site_name: Example Live Site
+inventory_revision: example-001
+assets:
+  - id: sw-1
+    kind: switch
+    name: Example switch one
+    ports: [{id: p1}, {id: p2}, {id: p3}]
+  - id: sw-2
+    kind: switch
+    name: Example switch two
+    ports: [{id: p1}, {id: p2}, {id: p3}]
+  - id: host-1
+    kind: node
+    name: Example workstation
+    interfaces: [{id: eth0}]
+links:
+  - id: cable-net-1
+    kind: ethernet
+    endpoints: [sw-1/p3, host-1/eth0]
+    verification: {source: synthetic-example, verifier: fixture-author, date: "2026-12-05", revision: example-001}
+sources: []

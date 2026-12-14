@@ -1,0 +1,77 @@
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { expect, test as base, type Page } from '@playwright/test';
+
+type Credentials = { username: string; password: string };
+type FixtureInfo = {
+  origin: string;
+  control: string;
+  accounts: { viewer: Credentials; editor?: Credentials; otherEditor?: Credentials };
+};
+
+type FixtureServer = FixtureInfo & { restart: () => Promise<void> };
+
+export const test = base.extend<{ seeded: boolean; fixtureServer: FixtureServer }>({
+  seeded: [true, { option: true }],
+  fixtureServer: async ({ seeded }, use) => {
+    const run = process.env.PORTSNPLUGS_BROWSER_RUN;
+    const python = process.env.PORTSNPLUGS_BROWSER_PYTHON;
+    if (!run || !python) throw new Error('Run the browser suite through hub.tests.browser');
+    const directory = await mkdtemp(join(run, seeded ? 'seeded-' : 'empty-'));
+    const caseHome = join(directory, 'home');
+    await mkdir(caseHome);
+    const child = spawn(python, ['-m', 'hub.tests.browser', '--serve', directory, seeded ? 'seeded' : 'empty'], {
+      cwd: resolve(import.meta.dirname, '../..'),
+      env: { ...process.env, HOME: caseHome },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const output = createInterface({ input: child.stdout });
+    const lines = output[Symbol.asyncIterator]();
+    const finished = new Promise<{ code: number | null; error?: Error }>((done) => {
+      child.once('error', (error) => done({ code: null, error }));
+      child.once('close', (code) => done({ code }));
+    });
+    child.stdin.on('error', () => {
+      // Startup and restart failures surface through the harness exit result.
+    });
+
+    async function receive() {
+      const line = await Promise.race([lines.next(), finished.then(() => ({ done: true as const }))]);
+      if (line.done) {
+        const result = await finished;
+        throw result.error ?? new Error('Browser fixture exited with code ' + result.code);
+      }
+      return line.value;
+    }
+
+    let result;
+    try {
+      const info = JSON.parse(await receive()) as FixtureInfo;
+      await use({
+        ...info,
+        restart: async () => {
+          child.stdin.write('restart\n');
+          if (await receive() !== 'ready') throw new Error('Browser fixture did not confirm restart');
+        },
+      });
+    } finally {
+      child.stdin.end();
+      result = await finished;
+      output.close();
+    }
+    if (result.code !== 0) throw result.error ?? new Error('Browser fixture exited with code ' + result.code);
+  },
+  baseURL: async ({ fixtureServer }, use) => {
+    await use(fixtureServer.origin);
+  },
+});
+
+export async function signIn(page: Page, path: string, account: Credentials) {
+  await page.goto(path);
+  await page.getByLabel('Username').fill(account.username);
+  await page.getByLabel('Password').fill(account.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+}

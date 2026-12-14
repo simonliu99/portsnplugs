@@ -1,0 +1,25 @@
+{
+  "format": "portsnplugs.live-site/1",
+  "site_id": "example-live",
+  "name": "Example Live Site",
+  "sources": [
+    {
+      "id": "source-sw-1",
+      "adapter": "switch-snapshot",
+      "asset_id": "sw-1",
+      "identity": "SYNTH-0001",
+      "ports": ["p1", "p2", "p3"],
+      "freshness_seconds": 86400,
+      "future_tolerance_seconds": 300
+    },
+    {
+      "id": "source-sw-2",
+      "adapter": "switch-snapshot",
+      "asset_id": "sw-2",
+      "identity": "SYNTH-0002",
+      "ports": ["p1", "p2", "p3"],
+      "freshness_seconds": 86400,
+      "future_tolerance_seconds": 300
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+x-live-image: &live-image
+  image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
+  pull_policy: never
+  init: true
+
+x-live-site: &live-site
+  type: bind
+  source: "${PORTSNPLUGS_LIVE_INPUT:?Set the live test input directory}/site.json"
+  target: /run/portsnplugs/site.json
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  hub:
+    <<: *live-image
+    environment:
+      PORTSNPLUGS_ORIGIN: "${PORTSNPLUGS_ORIGIN}"
+      PORTSNPLUGS_SITE: /run/portsnplugs/site.json
+    ports:
+      - target: 8000
+        published: "${PORTSNPLUGS_PORT}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    healthcheck:
+      test: ["CMD", "python", "-m", "deploy.runtime", "ready", "tcp"]
+      interval: 1s
+      timeout: 2s
+      retries: 15
+    volumes:
+      - inventory:/data
+      - *live-site
+
+  cli:
+    <<: *live-image
+    network_mode: none
+    volumes:
+      - inventory:/data
+      - *live-site
+      - type: bind
+        source: "${PORTSNPLUGS_LIVE_INPUT:?Set the live test input directory}"
+        target: /run/portsnplugs/input
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  inventory:

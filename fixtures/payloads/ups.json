@@ -1,0 +1,1 @@
+{"endpoint":"ups.test","identity":"fixture-ups","provenance":"Synthetic UPS fixture","sample_at":"2026-12-05T12:00:00Z","sample":{"kind":"ups","state":"online","charge_percent":96,"load_percent":32,"runtime_seconds":1240}}

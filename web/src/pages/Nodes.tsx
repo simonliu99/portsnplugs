@@ -1,0 +1,73 @@
+import { DataTable, Panel } from '@simonliu99/core';
+import { useRead } from '../api';
+import { InventoryTools } from '../inventory/InventoryTools';
+import { Switches } from './Networking';
+import { PowerStrips } from './Power';
+import { ReadPage, SourceDetails, amount } from './shared';
+
+export function Nodes() {
+  const page = useRead('/api/v1/nodes');
+  return (
+    <ReadPage title="Nodes" site={page.data?.site} loading={page.pending} error={page.error} retry={page.retry}>
+      <InventoryTools kinds={['node']} onSaved={page.retry} />
+      {page.data && (
+        <Panel flush>
+          <DataTable label="Nodes" empty="No nodes">
+            <DataTable.Head><DataTable.Cell>Node</DataTable.Cell></DataTable.Head>
+            {page.data.nodes.map((node) => (
+              <DataTable.Row key={node.id} href={'/nodes/' + node.id}>
+                <DataTable.Cell>{node.name}</DataTable.Cell>
+              </DataTable.Row>
+            ))}
+          </DataTable>
+        </Panel>
+      )}
+    </ReadPage>
+  );
+}
+
+export function NodeDetail({ id }: { id: string }) {
+  const page = useRead('/api/v1/nodes/{node_id}', id);
+  const node = page.data?.node;
+  return (
+    <ReadPage title={node?.asset.name || 'Node'} site={page.data?.site} loading={page.pending} error={page.error}
+      retry={page.retry} back={{ label: 'Nodes', href: '/nodes' }}>
+      {node && (
+        <>
+          <InventoryTools kinds={['node']} assetId={id} onSaved={page.retry} />
+          <Panel title="Metrics" actions={node.grafana_url && <a href={node.grafana_url}>Open Grafana</a>}>
+            <SourceDetails source={node.observation} />
+            <dl className="facts">
+              <div><dt>CPU</dt><dd>{amount(node.cpu)}</dd></div>
+              <div><dt>Memory used</dt><dd>{amount(node.memory)}</dd></div>
+            </dl>
+            {node.filesystems.value ? (
+              <DataTable label="Filesystems" empty="No filesystems">
+                <DataTable.Head>
+                  <DataTable.Cell>Mount</DataTable.Cell>
+                  <DataTable.Cell>Used bytes</DataTable.Cell>
+                  <DataTable.Cell>Total bytes</DataTable.Cell>
+                </DataTable.Head>
+                {node.filesystems.value.map((fs) => (
+                  <DataTable.Row key={fs.mount}>
+                    <DataTable.Cell>{fs.mount}</DataTable.Cell>
+                    <DataTable.Cell>{fs.used_bytes.toLocaleString('en-US')}</DataTable.Cell>
+                    <DataTable.Cell>{fs.total_bytes.toLocaleString('en-US')}</DataTable.Cell>
+                  </DataTable.Row>
+                ))}
+              </DataTable>
+            ) : <p>Filesystems · {node.filesystems.reason}</p>}
+          </Panel>
+          <section className="section" aria-labelledby="node-networking">
+            <h2 id="node-networking">Networking</h2>
+            <Switches switches={node.switches} fromNode />
+          </section>
+          <section className="section" aria-labelledby="node-power">
+            <h2 id="node-power">Power</h2>
+            <PowerStrips pdus={node.pdus} fromNode />
+          </section>
+        </>
+      )}
+    </ReadPage>
+  );
+}

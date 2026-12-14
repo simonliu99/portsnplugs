@@ -1,0 +1,308 @@
+import re
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from secrets import token_hex, token_urlsafe
+from threading import BoundedSemaphore
+from typing import Annotated, Literal
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from pydantic import StringConstraints, TypeAdapter
+
+from hub.audit import write as audit
+from hub.db import connect, transaction
+from hub.models import Label, Role, stamp
+from hub.readers.refresh import Clock
+
+Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]{0,63}$")]
+SiteCheck = Callable[[sqlite3.Connection], sqlite3.Row]
+AccountAction = Literal["enable", "disable", "role", "reset"]
+SESSION_SECONDS = 8 * 60 * 60
+WINDOW_SECONDS = 60
+ACCOUNT_LIMIT = 5
+GLOBAL_LIMIT = 40
+_TOKEN = re.compile(r"[0-9a-f]{64}")
+_HASHER = PasswordHasher(parallelism=1)
+_ANONYMOUS = audit.Actor("unauthenticated", None, "Unauthenticated")
+
+
+@dataclass(frozen=True)
+class Session:
+    account_id: str
+    username: str
+    role: Role
+    csrf_token: str
+
+    @property
+    def actor(self) -> audit.Actor:
+        return audit.Actor("account", self.account_id, self.username)
+
+
+@dataclass(frozen=True)
+class LoginResult:
+    session: Session | None = None
+    token: str | None = None
+    throttled: bool = False
+
+
+@dataclass(frozen=True)
+class RecoveryAccount:
+    id: str
+    username: str
+    role: Role
+    epoch: int
+
+
+def token_digest(token: str) -> str:
+    return sha256(token.encode("ascii")).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    if not 12 <= len(password) <= 1024:
+        raise ValueError("Password must contain 12 to 1024 characters")
+    return _HASHER.hash(password)
+
+
+def password_matches(hash_value: str, password: str) -> bool:
+    try:
+        return _HASHER.verify(hash_value, password)
+    except (InvalidHashError, VerificationError):
+        return False
+
+
+def lookup_account(conn: sqlite3.Connection, username: str) -> sqlite3.Row | None:
+    account: sqlite3.Row | None = conn.execute(
+        "SELECT * FROM accounts WHERE username = ?", (username,),
+    ).fetchone()
+    return account
+
+
+def create_account(
+    database: Path,
+    username: str,
+    role: Role,
+    password: str,
+    operator: str,
+    now: datetime,
+    *,
+    verify_site: SiteCheck | None = None,
+) -> None:
+    username = TypeAdapter(Username).validate_python(username)
+    operator = TypeAdapter(Label).validate_python(operator)
+    credential_hash = hash_password(password)
+    account_id = token_hex(16)
+    with closing(connect(database)) as conn, transaction(conn, write=True):
+        if verify_site is not None:
+            verify_site(conn)
+        if lookup_account(conn, username) is not None:
+            raise ValueError("Account already exists")
+        conn.execute(
+            "INSERT INTO accounts (id, username, role, credential_hash, enabled) VALUES (?, ?, ?, ?, 1)",
+            (account_id, username, role, credential_hash),
+        )
+        audit.append(
+            conn, audit.host_actor(operator), now,
+            audit.AccountEvent("account.create", account_id, None, audit.AccountState(role, True)),
+        )
+
+
+def change_account(
+    database: Path,
+    username: str,
+    action: AccountAction,
+    operator: str,
+    now: datetime,
+    *,
+    role: Role | None = None,
+    password: str | None = None,
+    verify_site: SiteCheck | None = None,
+) -> None:
+    operator = TypeAdapter(Label).validate_python(operator)
+    new_hash = hash_password(password) if password is not None else None
+    with closing(connect(database)) as conn, transaction(conn, write=True):
+        if verify_site is not None:
+            verify_site(conn)
+        row = lookup_account(conn, username)
+        if row is None:
+            raise ValueError("Account does not exist")
+        if action in {"enable", "reset"}:
+            require_ordinary_credentials(row)
+        before = audit.AccountState(row["role"], bool(row["enabled"]))
+        event: audit.AccountEventKind
+        match action:
+            case "role":
+                if role is None:
+                    raise ValueError("Role is required")
+                event, after = "account.role", audit.AccountState(role, before.enabled)
+            case "reset":
+                if new_hash is None:
+                    raise ValueError("Password is required")
+                event, after = "account.reset", before
+            case "enable":
+                event, after = "account.enable", audit.AccountState(before.role, True)
+            case "disable":
+                event, after = "account.disable", audit.AccountState(before.role, False)
+        conn.execute(
+            """
+            UPDATE accounts
+            SET role = ?, enabled = ?, credential_hash = COALESCE(?, credential_hash), epoch = epoch + 1
+            WHERE id = ?
+            """,
+            (after.role, int(after.enabled), new_hash, row["id"]),
+        )
+        conn.execute("DELETE FROM sessions WHERE account_id = ?", (row["id"],))
+        audit.append(
+            conn, audit.host_actor(operator), now,
+            audit.AccountEvent(event, row["id"], before, after),
+        )
+
+
+def require_ordinary_credentials(row: sqlite3.Row) -> None:
+    if row["recovery_pending"]:
+        raise ValueError("Account is pending recovery; use login re-enable")
+
+
+def check_reset(database: Path, username: str, verify_site: SiteCheck) -> None:
+    with closing(connect(database)) as conn, transaction(conn):
+        verify_site(conn)
+        row = lookup_account(conn, username)
+        if row is None:
+            raise ValueError("Account does not exist")
+        require_ordinary_credentials(row)
+
+
+def review_recovery(database: Path, username: str, verify_site: SiteCheck) -> RecoveryAccount:
+    with closing(connect(database)) as conn, transaction(conn):
+        verify_site(conn)
+        row = lookup_account(conn, username)
+        if row is None or not row["recovery_pending"]:
+            raise ValueError("Account is not pending recovery")
+        return RecoveryAccount(row["id"], row["username"], row["role"], row["epoch"])
+
+
+def reenable_login(
+    database: Path, account: RecoveryAccount, operator: str, now: datetime, verify_site: SiteCheck,
+) -> str:
+    operator = TypeAdapter(Label).validate_python(operator)
+    password = token_urlsafe(32)
+    credential_hash = hash_password(password)
+    with closing(connect(database)) as conn, transaction(conn, write=True):
+        verify_site(conn)
+        updated = conn.execute(
+            """
+            UPDATE accounts SET credential_hash = ?, enabled = 1, recovery_pending = 0, epoch = epoch + 1
+            WHERE id = ? AND username = ? AND role = ? AND epoch = ? AND recovery_pending = 1
+            """,
+            (credential_hash, account.id, account.username, account.role, account.epoch),
+        )
+        if updated.rowcount != 1:
+            raise ValueError("Account changed during recovery review; review it again")
+        audit.append(
+            conn, audit.host_actor(operator), now, audit.AccountEvent(
+                "login.reenable", account.id, audit.AccountState(account.role, False),
+                audit.AccountState(account.role, True),
+            ),
+        )
+    return password
+
+
+def reserve_attempt(conn: sqlite3.Connection, account_id: str | None, now: datetime) -> bool:
+    second = int(now.timestamp())
+    buckets = (("global", GLOBAL_LIMIT), (account_id or "unknown", ACCOUNT_LIMIT))
+    updates: list[tuple[str, int, int]] = []
+    for bucket, limit in buckets:
+        row = conn.execute(
+            "SELECT window_start, count FROM login_attempts WHERE bucket = ?", (bucket,)
+        ).fetchone()
+        start, count = second, 0
+        if row is not None and second < row["window_start"] + WINDOW_SECONDS:
+            start, count = row["window_start"], row["count"]
+        if count >= limit:
+            return False
+        updates.append((bucket, start, count + 1))
+    conn.executemany(
+        """
+        INSERT INTO login_attempts VALUES (?, ?, ?)
+        ON CONFLICT (bucket) DO UPDATE SET window_start = excluded.window_start, count = excluded.count
+        """,
+        updates,
+    )
+    return True
+
+
+class Store:
+    def __init__(self, database: Path, clock: Clock, verify_site: SiteCheck) -> None:
+        self.database = database
+        self.clock = clock
+        self.verify_site = verify_site
+        self.hash_slots = BoundedSemaphore(2)
+        self.dummy_hash = ""
+
+    def prepare(self) -> None:
+        self.dummy_hash = hash_password(token_hex(32))
+
+    def login(self, username: str, password: str, previous_token: str | None) -> LoginResult:
+        with closing(connect(self.database)) as conn, transaction(conn, write=True):
+            self.verify_site(conn)
+            candidate = lookup_account(conn, username)
+            candidate_id = candidate["id"] if candidate is not None else None
+            now = self.clock()
+            if not reserve_attempt(conn, candidate_id, now):
+                audit.append(conn, _ANONYMOUS, now, audit.LoginEvent(candidate_id, "throttled"))
+                return LoginResult(throttled=True)
+
+        active = candidate is not None and bool(candidate["enabled"])
+        verifier = candidate["credential_hash"] if active and candidate is not None else self.dummy_hash
+        with self.hash_slots:
+            matched = password_matches(verifier, password)
+
+        with closing(connect(self.database)) as conn, transaction(conn, write=True):
+            self.verify_site(conn)
+            current = lookup_account(conn, username)
+            now = self.clock()
+            if (
+                not active or not matched or candidate is None or current is None
+                or not current["enabled"] or current["id"] != candidate["id"]
+                or current["epoch"] != candidate["epoch"]
+            ):
+                resolved_id = current["id"] if current is not None else candidate_id
+                audit.append(conn, _ANONYMOUS, now, audit.LoginEvent(resolved_id, "rejected"))
+                return LoginResult()
+            token = token_hex(32)
+            session = Session(current["id"], current["username"], current["role"], token_hex(32))
+            self.delete_session(conn, previous_token)
+            conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (stamp(now),))
+            conn.execute(
+                "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+                (
+                    token_digest(token), session.account_id, current["epoch"], session.csrf_token,
+                    stamp(now + timedelta(seconds=SESSION_SECONDS)),
+                ),
+            )
+            audit.append(conn, session.actor, now, audit.LoginEvent(session.account_id, "success"))
+            return LoginResult(session, token)
+
+    def resolve(self, conn: sqlite3.Connection, token: str | None) -> Session | None:
+        if token is None or _TOKEN.fullmatch(token) is None:
+            return None
+        row = conn.execute(
+            """
+            SELECT a.id, a.username, a.role, s.csrf_token
+            FROM sessions s JOIN accounts a ON s.account_id = a.id
+            WHERE s.token_hash = ? AND s.expires_at > ? AND a.enabled AND a.epoch = s.epoch
+            """,
+            (token_digest(token), stamp(self.clock())),
+        ).fetchone()
+        if row is None:
+            return None
+        return Session(row["id"], row["username"], row["role"], row["csrf_token"])
+
+    @staticmethod
+    def delete_session(conn: sqlite3.Connection, token: str | None) -> None:
+        if token is not None and _TOKEN.fullmatch(token) is not None:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_digest(token),))

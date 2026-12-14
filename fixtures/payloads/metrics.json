@@ -1,0 +1,7 @@
+{
+  "endpoint":"metrics.test","identity":"fixture-metrics-backend","provenance":"Synthetic node metrics fixture",
+  "series":[
+    {"identity":"fixture-other","instance":"192.0.2.55","sample_at":"2026-12-05T12:00:00Z","values":{"kind":"metrics","cpu_percent":99}},
+    {"identity":"fixture-compute","instance":"192.0.2.55","sample_at":"2026-12-05T12:00:00Z","values":{"kind":"metrics","cpu_percent":24,"memory_used_bytes":8589934592,"filesystems":[{"mount":"/","used_bytes":21474836480,"total_bytes":107374182400}]}}
+  ]
+}
