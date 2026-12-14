@@ -287,6 +287,11 @@ def test_unset_origin_accepts_any_host_and_requires_matching_origin(
     database = seeded(tmp_path)
     account = provision(database)
     app = any_host_app(database, monkeypatch)
+    # Plain HTTP binds only to loopback hosts, as a configured origin does.
+    with TestClient(app, base_url="http://a.test:8080") as client:
+        assert client.get("/readyz").status_code == 400
+    with TestClient(app, base_url="http://portsnplugs.localhost:8080") as client:
+        assert client.get("/readyz").status_code == 200
     for origin in ("https://a.test:8443", "https://192.0.2.7:8443"):
         with TestClient(app, base_url=origin) as client:
             assert client.get("/readyz").status_code == 200
@@ -303,10 +308,6 @@ def test_unset_origin_accepts_any_host_and_requires_matching_origin(
             for host in ("a b", "x:0", "name@x", "bad_host", "A.TEST", "a.test:443", "a.test/x"):
                 response = client.get("/readyz", headers={"Host": host})
                 assert (response.status_code, response.json()) == (400, {"detail": "Invalid Host"}), host
-    with TestClient(app, base_url="http://a.test:8080") as client:
-        assert client.get("/readyz").status_code == 400
-    with TestClient(app, base_url="http://portsnplugs.localhost:8080") as client:
-        assert client.get("/readyz").status_code == 200
 
 
 def test_unset_origin_mutation_binds_to_connected_origin(
