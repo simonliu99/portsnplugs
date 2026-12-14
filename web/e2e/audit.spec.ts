@@ -112,8 +112,9 @@ test('opens More on a narrow screen', async ({ page, fixtureServer }) => {
 
   const dialog = page.getByRole('dialog', { name: 'More', exact: true });
   await expect(dialog.getByRole('link', { name: 'Ports and Plugs', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('navigation', { name: 'Inventory' }).getByRole('link')).toHaveCount(5);
+  await expect(dialog.getByRole('navigation', { name: 'Inventory' }).getByRole('link')).toHaveCount(6);
   await expect(dialog.getByRole('link', { name: 'Audit', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();

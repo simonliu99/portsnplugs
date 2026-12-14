@@ -52,11 +52,36 @@ Enter the password twice at the prompts. `--operator` names the person running t
 
 ## Fill the inventory
 
-Sign in as an editor. Use Networking for switches, Power for PDUs and UPSs, and Nodes for hosts. For each physical link, select both endpoints, confirm the cable or feed, and enter an evidence note. Leave unverified links unmapped. Audit shows the recorded changes and supports asset and actor filters.
+Sign in as an editor and open Settings to save a site name and optional description. The name and description appear in the inventory headers and Audit records each save.
+
+Use Networking for switches, Power for PDUs and UPSs, and Nodes for hosts. For each physical link, select both endpoints, confirm the cable or feed, and enter an evidence note. Leave unverified links unmapped. Audit shows the recorded changes and supports asset and actor filters.
+
+## Move inventory to an empty site
+
+On the running source install, make a web inventory export using the Compose helper from [Start](#start). The export contains active inventory and link evidence. Keep the file private and keep secrets out of inventory text, including evidence notes. Use your operator label in place of `migration`.
+
+```sh
+(
+set -e
+WEB_EXPORT_STAGE=$(hub_compose exec -T hub mktemp -d /tmp/portsnplugs-web-export.XXXXXXXX)
+WEB_EXPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/portsnplugs-web-export.XXXXXXXX")
+hub_compose exec -T hub python -m hub.cli --site /app/fixtures/generic/site.json export --for-web --operator migration --file "$WEB_EXPORT_STAGE/inventory.json"
+hub_compose cp "hub:$WEB_EXPORT_STAGE/inventory.json" "$WEB_EXPORT_DIR/inventory.json"
+hub_compose exec -T hub rm -- "$WEB_EXPORT_STAGE/inventory.json"
+hub_compose exec -T hub rmdir -- "$WEB_EXPORT_STAGE"
+printf '%s\n' "$WEB_EXPORT_DIR/inventory.json"
+)
+```
+
+On the destination, sign in as an editor and open Settings. Select the printed JSON file path under Import inventory. The destination must have empty, unpopulated inventory. The file may contain up to 1 MiB and 10,000 inventory rows, including components, LAG memberships, and links.
+
+Review the exported source name, site ID, revision, and counts next to the destination name. The source and destination must have the same logical site ID and profile. Generic installs share the ID `site` and profile `live:site`, so use the preview to verify the intended source and destination. Click the button that names the destination to confirm the import. The destination keeps its own site name and description. Imported links show the original evidence as imported verification. Audit records the importing account and the source site name.
+
+The legacy version 1 CLI seed assigns the seed file's site name when it first populates a volume. It can replace a name already saved in Settings. Its seed audit event records the digest and inventory revision. The Settings import keeps the destination name and records the source name in the import audit event.
 
 ## Live readers
 
-If you plan to import an inventory seed, do it before adding any reader source. Adding a reader source by name populates the inventory, which prevents a later seed import.
+Complete any [Settings inventory import](#move-inventory-to-an-empty-site) or legacy CLI seed before adding reader sources. Adding a reader source by name populates the destination inventory. Both import methods require an empty, unpopulated inventory. To use a UPS from the imported inventory, select it as an existing asset when adding the reader.
 
 1. Configure the NUT server's `upsd` to listen on an IP address the hub can reach. Note the UPS name configured in NUT and the serial number on the UPS label or its management page.
 2. As an editor, open **Sources**, select **Add reader source**, and choose **UPS over NUT**. Enter the NUT server's IP address, port (3493 by default), and NUT UPS name. Enter a display name for a new UPS or select an existing UPS without a reader. Save the source.
@@ -96,7 +121,7 @@ Running the pull and start commands in [Start](#start) again returns to the publ
 
 ## Not yet documented
 
-Export, seed from a file, backup, restore, account recovery and live-site snapshot import are not yet documented for this install. The UPS commissioning steps are in [Live readers](#live-readers).
+Seed from a file, backup, restore, account recovery and live-site snapshot import commands are not yet documented for this install.
 
 ## Packaged sites
 

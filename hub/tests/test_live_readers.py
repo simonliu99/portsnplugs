@@ -323,17 +323,19 @@ def test_live_export_does_not_reconcile(live: LiveCase) -> None:
     with closing(connect(database)) as source, closing(connect(target)) as rebuilt:
         assert portable_rows(rebuilt) == portable_rows(source)
 
-    checked: list[bool] = []
+    checked: list[tuple[bool, bool]] = []
 
     def watch_export(
         database: Path, path: Path, operator: str, now: datetime,
         verify_site: Callable[[sqlite3.Connection], sqlite3.Row],
+        *,
+        for_web: bool = False,
     ) -> None:
         def watch_verifier(conn: sqlite3.Connection) -> sqlite3.Row:
-            checked.append(conn.in_transaction)
+            checked.append((conn.in_transaction, for_web))
             return verify_site(conn)
 
-        export_seed(database, path, operator, now, watch_verifier)
+        export_seed(database, path, operator, now, watch_verifier, for_web=for_web)
 
     live.monkeypatch.setattr(cli, "export_seed", watch_export)
     document = site_document(live.site)
@@ -341,12 +343,14 @@ def test_live_export_does_not_reconcile(live: LiveCase) -> None:
     wrong_site.write_text(json.dumps({**document, "site_id": "example-other"}))
     wrong_site.chmod(0o644)
     unpublished = live.site.with_name("unpublished.yaml")
-    invoke(
-        live.monkeypatch, live.capsys,
-        live_cli_argv(database, wrong_site, "export", "--operator", OPERATOR, "--file", str(unpublished)), 1,
-    )
-    assert checked == [True]
-    assert not unpublished.exists()
+    for options in ((), ("--for-web",)):
+        invoke(
+            live.monkeypatch, live.capsys,
+            live_cli_argv(database, wrong_site, "export", "--operator", OPERATOR, "--file", str(unpublished), *options),
+            1,
+        )
+        assert not unpublished.exists()
+    assert checked == [(True, False), (True, True)]
     assert audit_delta(database, before) == []
 
 

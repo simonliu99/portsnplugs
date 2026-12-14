@@ -4,15 +4,18 @@ import { useSession } from './auth';
 
 export type Schema = components['schemas'];
 
-type ReadPath = '/api/v1/networking' | '/api/v1/power' | '/api/v1/nodes' | '/api/v1/nodes/{node_id}' | '/api/v1/sources';
+type ReadPath = '/api/v1/networking' | '/api/v1/power' | '/api/v1/nodes' | '/api/v1/nodes/{node_id}' | '/api/v1/sources' | '/api/v1/site';
 type ReadResponse<P extends ReadPath> = paths[P]['get']['responses'][200]['content']['application/json'];
-type ReadState<T> = { data?: T; error?: string; pending: boolean };
+type ReadState<T> = { data?: T; etag?: string; error?: string; pending: boolean };
 
 export function useRead<P extends ReadPath>(path: P, nodeId?: string) {
   const { expire } = useSession();
   const [state, setState] = useState<ReadState<ReadResponse<P>>>({ pending: true });
   const [version, setVersion] = useState(0);
-  const retry = useCallback(() => setVersion((current) => current + 1), []);
+  const retry = useCallback(() => {
+    setState((current) => ({ data: current.data, pending: true }));
+    setVersion((current) => current + 1);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -32,7 +35,9 @@ export function useRead<P extends ReadPath>(path: P, nodeId?: string) {
         }
         if (!response.ok) throw new Error('Could not load data');
         const data = (await response.json()) as ReadResponse<P>;
-        if (!controller.signal.aborted) setState({ data, pending: false });
+        if (!controller.signal.aborted) {
+          setState({ data, etag: response.headers.get('ETag') ?? undefined, pending: false });
+        }
       } catch (error: unknown) {
         if (!controller.signal.aborted) {
           setState((current) => ({
