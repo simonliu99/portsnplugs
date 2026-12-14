@@ -264,9 +264,11 @@ for phase in "${steps[@]}"; do
                 reader-config) tests=(hub/tests/test_reader_sources.py) ;;
                 reader-schedule)
                     tests=("$nut_tests::test_disabled_until_enabled" "$nut_tests::test_late_reply_cannot_cross_a_change"
-                           "$nut_tests::test_reader_error_is_contained" "$nut_tests::test_dispatch_snapshot_cannot_cross_a_change") ;;
+                           "$nut_tests::test_reader_error_is_contained" "$nut_tests::test_dispatch_snapshot_cannot_cross_a_change"
+                           "$nut_tests::test_new_generation_keeps_its_own_deadline") ;;
                 reader-identity)
-                    tests=("$nut_tests::test_wrong_identity_is_refused" "$nut_tests::test_first_enable_binds_the_confirmed_identity") ;;
+                    tests=("$nut_tests::test_wrong_identity_is_refused" "$nut_tests::test_first_enable_binds_the_confirmed_identity"
+                           "$nut_tests::test_identity_field_is_chosen_by_presence") ;;
                 reader-bounds)
                     tests=("$nut_tests::test_stalled_read_times_out" "$nut_tests::test_oversized_reply_is_refused"
                            "$nut_tests::test_failed_read_changes_only_the_observation") ;;

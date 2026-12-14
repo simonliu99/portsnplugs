@@ -123,6 +123,7 @@ class Dispatch:
     identity: str
     generation: int
     timeout_seconds: int
+    interval_seconds: int
 
 
 @dataclass(frozen=True)
@@ -146,11 +147,11 @@ def eligible(row: sqlite3.Row) -> bool:
     )
 
 
-def scheduled(conn: sqlite3.Connection) -> list[tuple[str, int]]:
+def scheduled(conn: sqlite3.Connection) -> list[tuple[str, int, int]]:
     return [
-        (row["id"], row["interval_seconds"]) for row in conn.execute(
+        (row["id"], row["interval_seconds"], row["generation"]) for row in conn.execute(
             """
-            SELECT r.id, r.interval_seconds FROM reader_sources r
+            SELECT r.id, r.interval_seconds, b.generation FROM reader_sources r
             JOIN source_bindings b ON b.id = r.id AND NOT b.suspended AND NOT b.restore_inhibited
             JOIN assets a ON a.id = r.asset_id AND a.retired_at IS NULL
             ORDER BY r.id
@@ -176,7 +177,7 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str) -> Dispatch | None:
         return None
     return Dispatch(
         row["id"], row["asset_id"], row["adapter"], target_of(row), row["object_id"], row["generation"],
-        row["timeout_seconds"],
+        row["timeout_seconds"], row["interval_seconds"],
     )
 
 

@@ -25,6 +25,7 @@ from hub.readers.fixture import (
 )
 
 Clock = Callable[[], datetime]
+DueKey = tuple[str, int | None]
 logger = logging.getLogger(__name__)
 # Readers return no device sample time, so the future check never applies to them.
 READER_FUTURE_TOLERANCE_SECONDS = 0
@@ -46,6 +47,13 @@ class Scheduled:
     id: str
     key: str
     interval_seconds: int
+    # A live source's binding generation: each generation keeps its own polling deadline, so a
+    # newly enabled generation is read on the next tick. Fixture sources keep one per source.
+    generation: int | None = None
+
+    @property
+    def due_key(self) -> DueKey:
+        return (self.id, self.generation)
 
 
 @dataclass(frozen=True)
@@ -59,6 +67,8 @@ class Job:
     timeout_seconds: float
     future_tolerance_seconds: int
     payload: Source | store.Dispatch
+    # The loaded generation's interval: it sets the next deadline, not the tick-time item's.
+    interval_seconds: int
 
 
 Reading = tuple[Sample, datetime | None, str]
@@ -82,7 +92,7 @@ def fixture_plan(volume: FixtureVolume, transport: Transport) -> Plan:
             return None
         return Job(
             source.id, binding["asset_id"], binding["object_id"], binding["generation"], source.timeout_seconds,
-            source.future_tolerance_seconds, source,
+            source.future_tolerance_seconds, source, source.interval_seconds,
         )
 
     async def read(job: Job) -> Reading:
@@ -96,7 +106,10 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
     def sources() -> list[Scheduled]:
         with closing(connect(database)) as conn, transaction(conn):
             volume.verify(conn)
-            return [Scheduled(source_id, source_id, interval) for source_id, interval in store.scheduled(conn)]
+            return [
+                Scheduled(source_id, source_id, interval, generation)
+                for source_id, interval, generation in store.scheduled(conn)
+            ]
 
     def load(conn: sqlite3.Connection, item: Scheduled) -> Job | None:
         dispatch = store.load_dispatch(conn, item.id)
@@ -104,7 +117,7 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
             return None
         return Job(
             dispatch.source_id, dispatch.asset_id, dispatch.identity, dispatch.generation,
-            dispatch.timeout_seconds, READER_FUTURE_TOLERANCE_SECONDS, dispatch,
+            dispatch.timeout_seconds, READER_FUTURE_TOLERANCE_SECONDS, dispatch, dispatch.interval_seconds,
         )
 
     async def read(job: Job) -> Reading:
@@ -137,7 +150,7 @@ class Refresh:
         self.plan = plan
         self.clock = clock
         self.pending: dict[str, asyncio.Task[None]] = {}
-        self.due: dict[str, datetime] = {}
+        self.due: dict[DueKey, datetime] = {}
         self.last_tick: datetime | None = None
 
     @property
@@ -165,8 +178,11 @@ class Refresh:
         except Exception as exc:
             logger.error("Could not list sources to read: %s", type(exc).__name__)
             return
+        # A deadline of a generation no longer scheduled is dropped.
+        current = {item.due_key for item in items}
+        self.due = {key: when for key, when in self.due.items() if key in current}
         for item in items:
-            next_due = self.due.get(item.id)
+            next_due = self.due.get(item.due_key)
             if item.key not in self.pending and (next_due is None or now >= next_due):
                 self.pending[item.key] = asyncio.create_task(self.read_source(item))
 
@@ -187,12 +203,13 @@ class Refresh:
 
     async def read_source(self, item: Scheduled) -> None:
         attempt = self.clock()
-        self.due[item.id] = attempt + timedelta(seconds=item.interval_seconds)
+        self.due[item.due_key] = attempt + timedelta(seconds=item.interval_seconds)
         with closing(connect(self.database)) as conn, transaction(conn):
             self.volume.verify(conn)
             job = self.plan.load(conn, item)
         if job is None:
             return
+        due_key = (item.id, job.generation) if item.generation is not None else item.due_key
 
         failure = sample_json = sample_at = None
         try:
@@ -256,5 +273,5 @@ class Refresh:
                     failure, int(identity_mismatch), int(uncertain), failures,
                 ),
             )
-        interval = min(600, item.interval_seconds * (2 ** min(6, failures)))
-        self.due[item.id] = collected + timedelta(seconds=interval)
+        interval = min(600, job.interval_seconds * (2 ** min(6, failures)))
+        self.due[due_key] = collected + timedelta(seconds=interval)

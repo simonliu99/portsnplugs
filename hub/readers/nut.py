@@ -114,9 +114,9 @@ def number(values: dict[str, str], name: str) -> float | None:
 
 
 def found(values: dict[str, str], identity: str | None) -> Found:
-    serial = device_text(values.get("ups.serial", ""))
-    if serial is None:
-        serial = device_text(values.get("device.serial", ""))
+    # The field is chosen by presence, then validated: an invalid `ups.serial` gives no identity.
+    field = "ups.serial" if "ups.serial" in values else "device.serial"
+    serial = device_text(values.get(field, ""))
     identities = (serial,) if serial is not None else ()
     if identity is None:
         return Found(identities, PROVENANCE)

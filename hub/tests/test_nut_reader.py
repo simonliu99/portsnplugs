@@ -26,6 +26,7 @@ from hub.tests.sim.nut import DEFAULT_SERIAL, ERRORS, NutSimulator
 from hub.tests.support import INVENTORY, write_headers
 
 UNREPORTED = "SYNTH-UPS-0002"
+ALTERNATE_SERIAL = "SYNTH-DEV-0001"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -34,6 +35,9 @@ def only_list_and_logout(simulator_log: list[NutSimulator]) -> Iterator[None]:
     verbs = set().union(*(simulator.verbs() for simulator in simulator_log))
     assert verbs, "No simulator in this module recorded a command"
     assert verbs <= {"LIST", "LOGOUT"}, f"NUT reader sent {sorted(verbs)}"
+    for simulator in simulator_log:
+        unexpected = set(simulator.lines) - {f"LIST VAR {simulator.ups}", "LOGOUT"}
+        assert not unexpected, f"NUT reader sent {sorted(unexpected)}"
 
 
 async def tick(refresh: Refresh, case: ReaderCase, seconds: int = 30) -> None:
@@ -89,6 +93,47 @@ def test_disabled_until_enabled(readers: ReaderCase) -> None:
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize(("case", "discovered"), [
+    ("primary-absent", [ALTERNATE_SERIAL]),
+    ("primary-wins", [DEFAULT_SERIAL]),
+    ("primary-empty", []),
+    ("primary-too-long", []),
+])
+def test_identity_field_is_chosen_by_presence(readers: ReaderCase, case: str, discovered: list[str]) -> None:
+    """`device.serial` names the device only when `ups.serial` is absent, for discovery and bound reads alike."""
+    simulator = readers.nut()
+    simulator.variables["device.serial"] = ALTERNATE_SERIAL
+    if case == "primary-absent":
+        simulator.mode = "no-serial"
+    elif case == "primary-empty":
+        simulator.serial = ""
+    elif case == "primary-too-long":
+        simulator.serial = "S" * 65
+    refresh = readers.refresh()
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source_id = create(client, security, simulator)["id"]
+        found = client.post(f"{READERS}/{source_id}/discover", headers=security)
+        assert found.status_code == 200, found.text
+        assert found.json()["identities"] == discovered
+        alternate = client.post(
+            f"{READERS}/{source_id}/enable", headers={**security, "If-Match": '"reader-1"'},
+            json={"identity": ALTERNATE_SERIAL},
+        )
+        if ALTERNATE_SERIAL in discovered:
+            assert alternate.status_code == 200, alternate.text
+        else:
+            assert (alternate.status_code, alternate.json()["detail"]) == (409, "identity_mismatch"), alternate.text
+        if case == "primary-wins":
+            enable(client, security, source_id, 1, identity=DEFAULT_SERIAL)
+        if discovered:
+            asyncio.run(tick(refresh, readers))
+            read = observation(readers.database, source_id)
+            assert read is not None and (read["failure"], read["identity_mismatch"]) == (None, 0)
+        else:
+            assert query(readers.database, "SELECT * FROM source_bindings") == []
+
+
 @pytest.mark.parametrize("mode", ["wrong-identity", "no-serial"])
 def test_wrong_identity_is_refused(readers: ReaderCase, mode: str) -> None:
     simulator = readers.nut()
@@ -112,6 +157,49 @@ def retire(client: TestClient, security: dict[str, str], asset_id: str) -> None:
         f"{INVENTORY}/assets/{asset_id}", headers=write_headers(client, security), json={"retire": True},
     )
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("case", ["reenable-in-backoff", "queued-interval-edit"])
+def test_new_generation_keeps_its_own_deadline(readers: ReaderCase, case: str) -> None:
+    """A re-enabled generation is read on the next tick, and its next deadline follows its own interval."""
+    simulator = readers.nut()
+    refresh = readers.refresh()
+
+    async def exercise() -> None:
+        with readers.app() as client:
+            security = readers.signed_in(client)
+            if case == "reenable-in-backoff":
+                source_id = create(client, security, simulator)["id"]
+                enable(client, security, source_id, 1)
+                simulator.mode = "error:DATA-STALE"
+                # The failed read on a 30-second interval sets a 60-second backoff deadline.
+                await tick(refresh, readers)
+                failed = observation(readers.database, source_id)
+                assert failed is not None and failed["failure"] == "refused"
+                assert client.post(f"{READERS}/{source_id}/disable", headers=security).status_code == 200
+                simulator.mode = "ok"
+                enable(client, security, source_id, 1)
+                peers = simulator.peer_count()
+                await tick(refresh, readers, 1)
+                assert simulator.peer_count() == peers + 1, "the new generation waited for the old deadline"
+                read = observation(readers.database, source_id)
+                assert read is not None and read["failure"] is None
+            else:
+                source_id = create(client, security, simulator, interval_seconds=600, freshness_seconds=1200)["id"]
+                enable(client, security, source_id, 1)
+                await tick(refresh, readers)
+                # The next item is queued at the 600-second interval, then the source is edited to 30 seconds
+                # and enabled again before the queued item loads.
+                readers.clock.advance(600)
+                refresh.tick()
+                change(client, security, source_id, 1, interval_seconds=30)
+                enable(client, security, source_id, 2)
+                await refresh.drain()
+                peers = simulator.peer_count()
+                await tick(refresh, readers, 31)
+                assert simulator.peer_count() == peers + 1, "the next deadline followed the old generation's interval"
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("change_kind", ["edit-then-enable", "disable-then-enable", "delete", "retire"])
@@ -234,12 +322,15 @@ def test_reader_error_is_contained(readers: ReaderCase) -> None:
 
 @pytest.mark.parametrize("variable", ["all", "absent-load"])
 def test_reads_the_four_variables(readers: ReaderCase, variable: str) -> None:
-    simulator = readers.nut()
+    simulator = readers.nut(ups="rack-ups.2")
     if variable == "absent-load":
         del simulator.variables["ups.load"]
     refresh = readers.refresh()
     with enabled(readers, simulator) as (client, _security, _source_id):
         asyncio.run(tick(refresh, readers))
+        # The enable's read and the scheduled read each send exactly these two lines.
+        exchange = ["LIST VAR rack-ups.2", "LOGOUT"]
+        assert simulator.finished(2) == [exchange, exchange]
         view = ups(client)
         assert view["observation"]["quality"] == "fresh"
         assert view["observation"]["identity"] == "verified"

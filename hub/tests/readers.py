@@ -112,7 +112,7 @@ class ReaderCase:
 
     def scheduled(self) -> list[str]:
         with closing(connect(self.database)) as conn, transaction(conn):
-            return [source_id for source_id, _ in store.scheduled(conn)]
+            return [source_id for source_id, _, _ in store.scheduled(conn)]
 
     def dispatch(self, source_id: str) -> store.Dispatch | None:
         with closing(connect(self.database)) as conn, transaction(conn):

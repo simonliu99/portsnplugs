@@ -76,6 +76,40 @@ def test_discover_reads_and_writes_nothing(readers: ReaderCase, case: str) -> No
         assert dump(readers.database) == before
 
 
+def test_reenable_cannot_cross_an_address_change(readers: ReaderCase) -> None:
+    """An asset address change advances the binding generation and leaves the source revision: enable refuses."""
+    simulator = readers.nut()
+    other = provision(readers.database, "editor")
+    revision_generation = "SELECT r.revision, b.generation FROM reader_sources r JOIN source_bindings b ON b.id = r.id"
+    with readers.app() as client, readers.app() as second:
+        security = readers.signed_in(client)
+        other_security = readers.signed_in(second, other)
+        source = create(client, security, simulator, timeout_seconds=10)
+        source_id, asset_id = source["id"], source["asset_id"]
+        enable(client, security, source_id, 1)
+        assert client.post(f"{READERS}/{source_id}/disable", headers=security).status_code == 200
+        assert [tuple(row) for row in query(readers.database, revision_generation)] == [(1, 2)]
+        simulator.mode = "stall"
+        simulator.hold = {2}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(
+                client.post, f"{READERS}/{source_id}/enable",
+                headers={**security, "If-Match": '"reader-1"'}, json={"identity": DEFAULT_SERIAL},
+            )
+            assert simulator.received.wait(10)
+            response = second.patch(
+                f"{INVENTORY}/assets/{asset_id}", headers=write_headers(second, other_security),
+                json={"management_address": "192.0.2.50"},
+            )
+            assert response.status_code == 200, response.text
+            assert [tuple(row) for row in query(readers.database, revision_generation)] == [(1, 3)]
+            changed = dump(readers.database)
+            simulator.release()
+            response = pending.result(timeout=20)
+        assert (response.status_code, response.json()["detail"]) == (412, "Reader source changed"), response.text
+    assert dump(readers.database) == changed
+
+
 @pytest.mark.parametrize(("change", "status"), [("patch", 412), ("delete", 404), ("retire", 409), ("session", 401)])
 def test_enable_cannot_cross_a_change(readers: ReaderCase, change: str, status: int) -> None:
     simulator, moved = readers.nut(), readers.nut(serial="SYNTH-UPS-0005")

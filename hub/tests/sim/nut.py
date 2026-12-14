@@ -39,6 +39,9 @@ class NutSimulator:
         self.serial = serial
         self.variables = dict(VARIABLES)
         self.lines: list[str] = []
+        # Each finished connection's lines, in order, appended when the connection closes.
+        self.transcripts: list[list[str]] = []
+        self._finished = threading.Condition()
         self.peers: list[tuple[str, int]] = []
         self.connections = 0
         # In stall mode, the connection numbers to hold (None holds every connection).
@@ -55,6 +58,13 @@ class NutSimulator:
     def verbs(self) -> set[str]:
         with self._lock:
             return {line.split(" ", 1)[0] for line in self.lines}
+
+    def finished(self, count: int, timeout: float = 10) -> list[list[str]]:
+        """The first `count` finished connections' lines, waiting up to `timeout` for them."""
+        with self._finished:
+            if not self._finished.wait_for(lambda: len(self.transcripts) >= count, timeout):
+                raise TimeoutError(f"{len(self.transcripts)} of {count} NUT connections finished")
+            return [list(lines) for lines in self.transcripts[:count]]
 
     def peer_count(self) -> int:
         with self._lock:
@@ -98,9 +108,11 @@ class NutSimulator:
             number = self.connections
             self.peers.append(writer.get_extra_info("peername")[:2])
         self._writers.add(writer)
+        transcript: list[str] = []
         try:
             while raw := await reader.readline():
                 line = raw.decode("utf-8", "replace").rstrip("\n")
+                transcript.append(line)
                 with self._lock:
                     self.lines.append(line)
                 if self.mode == "close":
@@ -123,6 +135,9 @@ class NutSimulator:
         finally:
             self._writers.discard(writer)
             writer.close()
+            with self._finished:
+                self.transcripts.append(transcript)
+                self._finished.notify_all()
 
     async def serve(self, host: str, port: int) -> asyncio.Server:
         self._release = asyncio.Event()
