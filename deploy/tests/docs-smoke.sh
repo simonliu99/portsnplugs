@@ -52,6 +52,14 @@ def recipe(section):
     assert block, f"Missing {section} command"
     return section_text, shlex.split(block[1].replace("\\\n", "").splitlines()[-1])
 
+stage, pull_command = recipe("Stage the image")
+assert re.search(r"^export PORTSNPLUGS_IMAGE=ghcr\.io/simonliu99/portsnplugs:edge$", stage, re.M), (
+    "Stage the image must select the published edge image"
+)
+assert pull_command == ["docker", "pull", "--platform", "linux/amd64", "$PORTSNPLUGS_IMAGE"], (
+    "Stage the image must explicitly pull the published Linux amd64 image"
+)
+
 export, export_command = recipe("Export inventory")
 assert "protected local staging directory" in export and "`0700`" in export
 volume_cli = ["hub", "python", "-m", "hub.cli", "--database", "/data/inventory.db", "--fixture", "$PORTSNPLUGS_FIXTURE"]
@@ -75,7 +83,7 @@ assert helper and shlex.split(helper[1].replace("\\\n", "")) == [
 start = recovery.find("recovery_compose up -d --wait --no-build --pull never hub")
 assert 0 <= start < helper.start(), "Start the restored hub before invoking the recovery CLI"
 assert 'recovery_cli login re-enable "$RECOVERY_USER" --operator staff-admin' in recovery[helper.end():]
-print("Verified source qualification, open owner rows, README links, and the export, seed, and recovery commands")
+print("Verified image staging, source qualification, open owner rows, README links, and the export, seed, and recovery commands")
 PY
 
 # Use the documented Compose demo and host recovery commands on the same staged image.

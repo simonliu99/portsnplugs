@@ -18,5 +18,8 @@ COPY deploy/runtime.py /app/deploy/runtime.py
 COPY --from=web /build/dist /app/web/dist
 COPY web/src/components/ui/LICENSE-shadcn-ui.md /app/licenses/shadcn-ui.md
 RUN mkdir /data && chown 10001:10001 /data
+ARG VCS_REF
+LABEL org.opencontainers.image.revision="$VCS_REF" \
+      org.opencontainers.image.source="https://github.com/simonliu99/portsnplugs"
 USER 10001:10001
 CMD ["python", "-m", "uvicorn", "hub.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--workers", "1"]

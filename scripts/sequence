@@ -24,10 +24,12 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout python-env python-deps web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo staff-socket authenticated-profiles recovery export live portability docs-smoke) ;;
+    '') steps=(checkout python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo staff-socket authenticated-profiles recovery export live portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
+    image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
+    image-metadata) steps=(checkout image) ;;
     seed-atomic|read-navigation|refresh-attribution|refresh-metric-identity|refresh-identity-history|refresh-age|refresh-clock-rollback|refresh-generation|refresh-loss|refresh-storage|demo-guard|demo-settings|demo-volume-switch|p2-hub|auth-reads|auth-boundary|auth-limit|auth-epochs|auth-reset-race|edit-permissions|read-thread|edit-demotion|edit-revision|edit-audit|edit-retirement|edit-seed|binding-suspension|schema-upgrade)
         steps=(checkout python-env python-deps hub-tests) ;;
     schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-links|recovery-hub|backup-scrub|restore-occupancy|recovery-reset|recovery-reconcile|restore-schema|restore-wal)
@@ -50,6 +52,12 @@ case "$focus" in
     docs-smoke) steps=(checkout web-deps image browser-install docs-smoke) ;;
     *) echo "Unknown focused case $focus" >&2; exit 2 ;;
 esac
+for index in "${!steps[@]}"; do
+    if [[ ${steps[index]} == image ]]; then
+        steps=("${steps[@]:0:index+1}" image-metadata "${steps[@]:index+1}")
+        break
+    fi
+done
 "$rq" plan "${steps[@]}"
 
 project="pn-$(basename "$run" | tr -cd 'a-z0-9' | cut -c1-25)-$$"
@@ -114,8 +122,25 @@ for phase in "${steps[@]}"; do
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
         python-env) step "$phase" 45 python3.13 -m venv "$run/venv" ;;
         python-deps) step "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
+        image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
         web-deps) step "$phase" 180 npm --prefix web ci --no-audit --no-fund ;;
-        image) step "$phase" 720 docker build --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
+        image)
+            revision=$(git rev-parse HEAD)
+            step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
+        image-metadata)
+            check "$phase" 30 bash -eo pipefail -c '
+                revision=$(docker image inspect --format '\''{{index .Config.Labels "org.opencontainers.image.revision"}}'\'' "$1")
+                source=$(docker image inspect --format '\''{{index .Config.Labels "org.opencontainers.image.source"}}'\'' "$1")
+                if [[ ! $revision =~ ^[0-9a-fA-F]{40}$ || $revision != "$2" ]]; then
+                    printf "OCI revision label %q does not match checked-out revision %s\n" "$revision" "$2" >&2
+                    exit 1
+                fi
+                if [[ $source != https://github.com/simonliu99/portsnplugs ]]; then
+                    printf "Unexpected OCI source label %q\n" "$source" >&2
+                    exit 1
+                fi
+                printf "2 checks passed: OCI revision %s and source %s\n" "$revision" "$source"
+            ' image-metadata "$image" "$revision" ;;
         assets)
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;

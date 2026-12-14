@@ -4,11 +4,22 @@ Ports and Plugs serves the UI and API from one FastAPI process. Each Compose pro
 
 ## Stage the image
 
-From the repository root, build the image before starting either deployment.
+Pull the published Linux amd64 image before starting either Compose profile. Both profiles use `pull_policy: never`.
+
+```sh
+export PORTSNPLUGS_IMAGE=ghcr.io/simonliu99/portsnplugs:edge
+docker pull --platform linux/amd64 "$PORTSNPLUGS_IMAGE"
+```
+
+Each publish from `master` pushes a full commit SHA tag. A publish advances `edge` when its commit matches the upstream `master` tip at the channel check. A stable version publish pushes its literal `vX.Y.Z` tag and advances `latest` when that tag is the highest stable upstream tag in Git version order. Use decimal version components without leading zeros for release tags. To select a specific build, set `PORTSNPLUGS_IMAGE` to its published reference, such as `ghcr.io/simonliu99/portsnplugs:v1.2.3` or `ghcr.io/simonliu99/portsnplugs:0123456789abcdef0123456789abcdef01234567`, then run the same pull command.
+
+Repository visibility and package visibility have separate controls. A newly published package starts private. While it remains private, sign in with `docker login ghcr.io` before pulling. The owner sets package access. If an existing package with the same name denies the workflow token, the owner connects it to this repository and grants GitHub Actions write access before a rerun.
+
+For a local build, run these commands from the repository root.
 
 ```sh
 export PORTSNPLUGS_IMAGE=portsnplugs:demo
-docker build --file deploy/Dockerfile --tag "$PORTSNPLUGS_IMAGE" .
+docker build --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile --tag "$PORTSNPLUGS_IMAGE" .
 ```
 
 Use the same staged image for both access paths. Record its immutable image ID with `docker image inspect --format '{{.Id}}' "$PORTSNPLUGS_IMAGE"`. Compose uses the staged image with pull and build disabled at startup. Keep Docker administration with host administrators.

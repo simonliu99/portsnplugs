@@ -9,6 +9,7 @@ The full sequence installs the Python and web lockfiles, builds the image, extra
 Use `--case` for a focused run with the same cleanliness rules. The sequence builds and installs the prerequisites of its selected case.
 
 - Check source dependencies, web lint and types, and the generated API with `source-check`, `web-checks`, and `api-contract`.
+- Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its shell steps with synthetic Git and Docker responses. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision and source labels. Every sequence selection that builds the image checks those labels.
 - Check seed, reads and refresh with `seed-atomic`, `read-navigation`, `refresh-attribution`, `refresh-metric-identity`, `refresh-identity-history`, `refresh-age`, `refresh-clock-rollback`, `refresh-loss`, `refresh-generation`, `refresh-storage`, `demo-guard`, `demo-settings`, and `demo-volume-switch`.
 - Check the hub with `p2-hub`, `auth-reads`, `auth-boundary`, `auth-limit`, `auth-epochs`, `auth-reset-race`, `edit-permissions`, `read-thread`, `edit-demotion`, `edit-revision`, `edit-audit`, `edit-retirement`, `edit-seed`, `binding-suspension`, and `schema-upgrade`.
 - Check the legacy database inputs and paths with `compat-fixtures`, `schema-rollback`, `audit-legacy`, and `restore-legacy`.
