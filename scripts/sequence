@@ -24,8 +24,10 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
+    dependency-advisories) steps=(checkout dependency-advisories) ;;
+    dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
@@ -157,6 +159,8 @@ for phase in "${steps[@]}"; do
         checkout)
             step "$phase" 15 scripts/check-source
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
+        dependency-advisories)
+            check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ;;
         python-env) step "$phase" 45 python3.13 -m venv "$run/venv" ;;
         python-deps) step "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
@@ -170,8 +174,10 @@ for phase in "${steps[@]}"; do
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;
         web-build) step "$phase" 120 npm --prefix web run build -- --outDir "$run/static" ;;
-        hub-lint) check "$phase" 60 "$python" -m ruff check hub ;;
-        hub-types) check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml hub ;;
+        hub-lint)
+            check "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml hub scripts/check_dependency_advisories.py ;;
+        hub-types)
+            check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml --explicit-package-bases hub scripts/check_dependency_advisories.py ;;
         web-lint) check "$phase" 60 npm --prefix web run lint ;;
         web-types) check "$phase" 60 npm --prefix web run typecheck ;;
         api-types)
@@ -185,6 +191,7 @@ for phase in "${steps[@]}"; do
             verbosity=-q
             live_tests=hub/tests/test_live_readers.py
             case "$focus" in
+                dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
                 origin-any) tests=(hub/tests/test_auth.py::test_unset_origin_accepts_any_host_and_requires_matching_origin) ;;
