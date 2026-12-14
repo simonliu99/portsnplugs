@@ -20,7 +20,8 @@ from hub.live import LiveVolume, load_site
 from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
 from hub.tests.sim.nut import NutSimulator
-from hub.tests.support import CAPTURED
+from hub.tests.support import CAPTURED, cli
+from hub.tests.support import seeded as seeded_fixture
 
 
 class BrowserServer(uvicorn.Server):
@@ -34,7 +35,7 @@ class BrowserServer(uvicorn.Server):
             self.ready.set()
 
 
-async def serve_case(run_dir: Path, profile: str) -> None:
+async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
     database = run_dir / "inventory.db"
     site = Path("fixtures/generic/site.json") if profile == "live" else None
     if site is not None:
@@ -44,6 +45,13 @@ async def serve_case(run_dir: Path, profile: str) -> None:
         fixture_initialize(database, "dual")
         if profile == "seeded":
             fixture_import(database, "dual", "browser-fixture")
+    export_file = None
+    if web_export:
+        source = seeded_fixture(run_dir / "export-source")
+        export_file = run_dir / "inventory-export.json"
+        result = cli(source, "export", "--for-web", "--file", str(export_file), "--operator", "browser-fixture")
+        if result.returncode != 0:
+            raise RuntimeError(f"Browser fixture export failed: {result.stderr}")
 
     control = run_dir / "conditions.json"
     control.write_text('{"seconds": 1, "lost": []}')
@@ -109,6 +117,7 @@ async def serve_case(run_dir: Path, profile: str) -> None:
             print(json.dumps({
                 "origin": origin, "control": str(control), "accounts": accounts,
                 "nutPort": simulator.port if simulator else None,
+                "exportFile": str(export_file) if export_file else None,
             }), flush=True)
             while (command := await asyncio.to_thread(sys.stdin.readline)) in {"mismatch\n", "restore-identity\n"}:
                 if simulator is None:
@@ -146,6 +155,6 @@ async def run(run_dir: Path, extra: list[str]) -> int:
 
 if __name__ == "__main__":
     if sys.argv[1] == "--serve":
-        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3]))
+        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3], "--web-export" in sys.argv[4:]))
     else:
         raise SystemExit(asyncio.run(run(Path(sys.argv[1]), sys.argv[2:])))
