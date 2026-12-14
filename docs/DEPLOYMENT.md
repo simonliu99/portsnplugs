@@ -14,7 +14,7 @@ If an existing package with the same name denies the workflow token, the owner c
 
 Each publish from `master` pushes a full commit SHA tag. A publish advances `edge` when its commit matches the upstream `master` tip at the channel check. A stable version publish pushes its literal `vX.Y.Z` tag and advances `latest` when that tag is the highest stable upstream tag in Git version order. To run a specific build, change `image` in your copy of the Compose file to its published reference, such as `ghcr.io/simonliu99/portsnplugs:v1.2.3`.
 
-Start with a new, empty data folder: the named volume Compose creates, or an empty dataset on TrueNAS. The hub does not check a folder that already holds a database it did not create.
+Start with a new, empty data folder: the named volume Compose creates. The hub does not check a folder that already holds a database it did not create.
 
 Run these commands from a checkout, or change `deploy/compose.yaml` to the path of your copy of that file.
 
@@ -53,17 +53,6 @@ Enter the password twice at the prompts. `--operator` names the person running t
 ## Fill the inventory
 
 Sign in as an editor. Use Networking for switches, Power for PDUs and UPSs, and Nodes for hosts. For each physical link, select both endpoints, confirm the cable or feed, and enter an evidence note. Leave unverified links unmapped. Audit shows the recorded changes and supports asset and actor filters.
-
-## TrueNAS
-
-In TrueNAS Apps, choose Discover, then Install via YAML. Name the app `portsnplugs` and paste `deploy/compose.yaml` unchanged. If you replace the named volume with a host-path dataset, the dataset must be empty and owned by UID 10001.
-
-Create accounts through the app's container from a TrueNAS shell.
-
-```sh
-CONTAINER=$(sudo docker ps --quiet --filter name=portsnplugs)
-sudo docker exec -it "$CONTAINER" python -m hub.cli --site /app/fixtures/generic/site.json accounts create admin --role editor --operator setup
-```
 
 ## Address
 
@@ -125,26 +114,3 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 ## Removed staff profile
 
 The staff Unix socket and SSH-forward profile is removed. It has no upgrade path; start a new install with this guide.
-
-## Owner qualification
-
-The owner runs these checks on the image published from the release's merge and records each result. Live adapter qualification follows separately.
-
-### OK1 TrueNAS install
-
-**Open.** Step: in TrueNAS Apps, choose Discover, then Install via YAML, name the app `portsnplugs`, and paste `deploy/compose.yaml` unchanged. Observation: Apps, Installed shows `portsnplugs` as Running.
-
-### OK2 Certificate acceptance and sign-in
-
-**Open.** Step: in one browser, open `https://<nas>:8443`, accept a certificate exception for this site, and sign in with an account created by the [account command](#truenas). Observation: the header reads `Site · Revision 0`. Record the browser, its version, and pass or fail.
-
-### OK3 Fixed-address refusal from another device
-
-**Open.** Run this only with `PORTSNPLUGS_ORIGIN` set to a hostname and the deployment healthy. Set `NAS_IP` to the NAS address, then run on another device:
-
-```sh
-: "${NAS_IP:?Set NAS_IP to the NAS address}"
-curl -sk -o /dev/null -w '%{http_code}\n' "https://$NAS_IP:8443/readyz"
-```
-
-The check passes when it prints `400`.

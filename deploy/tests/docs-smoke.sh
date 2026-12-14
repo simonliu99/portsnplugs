@@ -138,16 +138,13 @@ def scan(documents):
                 seen.add("helper")
             elif words[:3] == ["hub_cli", "accounts", "create"]:
                 seen.add("account")
-            elif (words[:4] == ["sudo", "docker", "exec", "-it"]
-                  and words[5:12] == ["python", "-m", "hub.cli", "--site", site, "accounts", "create"]):
-                seen.add("truenas")
             else:
                 raise SystemExit(f"guide documents an unqualified maintenance command: {words[0]}")
     return inspected, seen
 
 
 inspected, seen = scan((guide, readme, contributing))
-assert seen == {"helper", "account", "truenas"}, f"Documented CLI forms not inspected: {seen}"
+assert seen == {"helper", "account"}, f"Documented CLI forms not inspected: {seen}"
 print(f"Inspected {inspected} command examples; the hub CLI appears only as the generic helper and account commands")
 
 # Synthetic controls: the scanner reads each added section as Markdown text only.
@@ -231,16 +228,10 @@ sources = {row[0].strip(): [cell.strip() for cell in row[1:]] for row in rows[2:
 assert set(sources) == {"Switch", "PDU", "UPS", "Metrics", "BMC"}
 assert all(cells[2].startswith("Pending ") for cells in sources.values())
 
-owner = section(guide, "Owner qualification")
-for row in ("OK1 TrueNAS install", "OK2 Certificate acceptance and sign-in"):
-    text = section(owner, row, "###")
-    assert text.lstrip().startswith("**Open.**") and text.count("Step:") == 1, row
-ok3 = section(owner, "OK3 Fixed-address refusal from another device", "###")
-block, = fences(ok3)[0]
-assert block == (
-    ': "${NAS_IP:?Set NAS_IP to the NAS address}"\n'
-    "curl -sk -o /dev/null -w '%{http_code}\\n' \"https://$NAS_IP:8443/readyz\"\n"
-), block
-print("Verified Start, the setup-code command, the CLI fallback, CLI forms, removed sections, links, packaged and source tables, and OK1 to OK3")
+# The guide is generic: no platform-specific install text and no owner checks.
+for path in ("docs/DEPLOYMENT.md", "README.md", "CONTRIBUTING.md", "docs/ENGINEERING.md", "fixtures/README.md"):
+    assert re.search("truenas", Path(path).read_text(), re.I) is None, f"{path} mentions TrueNAS"
+assert "\n## Owner qualification\n" not in guide, "Removed guide section Owner qualification is present"
+print("Verified Start, the setup-code command, the CLI fallback, CLI forms, removed sections, links, packaged and source tables, and no platform or owner-check text")
 PY
 echo '1 check passed: operator guide'
