@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from hub.app import create_app
 from hub.db import MIGRATIONS, connect, migrate, transaction
 from hub.demo import fixture_initialize
 from hub.tests.compat import materialize
 from hub.tests.support import (
     INVENTORY,
+    ORIGIN,
     TestClock,
     fixture_client,
     live_cli_argv,
@@ -86,7 +88,8 @@ def test_site_description_upgrades_existing_volume(tmp_path: Path) -> None:
         original = tuple(conn.execute("SELECT * FROM site").fetchone())
         assert original[-1] is not None
     before = snapshot(database, *tables)
-    with fixture_client(database) as client:
+    app = create_app(database=database, fixture="dual", origin=ORIGIN, schedule=False, announce=lambda _line: None)
+    with TestClient(app, base_url=ORIGIN) as client:
         editor = provision(database, "editor")
         auth = login(client, editor)
         assert client.get(SITE).json() == {
