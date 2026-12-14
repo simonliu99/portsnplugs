@@ -158,7 +158,6 @@ export function ReaderSources({ observations, refresh, onChanged }: {
         throw new ReaderError(412, 'Reader source changed during discovery. Review the latest settings and try again.');
       }
       if (!discovered.identities.length) throw new ReaderError(502, 'The device did not report an identity.');
-      await writeReader({ action: 'enable', source, identity: discovered.identities[0] }, session.csrf_token);
       open({ action: 'enable', opener, source, identities: discovered.identities });
     } catch (failure: unknown) {
       report(failure);

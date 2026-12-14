@@ -102,7 +102,7 @@ export async function writeReader(mutation: ReaderMutation, csrf: string) {
       method = 'DELETE';
       break;
   }
-  if (mutation.action === 'edit' || mutation.action === 'enable') {
+  if (mutation.action === 'enable') {
     headers.set('If-Match', '"reader-' + mutation.source.revision + '"');
   }
   if (body) headers.set('Content-Type', 'application/json');
