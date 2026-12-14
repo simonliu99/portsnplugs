@@ -280,5 +280,8 @@ def test_create_refuses_unusable_assets(readers: ReaderCase) -> None:
         for asset_id, status, detail in ((node, 409, "asset_kind"), ("absent-asset", 404, "Active asset not found")):
             response = client.post(READERS, headers=security, json=body(simulator, name=None, asset_id=asset_id))
             assert (response.status_code, response.json()["detail"]) == (status, detail)
+        for adapter in ("bmc", "snmp-sentry", "snmp-switch"):
+            response = client.post(READERS, headers=security, json=body(simulator, adapter=adapter))
+            assert response.status_code == 422, (adapter, response.text)
     with closing(connect(readers.database)) as conn, transaction(conn):
         assert conn.execute("SELECT count(*) FROM reader_sources").fetchone()[0] == 0

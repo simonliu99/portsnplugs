@@ -1,7 +1,8 @@
 CREATE TABLE reader_sources (
     id TEXT PRIMARY KEY,
     asset_id TEXT NOT NULL REFERENCES assets(id),
-    adapter TEXT NOT NULL CHECK (adapter IN ('nut', 'snmp-sentry', 'snmp-switch')),
+    -- 'bmc' is reserved for the BMC reader (#16); no code accepts it yet.
+    adapter TEXT NOT NULL CHECK (adapter IN ('nut', 'snmp-sentry', 'snmp-switch', 'bmc')),
     host TEXT NOT NULL,
     port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
     options_json TEXT NOT NULL,

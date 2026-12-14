@@ -135,3 +135,5 @@ def test_v4_database_upgrades_with_empty_reader_sources(tmp_path: Path) -> None:
         conn.execute("UPDATE reader_sources SET host = '192.0.2.11' WHERE id = 'rs-000000000001'")
         with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
             conn.execute(insert.replace("'nut'", "'switch-snapshot'"), ("rs-000000000004", "fabric"))
+        # The schema reserves 'bmc' for the BMC reader, so that reader needs no table rebuild.
+        conn.execute(insert.replace("'nut'", "'bmc'"), ("rs-000000000005", "fabric"))
