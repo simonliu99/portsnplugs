@@ -29,10 +29,11 @@ def tokens(command):
         return command.split()
 
 
-# Command examples are complete shell commands in fences labeled sh (docs/ENGINEERING.md). Inline code holds
-# identifiers, arguments, paths, expressions and example values.
-FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
-SUPPORTED = {"sh"}
+# Command examples are complete shell commands in standalone top-level sh fences (docs/ENGINEERING.md). Inline code
+# holds identifiers, arguments, paths, expressions and example values. Markdown is not parsed: any run of three or
+# more backticks or tildes must be exactly one of the two delimiter lines at column one.
+RUN = re.compile(r"`{3,}|~{3,}")
+OPEN, CLOSE = "```sh", "```"
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
 COMMANDS = {
     "age", "bash", "cat", "cd", "chmod", "chown", "cp", "curl", "docker", "env", "export", "gh", "git", "hub_cli",
@@ -42,23 +43,28 @@ COMMANDS = {
 
 
 def fences(text):
-    """Return the document's fenced blocks as (label, body) and its text outside them."""
-    blocks, outside, fence, label, body = [], [], None, "", []
+    """Check the literal fence lines; return the sh fence bodies and the text outside them."""
+    blocks, outside, body = [], [], None
     for line in text.splitlines(keepends=True):
         bare = line.rstrip("\n")
-        if fence is None:
-            opening = FENCE_OPEN.fullmatch(bare)
-            if opening:
-                fence, label, body = opening[1], (opening[2].split() or [""])[0], []
+        if RUN.search(bare) and bare not in (OPEN, CLOSE):
+            raise SystemExit(f"guide uses a fence line outside the sh format: {bare!r}")
+        if body is None:
+            if bare == OPEN:
+                body = []
+            elif bare == CLOSE:
+                raise SystemExit("guide closes a code fence it never opened")
             else:
                 outside.append(line)
-        elif re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", bare):
-            blocks.append((label, "".join(body)))
-            fence = None
+        elif bare == CLOSE:
+            blocks.append("".join(body))
+            body = None
+        elif bare == OPEN:
+            raise SystemExit("guide opens a code fence inside an open fence")
         else:
             body.append(line)
-    if fence is not None:
-        raise SystemExit(f"guide leaves a code fence open: {fence}{label}")
+    if body is not None:
+        raise SystemExit("guide leaves a code fence open")
     return blocks, "".join(outside)
 
 
@@ -70,28 +76,29 @@ def inline_command(span):
     return len(words) > 1 and words[0] in COMMANDS
 
 
-def examples(text):
-    """Yield each command in an sh fence, a backslash-newline removed as the shell removes it."""
-    blocks, outside = fences(text)
-    for label, body in blocks:
-        if label not in SUPPORTED:
-            raise SystemExit(f"guide uses an unsupported code fence label: {label or '(none)'}")
-        for line in body.replace("\\\n", "").splitlines():
-            if line.strip() and not line.lstrip().startswith("#"):
-                yield line.strip()
-    for match in SPAN.finditer(outside):
-        if "\n\n" in match[2]:
-            raise SystemExit(f"guide has an inline code span across paragraphs: {match[2][:40]!r}")
-        span = match[2].replace("\n", " ").strip()
-        if inline_command(span):
-            raise SystemExit(f"guide shows a complete command in inline code: {span}")
+def examples(documents):
+    """Check every document's fence lines, then yield each sh command, then check the inline code."""
+    parsed = [fences(text) for text in documents]
+    for blocks, _ in parsed:
+        for body in blocks:
+            # A backslash-newline is removed as the shell removes it, without inserting a space.
+            for line in body.replace("\\\n", "").splitlines():
+                if line.strip() and not line.lstrip().startswith("#"):
+                    yield line.strip()
+    for _, outside in parsed:
+        for match in SPAN.finditer(outside):
+            if "\n\n" in match[2]:
+                raise SystemExit(f"guide has an inline code span across paragraphs: {match[2][:40]!r}")
+            span = match[2].replace("\n", " ").strip()
+            if inline_command(span):
+                raise SystemExit(f"guide shows a complete command in inline code: {span}")
 
 
 # Start: the empty-folder rule, the platform, and pull immediately before up.
 start = section(guide, "Start")
 assert "`linux/amd64`" in start, "Start must name linux/amd64"
 assert "Start with a new, empty data folder" in start, "Start must require an empty data folder"
-start_block, = [body for language, body in fences(start)[0] if language == "sh" and "hub_compose" in body]
+start_block, = [body for body in fences(start)[0] if "hub_compose" in body]
 assert [tokens(line) for line in start_block.splitlines()] == [
     ["PROJECT=portsnplugs"],
     ["hub_compose()", "{", "docker", "compose", "-p", "$PROJECT", "-f", "deploy/compose.yaml", "$@;", "}"],
@@ -108,26 +115,25 @@ def scan(documents):
     """Check every command example; return how many were inspected and which hub CLI forms appeared."""
     inspected = 0
     seen = set()
-    for document in documents:
-        for example in examples(document):
-            inspected += 1
-            words = tokens(example)
-            for index, word in enumerate(words):
-                name = word.split("=", 1)[0]
-                if name in {"-v", "--volume", "--mount"} or word in FORBIDDEN:
-                    raise SystemExit(f"guide documents an unqualified maintenance command: {word}")
-                if word == "run" and words[index + 1:index + 2] == ["--rm"]:
-                    raise SystemExit("guide documents an unqualified maintenance command: run --rm")
-            if any("hub.cli" in word or "hub_cli" in word for word in words):
-                if words == ["hub_cli()", "{", *helper, "$@;", "}"]:
-                    seen.add("helper")
-                elif words[:3] == ["hub_cli", "accounts", "create"]:
-                    seen.add("account")
-                elif (words[:4] == ["sudo", "docker", "exec", "-it"]
-                      and words[5:12] == ["python", "-m", "hub.cli", "--site", site, "accounts", "create"]):
-                    seen.add("truenas")
-                else:
-                    raise SystemExit(f"guide documents an unqualified maintenance command: {words[0]}")
+    for example in examples(documents):
+        inspected += 1
+        words = tokens(example)
+        for index, word in enumerate(words):
+            name = word.split("=", 1)[0]
+            if name in {"-v", "--volume", "--mount"} or word in FORBIDDEN:
+                raise SystemExit(f"guide documents an unqualified maintenance command: {word}")
+            if word == "run" and words[index + 1:index + 2] == ["--rm"]:
+                raise SystemExit("guide documents an unqualified maintenance command: run --rm")
+        if any("hub.cli" in word or "hub_cli" in word for word in words):
+            if words == ["hub_cli()", "{", *helper, "$@;", "}"]:
+                seen.add("helper")
+            elif words[:3] == ["hub_cli", "accounts", "create"]:
+                seen.add("account")
+            elif (words[:4] == ["sudo", "docker", "exec", "-it"]
+                  and words[5:12] == ["python", "-m", "hub.cli", "--site", site, "accounts", "create"]):
+                seen.add("truenas")
+            else:
+                raise SystemExit(f"guide documents an unqualified maintenance command: {words[0]}")
     return inspected, seen
 
 
@@ -138,6 +144,7 @@ print(f"Inspected {inspected} command examples; the hub CLI appears only as the 
 # Synthetic controls: the scanner reads each added section as Markdown text only.
 F = "`" * 3
 MAINTENANCE = "guide documents an unqualified maintenance command: "
+OUTSIDE = "guide uses a fence line outside the sh format: "
 CONTROLS = (
     ("continued account command", f"{F}sh\nhub_cli accounts create admin \\\n  --role viewer --operator setup\n{F}\n",
      "accepted"),
@@ -146,20 +153,39 @@ CONTROLS = (
     ("inline export", "Run `hub_cli export --file /tmp/site.yaml` first.\n",
      "guide shows a complete command in inline code: hub_cli export --file /tmp/site.yaml"),
     ("split --rm token", f"{F}sh\nhub_compose run --\\\nrm hub true\n{F}\n", MAINTENANCE + "run --rm"),
-    ("zsh fence", f"{F}zsh\nhub_cli export --file /tmp/site.yaml\n{F}\n",
-     "guide uses an unsupported code fence label: zsh"),
-    ("tilde zsh fence", "~~~zsh\nhub_cli export --file /tmp/site.yaml\n~~~\n",
-     "guide uses an unsupported code fence label: zsh"),
+    # Every other fence form is a format error, found before any command or inline-code check.
+    ("quoted backtick sh fence", f"> {F}sh\n> hub_cli export --file /tmp/site.yaml\n> {F}\n", OUTSIDE + f"'> {F}sh'"),
+    ("quoted tilde sh fence", "> ~~~sh\n> hub_cli export --file /tmp/site.yaml\n> ~~~\n", OUTSIDE + "'> ~~~sh'"),
+    ("quoted tilde zsh fence", "> ~~~zsh\n> hub_cli export --file /tmp/site.yaml\n> ~~~\n", OUTSIDE + "'> ~~~zsh'"),
+    ("list-nested tilde sh fence",
+     "100. Export the inventory.\n\n     ~~~sh\n     hub_cli export --file /tmp/site.yaml\n     ~~~\n",
+     OUTSIDE + "'     ~~~sh'"),
+    ("list-nested backtick sh fence",
+     f"1. Export the inventory.\n\n   {F}sh\n   hub_cli export --file /tmp/site.yaml\n   {F}\n",
+     OUTSIDE + f"'   {F}sh'"),
+    ("top-level zsh fence", f"{F}zsh\nhub_cli export --file /tmp/site.yaml\n{F}\n", OUTSIDE + f"'{F}zsh'"),
+    ("top-level tilde sh fence", "~~~sh\nhub_compose ps\n~~~\n", OUTSIDE + "'~~~sh'"),
+    ("longer sh fence", f"{F}`sh\nhub_compose ps\n{F}`\n", OUTSIDE + f"'{F}`sh'"),
+    ("decorated sh fence", f"{F}sh title=start\nhub_compose ps\n{F}\n", OUTSIDE + f"'{F}sh title=start'"),
+    ("unlabeled fence", f"{F}\nhub_compose ps\n{F}\n", "guide closes a code fence it never opened"),
+    ("unmatched opener", f"{F}sh\nhub_compose ps\n", "guide leaves a code fence open"),
 )
+failed = []
 for name, addition, expected in CONTROLS:
     try:
         scan((guide + "\n## Control\n\n" + addition, readme, contributing))
         observed = "accepted"
     except SystemExit as error:
         observed = str(error.code)
-    if observed != expected:
-        raise SystemExit(f"{name} control: expected {expected!r}, observed {observed!r}")
-    print(f"control {name}: {observed}")
+    if observed == expected:
+        print(f"control {name}: {observed}")
+    else:
+        # Report every control before failing, so one regression cannot hide another.
+        print(f"control {name} failed: expected {expected!r}, observed {observed!r}")
+        failed.append(name)
+if failed:
+    raise SystemExit(f"{len(failed)} of {len(CONTROLS)} controls failed: {', '.join(failed)}")
+print(f"{len(CONTROLS)} controls passed")
 
 for heading in (
     "Loopback demo", "Staff Unix socket on Linux", "Trusted HTTPS fallback", "Export inventory",
@@ -201,7 +227,7 @@ for row in ("OK1 TrueNAS install", "OK2 Certificate acceptance and sign-in"):
     text = section(owner, row, "###")
     assert text.lstrip().startswith("**Open.**") and text.count("Step:") == 1, row
 ok3 = section(owner, "OK3 Fixed-address refusal from another device", "###")
-block, = [body for language, body in fences(ok3)[0] if language == "sh"]
+block, = fences(ok3)[0]
 assert block == (
     ': "${NAS_IP:?Set NAS_IP to the NAS address}"\n'
     "curl -sk -o /dev/null -w '%{http_code}\\n' \"https://$NAS_IP:8443/readyz\"\n"
