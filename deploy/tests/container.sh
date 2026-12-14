@@ -16,7 +16,7 @@ if [[ -z "$case_name" ]]; then
     exit
 fi
 [[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
-   "$case_name" == setup ]]
+   "$case_name" == setup ]] || { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
 
 source deploy/tests/support.sh
 configure_test container "$image" "$run/container-$case_name" "$base_project-container-$case_name"
@@ -368,7 +368,8 @@ PY
     expect 'aggregate scan clean' test "$aggregate_status" = 0
     expect 'cleanup.err scan clean' test "$cleanup_scan_status" = 0
     expect 'helper.err scan clean' test "$helper_scan_status" = 0
-    (( failed == 0 ))
+    # Bash 3.2 does not apply set -e to a false (( )) or [[ ]], so each check exits explicitly.
+    (( failed == 0 )) || exit 1
     result='1 case passed: web setup with the newest log code, rotation, retry after a failure, closed after setup, redacted failure paths'
 else
     # A11: a restrictive source mode for the generic site still yields a readable 0644 file.
