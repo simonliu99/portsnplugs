@@ -33,11 +33,11 @@ function SidebarContent({ items, active }: SidebarProps) {
 
 const tabClass = 'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 text-xs text-muted-foreground no-underline aria-[current=page]:font-semibold aria-[current=page]:text-foreground';
 
-export function AppShell({ items, moreItem, active, children }: SidebarProps & {
-  moreItem?: NavigationItem;
+export function AppShell({ items, moreItems = [], active, children }: SidebarProps & {
+  moreItems?: readonly NavigationItem[];
   children: ReactNode;
 }) {
-  const sidebar = <SidebarContent items={moreItem ? [...items, moreItem] : items} active={active} />;
+  const sidebar = <SidebarContent items={[...items, ...moreItems]} active={active} />;
   return (
     <div className="grid min-h-dvh grid-cols-[12rem_minmax(0,1fr)] max-[599px]:grid-cols-1 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <aside aria-label="Ports and Plugs" className="border-r bg-sidebar max-[599px]:hidden">
@@ -56,7 +56,7 @@ export function AppShell({ items, moreItem, active, children }: SidebarProps & {
             {label}
           </a>
         ))}
-        {moreItem && (
+        {moreItems.length > 0 && (
           <Sheet>
             <SheetTrigger asChild>
               <Button variant="ghost" className={cn(tabClass, 'h-auto rounded-none aria-expanded:text-foreground')}>

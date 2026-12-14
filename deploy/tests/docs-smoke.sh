@@ -115,8 +115,24 @@ assert setup_blocks == [[[
 assert ("An account created with the CLI before web setup closes the Setup page. "
         "After web setup, the CLI still adds accounts.") in " ".join(first.split()), "Missing the CLI fallback sentence"
 
-# Every command naming the hub CLI is the generic helper or the account command; nothing else is documented.
+# Verify the exact web export commands alongside the existing CLI forms.
 helper = ["hub_compose", "exec", "hub", "python", "-m", "hub.cli", "--site", site]
+web_export = ["hub_compose", "exec", "-T", *helper[2:], "export", "--for-web", "--operator", "migration",
+              "--file", "$WEB_EXPORT_STAGE/inventory.json"]
+web_section = section(guide, "Move inventory to an empty site")
+web_commands = [tokens(command) for command in examples((web_section,))]
+assert web_commands == [
+    ["("],
+    ["set", "-e"],
+    ["WEB_EXPORT_STAGE=$(hub_compose", "exec", "-T", "hub", "mktemp", "-d", "/tmp/portsnplugs-web-export.XXXXXXXX)"],
+    ["WEB_EXPORT_DIR=$(mktemp", "-d", "${TMPDIR:-/tmp}/portsnplugs-web-export.XXXXXXXX)"],
+    web_export,
+    ["hub_compose", "cp", "hub:$WEB_EXPORT_STAGE/inventory.json", "$WEB_EXPORT_DIR/inventory.json"],
+    ["hub_compose", "exec", "-T", "hub", "rm", "--", "$WEB_EXPORT_STAGE/inventory.json"],
+    ["hub_compose", "exec", "-T", "hub", "rmdir", "--", "$WEB_EXPORT_STAGE"],
+    ["printf", r"%s\n", "$WEB_EXPORT_DIR/inventory.json"],
+    [")"],
+], "Documented web export staging, export, copy and cleanup must match the staged container case"
 FORBIDDEN = {"export", "seed", "backup", "restore", "re-enable", "commission", "import-snapshot"}
 
 
@@ -127,6 +143,9 @@ def scan(documents):
     for example in examples(documents):
         inspected += 1
         words = tokens(example)
+        if words == web_export:
+            seen.add("web export")
+            continue
         for index, word in enumerate(words):
             name = word.split("=", 1)[0]
             if name in {"-v", "--volume", "--mount"} or word in FORBIDDEN:
@@ -144,8 +163,8 @@ def scan(documents):
 
 
 inspected, seen = scan((guide, readme, contributing))
-assert seen == {"helper", "account"}, f"Documented CLI forms not inspected: {seen}"
-print(f"Inspected {inspected} command examples; the hub CLI appears only as the generic helper and account commands")
+assert seen == {"helper", "account", "web export"}, f"Documented CLI forms not inspected: {seen}"
+print(f"Inspected {inspected} command examples and verified the account and web export forms")
 
 # Synthetic controls: the scanner reads each added section as Markdown text only.
 F = "`" * 3
@@ -155,6 +174,14 @@ CONTROLS = (
     ("continued account command", f"{F}sh\nhub_cli accounts create admin \\\n  --role viewer --operator setup\n{F}\n",
      "accepted"),
     ("fenced export", f"{F}sh\nhub_cli export --file /tmp/site.yaml\n{F}\n", MAINTENANCE + "export"),
+    ("qualified web export", f"{F}sh\n{shlex.join(web_export)}\n{F}\n", "accepted"),
+    ("default export at qualified path", f"{F}sh\n{shlex.join(word for word in web_export if word != '--for-web')}\n{F}\n",
+     MAINTENANCE + "export"),
+    ("web export at another path", f"{F}sh\n{shlex.join([*web_export[:-1], '/tmp/another.json'])}\n{F}\n",
+     MAINTENANCE + "export"),
+    ("inline web export", f"Run `{shlex.join(web_export)}` first.\n",
+     "guide shows a complete command in inline code: " + shlex.join(web_export)),
+    ("neighboring restore", f"{F}sh\nhub_cli restore --artifact /tmp/backup\n{F}\n", MAINTENANCE + "restore"),
     ("continued run --rm", f"{F}sh\nhub_compose run \\\n  --rm hub true\n{F}\n", MAINTENANCE + "run --rm"),
     ("inline export", "Run `hub_cli export --file /tmp/site.yaml` first.\n",
      "guide shows a complete command in inline code: hub_cli export --file /tmp/site.yaml"),
@@ -198,7 +225,7 @@ for heading in (
     "Seed and edit inventory", "Live site and snapshot import", "Back up and restore", "Recover access and readers",
 ):
     assert f"\n## {heading}\n" not in guide, f"Removed guide section {heading} is present"
-assert ("Export, seed from a file, backup, restore, account recovery and live-site snapshot import "
+assert ("Seed from a file, backup, restore, account recovery and live-site snapshot import commands "
         "are not yet documented for this install.") in guide
 assert ("The staff Unix socket and SSH-forward profile is removed. "
         "It has no upgrade path; start a new install with this guide.") in guide

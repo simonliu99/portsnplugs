@@ -7,7 +7,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, Validat
 from hub.audit.write import CommissionCode, ReaderOutcome, SnapshotCode, host_actor
 from hub.auth.http import AuthHTTP, ReadAccess
 from hub.inventory.write import ComponentKind
-from hub.models import ID, AssetKind, LinkKind, Role
+from hub.models import ID, AssetKind, Label, LinkKind, Role, SiteDescription
 
 ActorKind = Literal["host", "account", "unauthenticated"]
 ActorID = Annotated[str, StringConstraints(pattern=r"^([a-f0-9]{32}|[a-f0-9]{64})$")]
@@ -20,6 +20,7 @@ AuditAction = Literal[
     "reader_source.delete",
     "asset.create", "asset.update", "asset.retire", "component.create", "component.update",
     "component.retire", "link.create", "link.replace", "link.end",
+    "site.update", "inventory.import",
 ]
 
 
@@ -37,6 +38,15 @@ class AuditSubject(BaseModel):
 class AuditSeed(BaseModel):
     seed_sha256: Digest
     inventory_revision: str
+
+
+class AuditInventoryImport(AuditSeed):
+    source_site_name: Label
+
+
+class AuditSiteState(BaseModel):
+    name: str
+    description: SiteDescription
 
 
 class AuditAccountState(BaseModel):
@@ -139,7 +149,8 @@ class AuditLinkReplacement(AuditLinkEnd):
 
 
 AuditDetail: TypeAlias = (
-    AuditSeed | AuditAccountState | AuditLogin | AuditReaders | AuditCommission | AuditSnapshot |
+    AuditInventoryImport | AuditSiteState | AuditSeed | AuditAccountState | AuditLogin | AuditReaders |
+    AuditCommission | AuditSnapshot |
     AuditDrift | AuditReaderSource | AuditRestore |
     AuditAssetState | AuditAssetUpdate | AuditAssetRetirement | AuditComponentState |
     AuditComponentRetirement | AuditLinkState | AuditLinkEnd | AuditLinkReplacement
@@ -149,6 +160,8 @@ AuditDetail: TypeAlias = (
 _DETAILS: dict[str, tuple[type[AuditDetail] | None, type[AuditDetail] | None]] = {
     "seed": (None, AuditSeed),
     "export": (None, AuditSeed),
+    "site.update": (AuditSiteState, AuditSiteState),
+    "inventory.import": (None, AuditInventoryImport),
     "account.create": (None, AuditAccountState),
     "account.enable": (AuditAccountState, AuditAccountState),
     "account.disable": (AuditAccountState, AuditAccountState),

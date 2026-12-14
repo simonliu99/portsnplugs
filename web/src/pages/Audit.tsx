@@ -6,9 +6,9 @@ import { PageHeader } from '@/components/ui/page-header';
 import { Panel } from '@/components/ui/panel';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Schema } from '../api';
+import { useRead, type Schema } from '../api';
 import { useSession } from '../auth';
-import { timestamp } from './shared';
+import { SiteMeta, timestamp } from './shared';
 
 type Actor = Schema['AuditActor'];
 type AuditPage = Schema['AuditPage'];
@@ -176,9 +176,11 @@ function EditorAudit() {
 
 export function Audit() {
   const { session } = useSession();
+  const { data: site, error, retry } = useRead('/api/v1/site');
   return (
     <>
-      <PageHeader title="Audit" />
+      <PageHeader title="Audit" meta={site && <SiteMeta site={site} />} />
+      {error && <Notice tone="neg" action={<Button onClick={retry}>Retry site details</Button>}>{error}</Notice>}
       {session.role === 'editor' ? <EditorAudit /> : (
         <Notice tone="neg">Access denied. Audit history requires editor access.</Notice>
       )}

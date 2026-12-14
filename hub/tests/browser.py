@@ -16,7 +16,8 @@ from hub.app import create_app
 from hub.auth.store import create_account
 from hub.demo import fixture_import, fixture_initialize
 from hub.readers.fixture import Reply, Source, packaged_transport
-from hub.tests.support import CAPTURED
+from hub.tests.support import CAPTURED, cli
+from hub.tests.support import seeded as seeded_fixture
 
 
 class BrowserServer(uvicorn.Server):
@@ -30,11 +31,18 @@ class BrowserServer(uvicorn.Server):
             self.ready.set()
 
 
-async def serve_case(run_dir: Path, seeded: bool) -> None:
+async def serve_case(run_dir: Path, seeded: bool, web_export: bool) -> None:
     database = run_dir / "inventory.db"
     fixture_initialize(database, "dual")
     if seeded:
         fixture_import(database, "dual", "browser-fixture")
+    export_file = None
+    if web_export:
+        source = seeded_fixture(run_dir / "export-source")
+        export_file = run_dir / "inventory-export.json"
+        result = cli(source, "export", "--for-web", "--file", str(export_file), "--operator", "browser-fixture")
+        if result.returncode != 0:
+            raise RuntimeError(f"Browser fixture export failed: {result.stderr}")
 
     control = run_dir / "conditions.json"
     control.write_text('{"seconds": 1, "lost": []}')
@@ -88,7 +96,8 @@ async def serve_case(run_dir: Path, seeded: bool) -> None:
                 password = secrets.token_urlsafe(24)
                 create_account(database, username, role, password, "browser-fixture", clock())
                 accounts[identity] = {"username": username, "password": password}
-            print(json.dumps({"origin": origin, "control": str(control), "accounts": accounts}), flush=True)
+            print(json.dumps({"origin": origin, "control": str(control), "accounts": accounts,
+                              "exportFile": str(export_file) if export_file else None}), flush=True)
             command = await asyncio.to_thread(sys.stdin.readline)
 
         while command == "restart\n":
@@ -120,6 +129,6 @@ async def run(run_dir: Path, extra: list[str]) -> int:
 
 if __name__ == "__main__":
     if sys.argv[1] == "--serve":
-        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3] == "seeded"))
+        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3] == "seeded", "--web-export" in sys.argv[4:]))
     else:
         raise SystemExit(asyncio.run(run(Path(sys.argv[1]), sys.argv[2:])))

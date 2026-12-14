@@ -36,7 +36,7 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-links|recovery-hub|backup-scrub|restore-occupancy|recovery-reset|recovery-reconcile|restore-schema|restore-wal)
         steps=(checkout python-env python-deps hub-tests) ;;
-    inventory-export) steps=(checkout python-env python-deps hub-tests) ;;
+    inventory-export|site-settings|site-import) steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
         steps=(checkout python-env python-deps hub-tests) ;;
     setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
@@ -48,7 +48,7 @@ case "$focus" in
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
     readers-nut) steps=(checkout image readers) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
-    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-focus|browser-narrow)
+    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-settings|browser-focus|browser-narrow)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     container-start|container-setup) steps=(checkout web-deps image browser-install container) ;;
@@ -198,6 +198,8 @@ for phase in "${steps[@]}"; do
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
+                site-settings) tests=(hub/tests/test_site_settings.py) ;;
+                site-import) tests=(hub/tests/test_site_import.py) ;;
                 origin-any) tests=(hub/tests/test_auth.py::test_unset_origin_accepts_any_host_and_requires_matching_origin) ;;
                 origin-exact) tests=(hub/tests/test_auth.py::test_set_origin_refuses_other_hosts) ;;
                 origin-mutation) tests=(hub/tests/test_auth.py::test_unset_origin_mutation_binds_to_connected_origin) ;;
@@ -299,8 +301,8 @@ for phase in "${steps[@]}"; do
                 restore-legacy) tests=(hub/tests/test_backup.py::test_restore_scrubs_v2_account_and_session) ;;
                 restore-wal) tests=(hub/tests/test_backup.py::test_online_scrub_and_restore) ;;
             esac
-            # Focused setup cases list each parameter, so a run shows which cases ran.
-            if [[ "$focus" == setup-* ]]; then verbosity=-v; fi
+            # List each parameter for the focused setup and site cases.
+            if [[ "$focus" == setup-* || "$focus" == site-* ]]; then verbosity=-v; fi
             check "$phase" 420 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
         browser-install) step "$phase" 300 web/node_modules/.bin/playwright install chromium --only-shell ;;
         browser)
@@ -316,6 +318,8 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'keeps a stale draft open' ;;
                 browser-audit)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" audit.spec.ts ;;
+                browser-settings)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" settings.spec.ts ;;
                 browser-theme-image)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'applies the theme' ;;
                 browser-focus)
