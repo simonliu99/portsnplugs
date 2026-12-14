@@ -90,5 +90,7 @@ diff -u "$artifact/source.json" "$artifact/destination.json"
 
 status=0
 export_inventory || status=$?
-[[ "$status" == 1 && "$(digest)" == "$original" ]]
+after=$(digest)
+[[ "$status" == 1 && "$after" == "$original" ]] ||
+    { printf 'export: expected a refused second export (exit 1) and an unchanged digest, got exit %s\n' "$status" >&2; exit 1; }
 result="1 case passed: compose export and seed round trip"

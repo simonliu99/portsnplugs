@@ -33,7 +33,7 @@ browser_test
 
 container=$("${compose[@]}" ps --quiet hub)
 volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$container")
-[[ -n "$volume" ]]
+[[ -n "$volume" ]] || { echo 'demo: the hub has no /data volume' >&2; exit 1; }
 "${compose[@]}" stop hub
 
 fixture=(--env PORTSNPLUGS_FIXTURE=dual)

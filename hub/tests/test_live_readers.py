@@ -961,7 +961,10 @@ def test_live_starts_without_refresh(live: LiveCase) -> None:
         pytest.fail("Live startup constructed Refresh")
 
     live.monkeypatch.setattr(app_module, "Refresh", forbid_refresh)
-    app = app_module.create_app(database=live.database, site=live.site, origin=ORIGIN, clock=live.clock, schedule=True)
+    app = app_module.create_app(
+        database=live.database, site=live.site, origin=ORIGIN, clock=live.clock, schedule=True,
+        announce=lambda _line: None,
+    )
     with TestClient(app, base_url=ORIGIN) as client:
         ready = client.get("/readyz")
         assert ready.status_code == 200

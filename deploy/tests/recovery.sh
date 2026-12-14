@@ -12,7 +12,7 @@ if [[ -z "$profile" ]]; then
     echo '1 packaged recovery case passed: loopback demo'
     exit
 fi
-[[ "$profile" == demo ]]
+[[ "$profile" == demo ]] || { printf 'Unknown recovery case %s\n' "$profile" >&2; exit 2; }
 
 source deploy/tests/support.sh
 configure_test "$profile" "$image" "$artifact/recovery-$profile" "$project-recovery-$profile"
