@@ -177,7 +177,7 @@ for phase in "${steps[@]}"; do
         hub-lint)
             check "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml hub scripts/check_dependency_advisories.py ;;
         hub-types)
-            check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml hub scripts/check_dependency_advisories.py ;;
+            check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml --explicit-package-bases hub scripts/check_dependency_advisories.py ;;
         web-lint) check "$phase" 60 npm --prefix web run lint ;;
         web-types) check "$phase" 60 npm --prefix web run typecheck ;;
         api-types)
