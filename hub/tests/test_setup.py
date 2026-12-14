@@ -148,7 +148,10 @@ def submit(
 
 
 def outcome(response: httpx.Response) -> tuple[int, Any]:
-    return response.status_code, response.json()["detail"]
+    """The status and the JSON detail, or the body text when the response is not JSON."""
+    if response.headers.get("content-type", "").startswith("application/json"):
+        return response.status_code, response.json().get("detail")
+    return response.status_code, response.text
 
 
 def near_miss(code: Code) -> Code:
@@ -315,7 +318,8 @@ def test_setup_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: str)
                 sorted(names.values()),
                 sorted((names.get(subject), kind, label) for subject, kind, label in events),
             )
-            assert result == ([204, 409], successful, [(successful[0], "host", "web-setup")])
+            expected = ([204, 409], successful, [(successful[0], "host", "web-setup")])
+            assert result == expected, f"combined result {result}"
             assert {subject for subject, _, _ in events} == set(names)
         elif order == "cli-first":
             entered, gate = Event(), Event()
@@ -421,8 +425,13 @@ def test_setup_fault_then_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
             response = client.get("/auth/setup")
         else:
             response = submit(client, bootstrap(client), code, "setup-user")
-        assert injection.injected == 1, "the fault was not injected"
-        assert outcome(response) == UNAVAILABLE
+        if fault == "audit":
+            # The audit fault follows the account insert; check that it ran before reading the response.
+            assert injection.injected == 1, "the fault was not injected"
+            assert outcome(response) == UNAVAILABLE
+        else:
+            assert outcome(response) == UNAVAILABLE
+            assert injection.injected == 1, "the fault was not injected"
         assert account_rows(hub.database) == []
         assert creations(hub.database) == []
         still_armed = armed(client, code)
