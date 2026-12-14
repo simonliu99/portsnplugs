@@ -1,5 +1,6 @@
 import errno
 import hashlib
+import importlib
 import os
 import stat
 import subprocess
@@ -7,11 +8,12 @@ import sys
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from fastapi.testclient import TestClient
 
-from hub import db, serve
+from hub import db
 from hub.app import create_app
 from hub.auth.http import Origin, canonical_origin
 from hub.db import connect, initialize, open_site
@@ -24,6 +26,11 @@ from hub.tests.support import ORIGIN
 REPOSITORY = Path(__file__).resolve().parents[2]
 GENERIC_SITE = REPOSITORY / "fixtures" / "generic" / "site.json"
 RESTORE_MESSAGE = "Volume contains an interrupted restore; use a fresh volume"
+
+
+def launcher() -> ModuleType:
+    # Imported per test so the initializer tests also run against a revision without the launcher.
+    return importlib.import_module("hub.serve")
 
 
 def digest(path: Path) -> str:
@@ -63,6 +70,7 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch, database: Path) -> None:
 
 class Spies:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        serve = launcher()
         self.volume: list[Path] = []
         self.certificate: list[tuple[Path, Origin | None]] = []
         self.run: list[tuple[Path, Path]] = []
@@ -78,6 +86,7 @@ class Spies:
 
 
 def test_certificate_pair_rules(tmp_path: Path) -> None:
+    serve = launcher()
     def fake_generator(calls: list[str]) -> Callable[[Path, str], None]:
         def generate(directory: Path, san: str) -> None:
             calls.append(san)
@@ -154,6 +163,7 @@ def test_certificate_pair_rules(tmp_path: Path) -> None:
 
 
 def test_serve_refuses_http_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    serve = launcher()
     database = tmp_path / "data" / "inventory.db"
     clean_environment(monkeypatch, database)
     spies = Spies(monkeypatch)
@@ -296,6 +306,7 @@ def test_interrupted_initialization(tmp_path: Path, case: str) -> None:
 
 @pytest.mark.parametrize("case", ["current", "v3", "marker-with-db"])
 def test_launcher_passes_existing_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    serve = launcher()
     database = tmp_path / "data" / "inventory.db"
     database.parent.mkdir()
     if case == "v3":
@@ -334,6 +345,7 @@ def test_launcher_passes_existing_database(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_launcher_refuses_marker_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    serve = launcher()
     database = tmp_path / "data" / "inventory.db"
     database.parent.mkdir()
     (database.parent / ".restore-x").write_bytes(b"restore in progress")
