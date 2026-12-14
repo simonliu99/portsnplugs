@@ -1,0 +1,111 @@
+{
+  "v1-observed": {
+    "clock": "2026-12-05T12:00:01+00:00",
+    "generated_at": "2026-12-13T17:13:02-08:00",
+    "inputs": {
+      "fixture": "dual",
+      "operator": "fixture-operator",
+      "seed": "dual.yaml",
+      "settings": "dual.json"
+    },
+    "journal_mode": "wal",
+    "python_version": "3.13.18",
+    "schema_version": 1,
+    "sha256": "85dee7751408585bd592f5519fa859b56bae52c1498ab826c2519671096c0bc4",
+    "sqlite_sequence": false,
+    "sqlite_version": "3.55.0",
+    "steps": [
+      "Initialize and seed Dual Feed Demo with the schema v1 demo helpers.",
+      "Collect one fixture refresh tick at the recorded clock."
+    ]
+  },
+  "v1-seeded": {
+    "generated_at": "2026-12-13T17:13:02-08:00",
+    "inputs": {
+      "fixture": "dual",
+      "operator": "fixture-operator",
+      "seed": "dual.yaml",
+      "settings": "dual.json"
+    },
+    "journal_mode": "wal",
+    "python_version": "3.13.18",
+    "schema_version": 1,
+    "sha256": "498722393085e9d8c949add1163695cf59ebe7fa05becebcbe2fdd0e10640b59",
+    "sqlite_sequence": false,
+    "sqlite_version": "3.55.0",
+    "steps": [
+      "Initialize Dual Feed Demo with the schema v1 CLI.",
+      "Seed the packaged dual inventory with the schema v1 CLI."
+    ]
+  },
+  "v2-account": {
+    "clock": "2026-12-05T12:00:01+00:00",
+    "generated_at": "2026-12-13T17:13:03-08:00",
+    "inputs": {
+      "base": "v1-observed",
+      "fixture": "dual",
+      "operator": "fixture-operator",
+      "seed": "dual.yaml",
+      "settings": "dual.json"
+    },
+    "journal_mode": "wal",
+    "python_version": "3.13.18",
+    "schema_version": 2,
+    "sha256": "1d8a02171ce7995cf497410b4f03ae3732ca328c519d5c2891d75ff06a10232a",
+    "sqlite_sequence": false,
+    "sqlite_version": "3.55.0",
+    "steps": [
+      "Copy the v1-observed database.",
+      "Use the schema v2 CLI to add one enabled editor with a discarded random password."
+    ],
+    "varying": [
+      "accounts.password_hash"
+    ]
+  },
+  "v2-session": {
+    "clock": "2026-12-05T12:00:01+00:00",
+    "generated_at": "2026-12-13T17:13:03-08:00",
+    "inputs": {
+      "base": "v1-observed",
+      "fixture": "dual",
+      "operator": "fixture-operator",
+      "seed": "dual.yaml",
+      "settings": "dual.json"
+    },
+    "journal_mode": "wal",
+    "python_version": "3.13.18",
+    "schema_version": 2,
+    "sha256": "2b5265eb41510f9d990e588a3e1c8befcfa88dd5b9d840f9fa98f0a989e86c28",
+    "sqlite_sequence": false,
+    "sqlite_version": "3.55.0",
+    "steps": [
+      "Copy the v1-observed database and open it with the schema v2 fixture helper.",
+      "Create an enabled editor and sign in at the recorded clock. Discard the random password and cookie."
+    ],
+    "varying": [
+      "accounts.password_hash",
+      "sessions.token_hash",
+      "sessions.csrf_token"
+    ]
+  },
+  "v3-observed": {
+    "clock": "2026-12-05T12:00:01+00:00",
+    "generated_at": "2026-12-13T17:13:03-08:00",
+    "inputs": {
+      "fixture": "dual",
+      "operator": "fixture-operator",
+      "seed": "dual.yaml",
+      "settings": "dual.json"
+    },
+    "journal_mode": "wal",
+    "python_version": "3.13.18",
+    "schema_version": 3,
+    "sha256": "63193a3687a5312706d89c33a1cb1e5992a134291cc0905982aef3e5269d646f",
+    "sqlite_sequence": false,
+    "sqlite_version": "3.55.0",
+    "steps": [
+      "Initialize and seed Dual Feed Demo with the schema v3 fixture helpers.",
+      "Collect one fixture refresh tick at the recorded clock."
+    ]
+  }
+}

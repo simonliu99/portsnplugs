@@ -1,9 +1,6 @@
 import hashlib
 import json
 import sqlite3
-import subprocess
-import sys
-import tarfile
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +15,7 @@ from hub.auth.http import SESSION_COOKIE
 from hub.db import MIGRATIONS, connect
 from hub.demo import fixture_initialize
 from hub.readers.fixture import FIXTURES
+from hub.tests.compat import materialize, provision_v2
 from hub.tests.support import (
     INVENTORY,
     ORIGIN,
@@ -31,10 +29,8 @@ from hub.tests.support import (
     write_headers,
 )
 from hub.tests.test_inventory_http import endpoint, feed
-from hub.tests.test_migrations import build_pr1_database
 
 AUDIT = "/api/v1/audit"
-PR2 = "86a3cebc0ebea7a370bc5842a1a06694bee6f8fb"
 
 
 def read_audit(client: TestClient, **params: str | int) -> AuditPage:
@@ -323,25 +319,11 @@ def test_projection_ignores_fields_outside_the_action_schema(tmp_path: Path) -> 
         assert canary not in response.text
 
 
-def test_pr1_seed_filters_work_after_pr2_account_and_pr3_startup(tmp_path: Path) -> None:
-    database = build_pr1_database(tmp_path)
-    archive = tmp_path / "pr2.tar"
-    subprocess.run(
-        ["git", "archive", "--output", str(archive), PR2, "hub", "fixtures"], check=True, timeout=30,
-    )
-    source = tmp_path / "pr2"
-    source.mkdir()
-    with tarfile.open(archive) as tree:
-        tree.extractall(source, filter="data")
+def test_v1_seed_filters_work_after_v2_account_and_current_startup(tmp_path: Path) -> None:
+    database = materialize("v2-account", tmp_path)
+    username, password, _, _ = provision_v2(database, "v2-account")
     operator = "fixture-operator"
-    account = Account("pr2-audit-editor-" + token_hex(6), token_hex(24))
-    subprocess.run(
-        [
-            sys.executable, "-m", "hub.cli", "--database", str(database), "--fixture", "dual",
-            "accounts", "create", account.username, "--operator", operator, "--role", "editor",
-        ],
-        cwd=source, input=account.password + "\n", text=True, check=True, timeout=30,
-    )
+    account = Account(username, password)
     host_id = hashlib.sha256(operator.encode()).hexdigest()
     actor = {"actor_kind": "host", "actor_id": host_id}
     with closing(connect(database)) as conn:
@@ -370,6 +352,7 @@ def test_pr1_seed_filters_work_after_pr2_account_and_pr3_startup(tmp_path: Path)
         assert added.status_code == 201
 
         selected = read_audit(client, asset_id="standby", **actor)
+        assert [event.action for event in selected.events] == ["seed"]
         [seed] = selected.events
         assert seed.id == original["id"] and seed.occurred_at == datetime.fromisoformat(original["occurred_at"])
         assert seed.action == "seed" and seed.revision == 1
