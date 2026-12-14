@@ -106,6 +106,15 @@ assert [tokens(line) for line in start_block.splitlines()] == [
     ["hub_compose", "up", "-d", "--wait"],
 ], "Start must define hub_compose, then run hub_compose pull hub immediately before hub_compose up -d --wait"
 
+# First account: the guide's setup-code pipeline and the CLI fallback.
+first = section(guide, "Create the first account")
+setup_blocks = [[tokens(line) for line in body.splitlines()] for body in fences(first)[0] if "Setup code" in body]
+assert setup_blocks == [[[
+    "hub_compose", "logs", "--no-log-prefix", "hub", "|", "grep", "^Setup code: ", "|", "tail", "-n", "1",
+]]], "Create the first account must read the newest code with: hub_compose logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1"
+assert ("An account created with the CLI before web setup closes the setup page. "
+        "After web setup, the CLI still adds accounts.") in " ".join(first.split()), "Missing the CLI fallback sentence"
+
 # Every command naming the hub CLI is the generic helper or the account command; nothing else is documented.
 helper = ["hub_compose", "exec", "hub", "python", "-m", "hub.cli", "--site", site]
 FORBIDDEN = {"export", "seed", "backup", "restore", "re-enable", "commission", "import-snapshot"}
@@ -232,6 +241,6 @@ assert block == (
     ': "${NAS_IP:?Set NAS_IP to the NAS address}"\n'
     "curl -sk -o /dev/null -w '%{http_code}\\n' \"https://$NAS_IP:8443/readyz\"\n"
 ), block
-print("Verified Start, CLI forms, removed sections, links, packaged and source tables, and OK1 to OK3")
+print("Verified Start, the setup-code command, the CLI fallback, CLI forms, removed sections, links, packaged and source tables, and OK1 to OK3")
 PY
 echo '1 check passed: operator guide'

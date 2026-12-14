@@ -29,18 +29,26 @@ The hub publishes port 8443 on every host interface. On first start it creates t
 
 ## Open the page
 
-Open `https://<host>:8443`, where `<host>` is the name or address of the machine running the container. The browser warns that it does not trust the generated certificate. Accept a certificate exception for this site in the browser. Do not install the generated certificate as a trusted certificate authority. For a page that opens without an exception, use a certificate issued for the access name, as described in [Certificate](#certificate). The inventory is empty under the site name `Site`, and the page header reads `Site · Revision 0`. Sign-in needs the account from the next step.
+Open `https://<host>:8443`, where `<host>` is the name or address of the machine running the container. The browser warns that it does not trust the generated certificate. Accept a certificate exception for this site in the browser. Do not install the generated certificate as a trusted certificate authority. For a page that opens without an exception, use a certificate issued for the access name, as described in [Certificate](#certificate). The inventory is empty under the site name `Site`, and the page header reads `Site · Revision 0`. Until the first account exists, the page shows Setup instead of sign-in.
 
 ## Create the first account
 
-Create an `editor` account with the hub CLI in the running container.
+Until the first account exists, each start prints a new setup code to the container log. Read the newest code:
+
+```sh
+hub_compose logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1
+```
+
+On the Setup page, enter that code, a username, and a password of 12 to 1024 characters. Setup creates an `editor` account, then shows sign-in. Only the newest code works. Once any account exists, the hub prints no code and the Setup page is closed.
+
+Create further accounts with the hub CLI in the running container. An account created with the CLI before web setup closes the setup page. After web setup, the CLI still adds accounts.
 
 ```sh
 hub_cli() { hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json "$@"; }
 hub_cli accounts create admin --role editor --operator setup
 ```
 
-Enter the password twice at the prompts, then sign in on the page. `--operator` names the person running the command in the audit log. Create further accounts with the same command, another username, and `--role viewer` or `--role editor`.
+Enter the password twice at the prompts. `--operator` names the person running the command in the audit log. Use another username for each account, and `--role viewer` or `--role editor`.
 
 ## Fill the inventory
 
@@ -59,7 +67,7 @@ sudo docker exec -it "$CONTAINER" python -m hub.cli --site /app/fixtures/generic
 
 ## Address
 
-With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page.
+With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page, or the Setup page before the first account exists. Setup needs the newest code from the container log.
 
 To accept one name only, uncomment `PORTSNPLUGS_ORIGIN` in the Compose file and set it to the exact HTTPS address the browser uses, such as `https://inventory.example.net:8443`. The hub then refuses requests for any other Host. It refuses to start with an `http` origin.
 
