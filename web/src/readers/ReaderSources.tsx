@@ -92,9 +92,12 @@ export function ReaderSources({ observations, refresh, onChanged }: {
         if (!signal.aborted) setConfiguration(next);
       } catch (failure: unknown) {
         if (signal.aborted) return;
-        if ((failure instanceof ReaderError || failure instanceof InventoryError) && failure.status === 401) {
-          expire();
-          return;
+        if (failure instanceof ReaderError || failure instanceof InventoryError) {
+          if (failure.status === 401) {
+            expire();
+            return;
+          }
+          if (failure.status === 403) setConfiguration(null);
         }
         setLoadError(failure instanceof Error ? failure.message : 'Could not load reader sources.');
       } finally {

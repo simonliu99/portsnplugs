@@ -96,7 +96,7 @@ Running the pull and start commands in [Start](#start) again returns to the publ
 
 ## Not yet documented
 
-Export, the seed import command, backup, restore, account recovery and live-site snapshot import are not yet documented for this install. The UPS commissioning steps are in [Live readers](#live-readers).
+Export, seed from a file, backup, restore, account recovery and live-site snapshot import are not yet documented for this install. The UPS commissioning steps are in [Live readers](#live-readers).
 
 ## Packaged sites
 
@@ -118,7 +118,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 | --- | --- | --- | --- |
 | Switch | Synthetic switch response | Manual switch snapshot import exercised with synthetic data | Pending separate commissioning |
 | PDU | Synthetic responses for two PDUs | No device capture | Pending separate commissioning |
-| UPS | Synthetic state, charge, load, and runtime | No device capture | NUT commissioning steps above. The sequence exercises synthetic NUT servers. |
+| UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |
 | BMC | No packaged response | No device capture | Pending identity and separate commissioning |
 
