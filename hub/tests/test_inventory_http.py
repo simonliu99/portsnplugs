@@ -57,7 +57,10 @@ def test_mounted_inventory_write_matrix(tmp_path: Path) -> None:
             ("PATCH", "/links/{link_id}", "/links/power-compute-b", feed(endpoint("strip-b", "o2"), endpoint("compute", "ps2")), 200),
         ]
         assert isinstance(admin.app, FastAPI)
-        assert mounted_api(admin.app, {"POST", "PUT", "PATCH", "DELETE"}) == {
+        assert {
+            route for route in mounted_api(admin.app, {"POST", "PUT", "PATCH", "DELETE"})
+            if route[1].startswith(INVENTORY + "/")
+        } == {
             (method, INVENTORY + pattern) for method, pattern, *_ in cases
         }
         for method, _, suffix, body, success in cases:

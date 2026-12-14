@@ -8,4 +8,6 @@ Training Inventory is an invented inventory-only site with three switches, three
 
 The generic site (`generic/site.json`) is the empty default for new installs and has no sources. Its `site_id` and its image path `/app/fixtures/generic/site.json` are fixed because existing volumes are stamped with them.
 
+The NUT device file (`nut/synthetic.dev`) gives Debian's `dummy-ups` driver invented values for the readers Docker case: serial `SYNTH-NUT-0001`, status `OL`, 87% charge, 31% load and 2,400 seconds of runtime. The reader maps the `ups.status` tokens `OL` (on line), `OB` (on battery) and `OFF` (offline) from the status list in NUT's `docs/new-drivers.txt`. The hub's NUT simulator (`hub/tests/sim/nut.py`) serves the same variable names with serial `SYNTH-UPS-0001`.
+
 The [compatibility fixtures](compat/README.md) preserve older SQLite schemas for upgrade and recovery tests.

@@ -107,5 +107,25 @@
       "Initialize and seed Dual Feed Demo with the schema v3 fixture helpers.",
       "Collect one fixture refresh tick at the recorded clock."
     ]
+  },
+  "v4-observed": {
+    "clock": "2026-12-05T12:00:01+00:00",
+    "generated_at": "2026-12-14T09:40:00-08:00",
+    "inputs": {
+      "fixture": "dual",
+      "operator": "fixture-operator",
+      "seed": "dual.yaml",
+      "settings": "dual.json"
+    },
+    "journal_mode": "wal",
+    "python_version": "3.13.18",
+    "schema_version": 4,
+    "sha256": "6c2518a4af11d39f945003f70b5fc42835c3412880ffe7868244b119260d927f",
+    "sqlite_sequence": false,
+    "sqlite_version": "3.55.0",
+    "steps": [
+      "Initialize and seed Dual Feed Demo with the schema v4 fixture helpers.",
+      "Collect one fixture refresh tick at the recorded clock."
+    ]
   }
 }

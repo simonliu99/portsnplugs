@@ -311,6 +311,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reader-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sources */
+        get: operations["list_sources_api_v1_reader_sources_get"];
+        put?: never;
+        /** Create Source */
+        post: operations["create_source_api_v1_reader_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reader-sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Source */
+        delete: operations["delete_source_api_v1_reader_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Source */
+        patch: operations["change_source_api_v1_reader_sources__source_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/reader-sources/{source_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable Source */
+        post: operations["disable_source_api_v1_reader_sources__source_id__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reader-sources/{source_id}/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discover Source */
+        post: operations["discover_source_api_v1_reader_sources__source_id__discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reader-sources/{source_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable Source */
+        post: operations["enable_source_api_v1_reader_sources__source_id__enable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -485,14 +572,14 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end";
+            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end";
             subject: components["schemas"]["AuditSubject"];
             /** Revision */
             revision: number | null;
             /** Before */
-            before: components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
+            before: components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
             /** After */
-            after: components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
+            after: components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
         };
         /** AuditLinkEnd */
         AuditLinkEnd: {
@@ -568,6 +655,30 @@ export interface components {
             events: components["schemas"]["AuditEntry"][];
             /** Next Cursor */
             next_cursor: number | null;
+        };
+        /** AuditReaderSource */
+        AuditReaderSource: {
+            /**
+             * Adapter
+             * @enum {string}
+             */
+            adapter: "nut" | "snmp-sentry" | "snmp-switch";
+            /** Changed */
+            changed: string[];
+            /** Target Changed */
+            target_changed: boolean;
+            /** Generation */
+            generation: number | null;
+            /** Identity Pinned */
+            identity_pinned: boolean | null;
+            /** Created Components */
+            created_components: string[];
+            /** Adopted Components */
+            adopted_components: string[];
+            /** Missing */
+            missing: number | null;
+            /** Inventory Revision */
+            inventory_revision: number | null;
         };
         /** AuditReaders */
         AuditReaders: {
@@ -660,6 +771,17 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** DiscoverResult */
+        DiscoverResult: {
+            /** Identities */
+            identities: string[];
+            /** Provenance */
+            provenance: string;
+            /** Bound Identity */
+            bound_identity: string | null;
+            /** Revision */
+            revision: number;
+        };
         /** EditAsset */
         EditAsset: {
             /** Id */
@@ -722,6 +844,24 @@ export interface components {
             revision: number;
             /** Source Revision */
             source_revision: string | null;
+        };
+        /** EnableRequest */
+        EnableRequest: {
+            /** Identity */
+            identity?: string | null;
+        };
+        /** EnableResult */
+        EnableResult: {
+            /** Id */
+            id: string;
+            /** Asset Id */
+            asset_id: string;
+            /** Revision */
+            revision: number;
+            /** Generation */
+            generation: number;
+            /** Identity */
+            identity: string;
         };
         /** EndLink */
         EndLink: {
@@ -833,6 +973,11 @@ export interface components {
             /** Nodes */
             nodes: components["schemas"]["AssetSummary"][];
         };
+        /** NutOptions */
+        NutOptions: {
+            /** Ups Name */
+            ups_name: string;
+        };
         /** Outlet */
         Outlet: {
             /** Id */
@@ -867,6 +1012,51 @@ export interface components {
             pdus: components["schemas"]["PduView"][];
             /** Ups */
             ups: components["schemas"]["UpsView"][];
+        };
+        /** ReaderSourceResult */
+        ReaderSourceResult: {
+            /** Id */
+            id: string;
+            /** Asset Id */
+            asset_id: string;
+            /** Revision */
+            revision: number;
+        };
+        /** ReaderSourceView */
+        ReaderSourceView: {
+            /** Id */
+            id: string;
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Adapter
+             * @enum {string}
+             */
+            adapter: "nut" | "snmp-sentry" | "snmp-switch";
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            /** Identity */
+            identity: string | null;
+            options: components["schemas"]["NutOptions"];
+            /** Interval Seconds */
+            interval_seconds: number;
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Freshness Seconds */
+            freshness_seconds: number;
+            /** Revision */
+            revision: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Restore Inhibited */
+            restore_inhibited: boolean;
+        };
+        /** ReaderSources */
+        ReaderSources: {
+            /** Sources */
+            sources: components["schemas"]["ReaderSourceView"][];
         };
         /** Retirement */
         Retirement: {
@@ -911,6 +1101,41 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** SourceCreate */
+        SourceCreate: {
+            /** Host */
+            host: string;
+            /**
+             * Port
+             * @default 3493
+             */
+            port: number;
+            options: components["schemas"]["NutOptions"];
+            /**
+             * Interval Seconds
+             * @default 60
+             */
+            interval_seconds: number;
+            /**
+             * Timeout Seconds
+             * @default 10
+             */
+            timeout_seconds: number;
+            /**
+             * Freshness Seconds
+             * @default 300
+             */
+            freshness_seconds: number;
+            /**
+             * Adapter
+             * @constant
+             */
+            adapter: "nut";
+            /** Name */
+            name?: string | null;
+            /** Asset Id */
+            asset_id?: string | null;
+        };
         /** SourceState */
         SourceState: {
             /** Id */
@@ -926,12 +1151,12 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "synthetic" | "captured_snapshot";
+            mode: "synthetic" | "captured_snapshot" | "live";
             /**
              * Capability
              * @enum {string}
              */
-            capability: "fixture" | "snapshot";
+            capability: "fixture" | "snapshot" | "reader";
             /**
              * Identity
              * @enum {string}
@@ -954,6 +1179,20 @@ export interface components {
             last_attempt_at: string | null;
             /** Failure */
             failure: string | null;
+        };
+        /** SourceUpdate */
+        SourceUpdate: {
+            /** Host */
+            host?: string | null;
+            /** Port */
+            port?: number | null;
+            options?: components["schemas"]["NutOptions"] | null;
+            /** Interval Seconds */
+            interval_seconds?: number | null;
+            /** Timeout Seconds */
+            timeout_seconds?: number | null;
+            /** Freshness Seconds */
+            freshness_seconds?: number | null;
         };
         /** Sources */
         Sources: {
@@ -1591,6 +1830,220 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_v1_reader_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderSources"];
+                };
+            };
+        };
+    };
+    create_source_api_v1_reader_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderSourceResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_source_api_v1_reader_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_source_api_v1_reader_sources__source_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderSourceResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_source_api_v1_reader_sources__source_id__disable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderSourceResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_source_api_v1_reader_sources__source_id__discover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enable_source_api_v1_reader_sources__source_id__enable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EnableRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnableResult"];
                 };
             };
             /** @description Validation Error */

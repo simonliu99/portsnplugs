@@ -16,6 +16,8 @@ AuditAction = Literal[
     "seed", "export", "account.create", "account.enable", "account.disable", "account.role", "account.reset",
     "login.success", "login.failed", "login.reenable", "logout", "readers.enable", "restore",
     "readers.commission", "readers.import", "readers.drift",
+    "reader_source.create", "reader_source.update", "reader_source.enable", "reader_source.disable",
+    "reader_source.delete",
     "asset.create", "asset.update", "asset.retire", "component.create", "component.update",
     "component.retire", "link.create", "link.replace", "link.end",
 ]
@@ -75,6 +77,18 @@ class AuditDrift(BaseModel):
     assets: list[ID]
 
 
+class AuditReaderSource(BaseModel):
+    adapter: Literal["nut", "snmp-sentry", "snmp-switch"]
+    changed: list[str]
+    target_changed: bool
+    generation: int | None
+    identity_pinned: bool | None
+    created_components: list[ID]
+    adopted_components: list[ID]
+    missing: int | None
+    inventory_revision: int | None
+
+
 class AuditRestore(BaseModel):
     artifact_sha256: Digest
     prior_event_id: int | None
@@ -126,7 +140,7 @@ class AuditLinkReplacement(AuditLinkEnd):
 
 AuditDetail: TypeAlias = (
     AuditSeed | AuditAccountState | AuditLogin | AuditReaders | AuditCommission | AuditSnapshot |
-    AuditDrift | AuditRestore |
+    AuditDrift | AuditReaderSource | AuditRestore |
     AuditAssetState | AuditAssetUpdate | AuditAssetRetirement | AuditComponentState |
     AuditComponentRetirement | AuditLinkState | AuditLinkEnd | AuditLinkReplacement
 )
@@ -148,6 +162,11 @@ _DETAILS: dict[str, tuple[type[AuditDetail] | None, type[AuditDetail] | None]] =
     "readers.commission": (None, AuditCommission),
     "readers.import": (None, AuditSnapshot),
     "readers.drift": (None, AuditDrift),
+    "reader_source.create": (None, AuditReaderSource),
+    "reader_source.update": (None, AuditReaderSource),
+    "reader_source.enable": (None, AuditReaderSource),
+    "reader_source.disable": (None, AuditReaderSource),
+    "reader_source.delete": (None, AuditReaderSource),
     "restore": (None, AuditRestore),
     "asset.create": (None, AuditAssetState),
     "asset.update": (AuditAssetState, AuditAssetUpdate),

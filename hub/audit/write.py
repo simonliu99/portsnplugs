@@ -137,6 +137,28 @@ class DriftEvent:
     assets: tuple[str, ...]
 
 
+ReaderSourceAction = Literal[
+    "reader_source.create", "reader_source.update", "reader_source.enable", "reader_source.disable",
+    "reader_source.delete",
+]
+
+
+@dataclass(frozen=True)
+class ReaderSourceEvent:
+    action: ReaderSourceAction
+    source_id: str
+    asset_id: str
+    adapter: str
+    changed: tuple[str, ...] = ()
+    target_changed: bool = False
+    generation: int | None = None
+    identity_pinned: bool | None = None
+    created_components: tuple[str, ...] = ()
+    adopted_components: tuple[str, ...] = ()
+    missing: int | None = None
+    inventory_revision: int | None = None
+
+
 @dataclass(frozen=True)
 class RestoreEvent:
     site_id: str
@@ -169,7 +191,7 @@ class InventoryEvent:
 
 Event = (
     SeedEvent | ExportEvent | AccountEvent | LoginEvent | LogoutEvent | ReadersEvent |
-    CommissionEvent | SnapshotEvent | DriftEvent | RestoreEvent | InventoryEvent
+    CommissionEvent | SnapshotEvent | DriftEvent | ReaderSourceEvent | RestoreEvent | InventoryEvent
 )
 
 
@@ -216,6 +238,12 @@ def append(conn: sqlite3.Connection, actor: Actor, now: datetime, event: Event) 
             action, subject_kind, subject_id = "readers.drift", "readers", None
             assets = event.assets
             after = asdict(event)
+        case ReaderSourceEvent():
+            action, subject_kind, subject_id = event.action, "readers", event.source_id
+            assets = (event.asset_id,)
+            after = {
+                key: value for key, value in asdict(event).items() if key not in {"action", "source_id", "asset_id"}
+            }
         case RestoreEvent():
             action, subject_kind, subject_id = "restore", "site", event.site_id
             after = {"artifact_sha256": event.artifact_sha256, "prior_event_id": event.prior_event_id}

@@ -1,0 +1,9 @@
+# Synthetic UPS values for the dummy-ups driver in the readers Docker case.
+device.mfr: Synthetic Power
+device.model: Synthetic UPS 1000
+device.serial: SYNTH-NUT-0001
+ups.serial: SYNTH-NUT-0001
+ups.status: OL
+battery.charge: 87
+battery.runtime: 2400
+ups.load: 31
