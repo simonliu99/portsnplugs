@@ -58,7 +58,7 @@ async function check(browser) {
     assert.equal(created.status, 201);
 
     await page.goto(`${origin}/power`);
-    await page.getByText("Rack UPS", { exact: true }).first().waitFor();
+    await page.getByRole("heading", { name: "Rack UPS", level: 2, exact: true }).waitFor();
     assert.equal(await siteMeta(page), "Site · Revision 1");
 
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
