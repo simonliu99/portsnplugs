@@ -115,7 +115,8 @@ def test_mounted_reader_route_matrix(readers: ReaderCase) -> None:
             response = anon.request(method, path, headers=current, json=payload)
             assert response.status_code == 401, (method, path)
             response = reader.request(method, path, headers={**view, "If-Match": '"reader-1"'}, json=payload)
-            assert (response.status_code, response.json()["detail"]) == (403, "Editor access required"), (method, path)
+            assert response.status_code == 403, (method, path, response.text)
+            assert response.json()["detail"] == "Editor access required", (method, path)
             if method == "GET":
                 continue
             for rejection, detail in (
@@ -145,7 +146,8 @@ def test_duplicate_identity_refused(readers: ReaderCase) -> None:
             f"{READERS}/{other['id']}/enable", headers={**security, "If-Match": '"reader-1"'},
             json={"identity": DEFAULT_SERIAL},
         )
-        assert (refused.status_code, refused.json()["detail"]) == (409, "identity_in_use"), refused.text
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == "identity_in_use", refused.text
         assert dump(readers.database) == before
         assert [row["id"] for row in query(readers.database, "SELECT id FROM source_bindings")] == [bound["id"]]
         assert second.peer_count() == 1

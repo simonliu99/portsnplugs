@@ -57,7 +57,8 @@ def test_discover_reads_and_writes_nothing(readers: ReaderCase, case: str) -> No
                 assert simulator.received.wait(10)
                 second = client.post(discover, headers=security)
                 simulator.release()
-                assert (second.status_code, second.json()["detail"]) == (409, "read_in_flight")
+                assert second.status_code == 409, second.text
+                assert second.json()["detail"] == "read_in_flight", second.text
                 assert first.result(timeout=20).status_code == 200
             assert simulator.peer_count() == 1
         elif case == "stalled":
@@ -106,7 +107,8 @@ def test_reenable_cannot_cross_an_address_change(readers: ReaderCase) -> None:
             changed = dump(readers.database)
             simulator.release()
             response = pending.result(timeout=20)
-        assert (response.status_code, response.json()["detail"]) == (412, "Reader source changed"), response.text
+        assert response.status_code == 412, response.text
+        assert response.json()["detail"] == "Reader source changed"
     assert dump(readers.database) == changed
 
 
