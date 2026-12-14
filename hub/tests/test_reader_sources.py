@@ -141,8 +141,11 @@ def test_duplicate_identity_refused(readers: ReaderCase) -> None:
         enable(client, security, bound["id"], 1)
         other = create(client, security, second, name="Second UPS")
         before = dump(readers.database)
-        refused = enable(client, security, other["id"], 1, expected=409)
-        assert refused["detail"] == "identity_in_use"
+        refused = client.post(
+            f"{READERS}/{other['id']}/enable", headers={**security, "If-Match": '"reader-1"'},
+            json={"identity": DEFAULT_SERIAL},
+        )
+        assert (refused.status_code, refused.json()["detail"]) == (409, "identity_in_use"), refused.text
         assert dump(readers.database) == before
         assert [row["id"] for row in query(readers.database, "SELECT id FROM source_bindings")] == [bound["id"]]
         assert second.peer_count() == 1

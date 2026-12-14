@@ -81,6 +81,6 @@ def test_only_the_configured_peer(readers: ReaderCase) -> None:
             await refresh.drain()
 
         asyncio.run(tick())
+    assert other.peer_count() == 0, "a read reached an address other than the configured one"
     assert configured.peer_count() == 2
     assert {peer[0] for peer in configured.peers} == {"127.0.0.1"}
-    assert other.peer_count() == 0, "a read reached an address other than the configured one"

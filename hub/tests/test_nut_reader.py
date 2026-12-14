@@ -215,7 +215,14 @@ def test_reader_error_is_contained(readers: ReaderCase) -> None:
 
     volume = LiveVolume(load_site(readers.site))
     refresh = Refresh(readers.database, volume, clock=readers.clock, plan=live_plan(readers.database, volume, {"nut": flaky}))
-    asyncio.run(tick(refresh, readers))
+
+    async def scheduled_tick() -> None:
+        # As the running scheduler does: a task's exception is collected, never raised to the loop.
+        readers.clock.advance(30)
+        refresh.tick()
+        await asyncio.gather(*refresh.pending.values(), return_exceptions=True)
+
+    asyncio.run(scheduled_tick())
     broken = observation(readers.database, sources[failing.port])
     assert broken is not None and broken["failure"] == "reader_error"
     good = observation(readers.database, sources[healthy.port])
