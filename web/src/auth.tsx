@@ -10,7 +10,9 @@ import type { FormEvent, ReactNode } from 'react';
 import type { Schema } from './api';
 
 type Session = Schema['SessionView'];
-type AuthState = { pending: true } | { pending: false; session?: Session; error?: string };
+type AuthState =
+  | { pending: true }
+  | { pending: false; session?: Session; setup?: boolean; notice?: string; error?: string };
 
 const SessionContext = createContext<{ session: Session; expire: () => void } | null>(null);
 
@@ -20,7 +22,7 @@ export function useSession() {
   return value;
 }
 
-function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
+function SignIn({ notice, onSignIn }: { notice?: string; onSignIn: (session: Session) => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -52,10 +54,77 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
     <CenteredPage>
       <Panel title="Sign in">
         <form className="entry-form" onSubmit={signIn}>
+          {notice && !error && <Notice>{notice}</Notice>}
           {error && <Notice tone="neg">{error}</Notice>}
           <Field label="Username" name="username" autoComplete="username" required />
           <Field label="Password" name="password" type="password" autoComplete="current-password" required />
           <Button type="submit" variant="default" loading={busy}>Sign in</Button>
+        </form>
+      </Panel>
+    </CenteredPage>
+  );
+}
+
+const SETUP_UNAVAILABLE = 'Setup is unavailable. Try again.';
+
+class SetupFailure extends Error {}
+
+// Creates the first editor account with the setup code from the container log.
+function Setup({ onDone }: { onDone: (created: boolean) => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const fields = new FormData(event.currentTarget);
+    if (fields.get('password') !== fields.get('confirm')) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const bootstrap = await fetch('/auth/bootstrap', { cache: 'no-store' });
+      if (!bootstrap.ok) throw new SetupFailure(SETUP_UNAVAILABLE);
+      const { csrf_token } = await bootstrap.json() as Schema['Bootstrap'];
+      const response = await fetch('/auth/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+        body: JSON.stringify({
+          setup_code: fields.get('setup_code'),
+          username: fields.get('username'),
+          password: fields.get('password'),
+        }),
+      });
+      if (response.status === 204 || response.status === 409) {
+        onDone(response.status === 204);
+        return;
+      }
+      const detail = await response.json().then((body: { detail?: unknown }) => body.detail, () => undefined);
+      if (response.status === 403 && detail === 'Invalid setup code') {
+        throw new SetupFailure('The setup code is not valid. Use the newest code in the container log.');
+      }
+      if (response.status === 400 && typeof detail === 'string') throw new SetupFailure(detail);
+      throw new SetupFailure(SETUP_UNAVAILABLE);
+    } catch (failure: unknown) {
+      setError(failure instanceof SetupFailure ? failure.message : SETUP_UNAVAILABLE);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CenteredPage>
+      <Panel title="Set up Ports and Plugs">
+        <form className="entry-form" onSubmit={submit}>
+          {error && <Notice tone="neg">{error}</Notice>}
+          <p>Create the first editor account. Enter the newest setup code from the container log.</p>
+          <Field label="Setup code" name="setup_code" autoComplete="off" spellCheck={false} maxLength={64} mono required />
+          <Field label="Username" name="username" autoComplete="username" maxLength={64} required />
+          <Field label="Password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required />
+          <Field label="Confirm password" name="confirm" type="password" autoComplete="new-password" maxLength={1024} required />
+          <Button type="submit" variant="default" loading={busy}>Create account</Button>
         </form>
       </Panel>
     </CenteredPage>
@@ -73,7 +142,10 @@ export function RequireSession({ children }: { children: ReactNode }) {
       try {
         const response = await fetch('/auth/session', { cache: 'no-store', signal: controller.signal });
         if (response.status === 401) {
-          if (!controller.signal.aborted) expire();
+          const status = await fetch('/auth/setup', { cache: 'no-store', signal: controller.signal });
+          if (!status.ok) throw new Error('Setup status unavailable');
+          const { required } = await status.json() as Schema['SetupStatus'];
+          if (!controller.signal.aborted) setState({ pending: false, setup: required });
           return;
         }
         if (!response.ok) throw new Error('Session unavailable');
@@ -85,7 +157,7 @@ export function RequireSession({ children }: { children: ReactNode }) {
     }
     void restore();
     return () => controller.abort();
-  }, [attempt, expire]);
+  }, [attempt]);
 
   if (state.pending || state.error) {
     return (
@@ -101,7 +173,14 @@ export function RequireSession({ children }: { children: ReactNode }) {
       </CenteredPage>
     );
   }
-  if (!state.session) return <SignIn onSignIn={(session) => setState({ pending: false, session })} />;
+  if (state.setup) {
+    return <Setup onDone={(created) => setState({
+      pending: false, notice: created ? 'Account created. Sign in.' : undefined,
+    })} />;
+  }
+  if (!state.session) {
+    return <SignIn notice={state.notice} onSignIn={(session) => setState({ pending: false, session })} />;
+  }
 
   return <SessionContext.Provider value={{ session: state.session, expire }}>{children}</SessionContext.Provider>;
 }
