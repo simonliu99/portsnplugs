@@ -1,6 +1,6 @@
 import json
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfoNotFoundError
@@ -195,3 +195,46 @@ def test_missing_pacific_zone_errors(
     monkeypatch.setattr(sys, "argv", ["check_dependency_advisories.py", "--run", str(tmp_path / "run")])
     assert check.main() == 2
     assert "cannot load America/Los_Angeles" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("utc", "code", "status"), [
+    (datetime(2026, 12, 15, 7, 59, 59, tzinfo=UTC), 0, "fetch=2026-12-14 23:59:59 PST outcome=passed"),
+    (datetime(2026, 12, 15, 8, 0, 0, tzinfo=UTC), 2, "fetch=2026-12-15 00:00:00 PST outcome=error"),
+])
+def test_expiry_uses_the_pacific_date(
+    utc: datetime, code: int, status: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    scan_results: list[dict[str, Any]], capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> "Clock":
+            return utc.astimezone(tz)  # type: ignore[return-value]
+
+    (tmp_path / "scripts/dependency-advisories.toml").write_text(ENTRY)
+    monkeypatch.setattr(check, "datetime", Clock)
+    assert run_with_report(monkeypatch, tmp_path, json.dumps({"results": scan_results}), 1) == code
+    assert capsys.readouterr().out.splitlines()[-1].endswith(status)
+
+
+@pytest.mark.parametrize(("problem", "message"), [
+    ("extra-source", "unexpected OSV report sources"),
+    ("ungrouped-vulnerability", "advisory groups disagree with the vulnerability records"),
+    ("wrong-ecosystem", "hub/requirements.lock expected a PyPI package"),
+])
+def test_inconsistent_report_errors(
+    problem: str, message: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    scan_results: list[dict[str, Any]], capsys: pytest.CaptureFixture[str],
+) -> None:
+    if problem == "extra-source":
+        scan_results.append({
+            "source": {"type": "lockfile", "path": str(tmp_path / "other/requirements.txt")},
+            "packages": [package("PyPI", "idna", "3.21")],
+        })
+    if problem == "ungrouped-vulnerability":
+        scan_results[2]["packages"][0]["vulnerabilities"] = [{"id": "OSV-2026-3"}]
+    if problem == "wrong-ecosystem":
+        scan_results[1]["packages"][0]["package"]["ecosystem"] = "npm"
+    assert run_with_report(monkeypatch, tmp_path, json.dumps({"results": scan_results}), 1) == 2
+    output = capsys.readouterr()
+    assert message in output.err
+    assert output.out.splitlines()[-1].endswith("outcome=error")
