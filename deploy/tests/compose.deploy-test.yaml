@@ -1,0 +1,4 @@
+# The deploy case adds this file to the shipped deploy/compose.yaml: it replaces only the image.
+services:
+  hub:
+    image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"

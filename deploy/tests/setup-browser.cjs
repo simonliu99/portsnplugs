@@ -145,6 +145,49 @@ async function check(browser, origin, [older, newest]) {
     console.log("Setup editor signed in on Site · Revision 0, created a UPS and signed out");
 }
 
+// The deploy case: the shipped Compose file on localhost:8443 with the generated certificate.
+async function deploy(browser, origin, code) {
+    // A context without a certificate exception must refuse the generated certificate.
+    const untrusted = await browser.newContext();
+    let trusted = false;
+    try {
+        const page = await untrusted.newPage();
+        try {
+            await page.goto(`${origin}/`, { timeout: 15_000 });
+            trusted = true;
+        } catch (error) {
+            const first = String(error && error.message).split("\n")[0].replace(/^page\.goto: /, "");
+            if (!first.startsWith("net::ERR_CERT_")) throw error;
+            console.log(`Untrusted context refused the generated certificate: ${first.split(" ")[0]}`);
+        }
+    } finally {
+        await untrusted.close();
+    }
+    if (trusted) throw new Error("deploy: the generated certificate was trusted without an exception");
+
+    const username = "deploy-editor";
+    const password = randomBytes(18).toString("hex");
+    const page = await newPage(browser);
+    page.setDefaultTimeout(15_000);
+    page.setDefaultNavigationTimeout(15_000);
+    await page.goto(`${origin}/`);
+    await page.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
+    await page.getByLabel("Setup code", { exact: true }).fill(code);
+    await page.getByLabel("Username", { exact: true }).fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByLabel("Confirm password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Create account", exact: true }).click();
+    await page.getByText("Account created. Sign in.", { exact: true }).waitFor();
+    await page.getByLabel("Username", { exact: true }).fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByText(`${username} · editor`, { exact: true }).waitFor();
+    assert.equal(await siteMeta(page), "Site · Revision 0");
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    console.log("Certificate exception, web setup, sign-in as deploy-editor · editor on Site · Revision 0, and sign-out");
+}
+
 async function main() {
     const [mode, origin, artifact] = process.argv.slice(2);
     const codes = await readCodes();
@@ -152,6 +195,15 @@ async function main() {
         const error = new Error(`injected setup failure ${codes.at(-1)}`);
         error.injected = true;
         throw error;
+    }
+    if (mode === "--deploy") {
+        assert.equal(codes.length, 1, "expected one setup code");
+        setTimeout(() => {
+            console.error("deploy: browser helper timed out after 90 s");
+            process.exit(1);
+        }, 90_000).unref();
+        await withBrowser(artifact, (browser) => deploy(browser, origin, codes[0]));
+        return;
     }
     assert.equal(mode, "--run");
     assert.equal(codes.length, 2, "expected the older and newest setup codes");

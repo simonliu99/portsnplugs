@@ -246,11 +246,37 @@ elif [[ "$case_name" == address ]]; then
     done
     expect_status 403 POST /auth/login "Host=a.test:$PORTSNPLUGS_PORT" "Origin=https://b.test:$PORTSNPLUGS_PORT"
     "${compose[@]}" down --volumes
+    # A16: a fixed origin refuses every other Host, loopback addresses included. Status and body, in order.
+    PORTSNPLUGS_ORIGIN=https://portsnplugs.localhost:8443
+    start_hub
+    expect_response() {
+        local status=$1 body=$2 host=$3 actual
+        actual=$("${probe[@]}" response "$PORTSNPLUGS_PORT" GET /readyz "Host=$host")
+        if ! python3 -c '
+import json
+import sys
+
+status, _, body = sys.argv[1].partition(" ")
+try:
+    matched = status == sys.argv[2] and json.loads(body) == json.loads(sys.argv[3])
+except ValueError:
+    matched = False
+raise SystemExit(0 if matched else 1)
+' "$actual" "$status" "$body"; then
+            printf 'address: expected %s %s for Host %s, got %s\n' "$status" "$body" "$host" "$actual" >&2
+            return 1
+        fi
+        printf 'HTTP %s for Host %s\n' "$actual" "$host"
+    }
+    expect_response 200 '{"status":"ready"}' portsnplugs.localhost:8443
+    expect_response 400 '{"detail":"Invalid Host"}' 127.0.0.1:8443
+    expect_response 400 '{"detail":"Invalid Host"}' other.localhost:8443
+    "${compose[@]}" down --volumes
     PORTSNPLUGS_ORIGIN=$configured
     start_hub
     expect_status 200 GET /readyz "Host=portsnplugs.localhost:$PORTSNPLUGS_PORT"
     expect_status 400 GET /readyz "Host=a.test:$PORTSNPLUGS_PORT"
-    result='1 case passed: any-Host reads and Origin binding without an origin, configured origin refuses other hosts'
+    result='1 case passed: any-Host reads and Origin binding without an origin, fixed origin refuses loopback and other hosts, configured origin refuses other hosts'
 elif [[ "$case_name" == setup ]]; then
     # A2h: web setup on the generic site with the origin unset. Codes stay in shell variables and reach the
     # helper and the scanner only on stdin. The project is torn down without dumping the hub log.
