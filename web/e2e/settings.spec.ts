@@ -21,7 +21,10 @@ test('edits site settings across pages', async ({ page, fixtureServer }) => {
   const { editor } = fixtureServer.accounts;
   if (!editor) throw new Error('Editor account was not provisioned');
   await signIn(page, '/networking', editor);
-  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('link', { name: 'Settings', exact: true });
+  await expect(settings).toBeVisible();
+  await settings.click();
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await saveSite(page, siteName);
   const node = await page.evaluate(async () => {
     const session = await fetch('/auth/session');
@@ -38,7 +41,8 @@ test('edits site settings across pages', async ({ page, fixtureServer }) => {
     const body = await result.json() as { id: string };
     return body.id;
   });
-  for (const path of ['/networking', '/power', '/nodes', '/nodes/' + node, '/sources', '/audit', '/settings']) {
+  const paths = ['/networking', '/power', '/nodes', '/nodes/' + node, '/sources', '/audit', '/settings'];
+  for (const path of paths) {
     expect((await page.goto(path))?.status()).toBe(200);
     await expect(page.locator('main header')).toContainText(siteName);
     await expect(page.locator('main header')).toContainText(description);
@@ -47,11 +51,18 @@ test('edits site settings across pages', async ({ page, fixtureServer }) => {
   await expect(page.getByLabel('Site name')).toHaveValue(siteName);
   await expect(page.getByLabel('Description')).toHaveValue(description);
   await fixtureServer.restart();
+  for (const path of paths) {
+    expect((await page.goto(path))?.status()).toBe(200);
+    await expect(page.locator('main header')).toContainText(siteName);
+    await expect(page.locator('main header')).toContainText(description);
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/networking');
   await expect(page.locator('main header')).toContainText(description);
   await page.getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Settings', exact: true }).click();
+  const mobileSettings = page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Settings', exact: true });
+  await expect(mobileSettings).toBeVisible();
+  await mobileSettings.click();
   await expect(page.getByLabel('Site name')).toHaveValue(siteName);
   await expect(page.getByLabel('Description')).toHaveValue(description);
 });
@@ -117,6 +128,7 @@ test.describe('with a CLI export', () => {
     expect((await invalid).status()).toBe(422);
     await expect(page.getByRole('alert')).toContainText('Invalid web inventory export.');
     expect(requests).toBe(1);
+    requests = 0;
 
     let allowImport!: () => void;
     const hold = new Promise<void>((resolve) => { allowImport = resolve; });
@@ -135,12 +147,12 @@ test.describe('with a CLI export', () => {
       await expect(preview.locator('div').filter({ has: page.getByText('Links', { exact: true }) }).locator('dd'))
         .toHaveText(String(data.links.length));
       await expect(preview).toContainText(siteName);
-      expect(requests).toBe(1);
+      expect(requests).toBe(0);
       await confirm.click();
-      await expect.poll(() => requests).toBe(2);
+      await expect.poll(() => requests).toBe(1);
       await expect(confirm).toBeDisabled();
       await confirm.evaluate((button: HTMLButtonElement) => button.click());
-      expect(requests).toBe(2);
+      expect(requests).toBe(1);
     } finally {
       allowImport();
     }
@@ -203,5 +215,40 @@ test.describe('with a CLI export', () => {
     } finally {
       await another.close();
     }
+  });
+
+  test('keeps the file after a stale inventory import', async ({ page, browser, fixtureServer }) => {
+    const { editor, otherEditor } = fixtureServer.accounts;
+    const file = fixtureServer.exportFile;
+    if (!editor || !otherEditor || !file) throw new Error('Two fixture editors and an export are required');
+    await signIn(page, '/settings', editor);
+    await page.getByLabel('Inventory export').setInputFiles(file);
+    const original = page.getByRole('button', { name: 'Import into Dual Feed Demo', exact: true });
+    await expect(original).toBeEnabled();
+    const competing = await browser.newContext({ baseURL: fixtureServer.origin });
+    try {
+      const other = await competing.newPage();
+      await signIn(other, '/settings', otherEditor);
+      await saveSite(other, siteName);
+    } finally {
+      await competing.close();
+    }
+
+    let requests = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === importPath && request.method() === 'POST') requests += 1;
+    });
+    await original.click();
+    await expect(page.getByRole('alert')).toContainText('The inventory revision changed.');
+    expect(requests).toBe(1);
+    await expect(original).toBeDisabled();
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    const refreshed = page.getByRole('button', { name: 'Import into ' + siteName, exact: true });
+    await expect(refreshed).toBeEnabled();
+    await expect(page.getByRole('group', { name: 'Import preview' })).toContainText('Dual Feed Demo');
+    expect(requests).toBe(1);
+    await refreshed.click();
+    await expect(page.getByRole('status').getByText('Inventory imported.')).toBeVisible();
+    expect(requests).toBe(2);
   });
 });

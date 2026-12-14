@@ -186,7 +186,10 @@ assert stat.S_IMODE((staging / "inventory.json").stat().st_mode) == 0o600
         hub_compose cp "hub:$WEB_EXPORT_STAGE/inventory.json" "$WEB_EXPORT_DIR/inventory.json"
         hub_compose exec -T hub rm -- "$WEB_EXPORT_STAGE/inventory.json"
         hub_compose exec -T hub rmdir -- "$WEB_EXPORT_STAGE"
-        hub_compose exec -T hub test ! -e "$WEB_EXPORT_STAGE"
+        if ! hub_compose exec -T hub test ! -e "$WEB_EXPORT_STAGE"; then
+            echo 'Web export left the source staging directory behind' >&2
+            exit 1
+        fi
         python3 -c '
 import json
 import stat
@@ -197,7 +200,9 @@ staging = Path(sys.argv[1])
 assert stat.S_IMODE(staging.stat().st_mode) == 0o700
 path = staging / "inventory.json"
 assert stat.S_IMODE(path.stat().st_mode) == 0o600
-bundle = json.loads(path.read_bytes())
+raw = path.read_bytes()
+assert raw.startswith(b"{"), "The copied web export must be JSON"
+bundle = json.loads(raw)
 assert (bundle["schema_version"], bundle["site_id"], bundle["profile"]) == (2, "site", "live:site")
 assert [(asset["kind"], asset["name"]) for asset in bundle["assets"]] == [("ups", "Rack UPS")]
 print("Web inventory export copied from private staging and source staging removed")

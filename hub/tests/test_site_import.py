@@ -234,15 +234,17 @@ def test_web_import_size_and_row_limits(tmp_path: Path, size: int) -> None:
         assert response.status_code == 201, response.text
 
 
-def test_web_import_counts_lag_members_in_row_limit(tmp_path: Path) -> None:
+def test_web_import_counts_each_relation_in_row_limit(tmp_path: Path) -> None:
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
     editor = provision(database, "editor")
-    ports = [{"id": f"port-{number}"} for number in range(4999)]
-    switch = {"id": "sw", "name": "Synthetic switch", "kind": "switch", "ports": ports,
-              "lags": [{"id": "lag", "members": [port["id"] for port in ports]}]}
-    data = {**web_fixture(), "assets": [switch], "links": []}
-    over = encode({**data, "assets": [switch, {"id": "ups", "kind": "ups", "name": "Synthetic UPS"}]})
+    data = web_fixture()
+    switch = data["assets"][0]
+    ports = [{"id": f"port-{number}"} for number in range(4987)]
+    switch["ports"].extend(ports)
+    switch["lags"][0]["members"].extend(port["id"] for port in ports)
+    data["assets"].append({"id": "ups", "kind": "ups", "name": "Synthetic UPS"})
+    over = encode({**data, "assets": [*data["assets"], {"id": "spare", "kind": "ups", "name": "Spare UPS"}]})
     assert len(over) < MAX_BYTES
     with fixture_client(database) as client, closing(connect(database)) as conn:
         headers = write_headers(client, login(client, editor))
@@ -251,9 +253,10 @@ def test_web_import_counts_lag_members_in_row_limit(tmp_path: Path) -> None:
         assert client.get(SITE).json()["import_available"] is True
         response = upload(client, headers, encode(data))
         assert response.status_code == 201, response.text
-        assert conn.execute("SELECT count(*) FROM assets").fetchone()[0] == 1
-        assert conn.execute("SELECT count(*) FROM components").fetchone()[0] == 5000
-        assert conn.execute("SELECT count(*) FROM lag_members").fetchone()[0] == 4999
+        assert conn.execute("SELECT count(*) FROM assets").fetchone()[0] == 7
+        assert conn.execute("SELECT count(*) FROM components").fetchone()[0] == 5001
+        assert conn.execute("SELECT count(*) FROM lag_members").fetchone()[0] == 4989
+        assert conn.execute("SELECT count(*) FROM links").fetchone()[0] == 3
 
 
 @pytest.mark.parametrize("table", ["audit_events", "audit_event_assets"])
