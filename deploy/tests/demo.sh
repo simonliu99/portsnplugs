@@ -36,37 +36,15 @@ volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}
 [[ -n "$volume" ]]
 "${compose[@]}" stop hub
 
-startup_case() {
-    local name=$1
-    local expectation=$2
-    shift 2
-    local subject created outcome
-    subject=$(docker create --init --network none --pull never \
-        --label "portsnplugs.test=$project" --volume "$volume:/data" \
-        --env "PORTSNPLUGS_ORIGIN=$PORTSNPLUGS_ORIGIN" \
-        --health-cmd 'python -m deploy.runtime ready tcp' \
-        --health-interval 1s --health-timeout 2s --health-retries 3 "$@" "$image")
-    created=$(docker inspect --format '{{.Created}}' "$subject")
-    docker start "$subject" >/dev/null
-    outcome=$(python3 deploy/tests/container-outcome.py "$subject" "$created")
-    docker logs "$subject" > "$artifact/startup-$name.log" 2>&1
-    case "$expectation:$outcome" in
-        ready:ready) docker rm --force "$subject" >/dev/null ;;
-        refused:1|refused:3) printf 'Startup refused %s (exit %s)\n' "$name" "$outcome" ;;
-        *)
-            printf 'Expected startup case %s to be %s, got %s\n' "$name" "$expectation" "$outcome" >&2
-            cat "$artifact/startup-$name.log" >&2
-            return 1 ;;
-    esac
-}
-
 fixture=(--env PORTSNPLUGS_FIXTURE=dual)
 settings=(--env PORTSNPLUGS_SETTINGS=/app/fixtures/settings/dual.json)
 minimal_settings=(--env PORTSNPLUGS_SETTINGS=/app/fixtures/settings/minimal.json)
-startup_case positive-control ready "${fixture[@]}" "${settings[@]}"
-startup_case missing-settings refused "${fixture[@]}"
-startup_case unknown-fixture refused "${settings[@]}" --env PORTSNPLUGS_FIXTURE=production
-startup_case mismatched-settings refused "${fixture[@]}" "${minimal_settings[@]}"
-startup_case mismatched-database refused "${minimal_settings[@]}" --env PORTSNPLUGS_FIXTURE=minimal
-startup_case legacy-anonymous-profile refused "${fixture[@]}" "${settings[@]}" --env PORTSNPLUGS_DEMO=dual
-result='6 cases passed: authenticated v1 volume upgrade and restart, missing settings, unknown fixture, mismatched settings, mismatched database, legacy anonymous profile'
+startup_case positive-control ready '' "${fixture[@]}" "${settings[@]}"
+startup_case packaged-settings-default ready '' "${fixture[@]}"
+startup_case unknown-fixture refused '' "${settings[@]}" --env PORTSNPLUGS_FIXTURE=production
+startup_case mismatched-settings refused '' "${fixture[@]}" "${minimal_settings[@]}"
+startup_case mismatched-database refused '' "${minimal_settings[@]}" --env PORTSNPLUGS_FIXTURE=minimal
+startup_case legacy-anonymous-profile refused '' "${fixture[@]}" "${settings[@]}" --env PORTSNPLUGS_DEMO=dual
+PORTSNPLUGS_ORIGIN="http://portsnplugs.localhost:$PORTSNPLUGS_PORT" \
+    startup_case http-origin refused 'PORTSNPLUGS_ORIGIN must be an https origin' "${fixture[@]}"
+result='7 cases passed: authenticated v1 volume upgrade and restart, packaged settings default, unknown fixture, mismatched settings, mismatched database, legacy anonymous profile, http origin'

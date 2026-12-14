@@ -4,6 +4,7 @@ import os
 import pty
 import re
 import select
+import ssl
 import subprocess
 import sys
 import time
@@ -13,7 +14,7 @@ from urllib.parse import urlsplit
 
 ORIGIN, *COMPOSE = sys.argv[1:]
 AUTHORITY = urlsplit(ORIGIN).netloc
-PORT = urlsplit(ORIGIN).port
+PORT = int(os.environ["PORTSNPLUGS_PORT"])
 CLI = ["python", "-m", "hub.cli", "--database", "/data/inventory.db"]
 RESTORED = False
 
@@ -42,7 +43,10 @@ def cli(*arguments, fixture="dual", **options):
 
 
 def request(path, *, body=None, cookie=None, csrf=None):
-    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=8)
+    # The staged hub serves a self-signed certificate.
+    connection = http.client.HTTPSConnection(
+        "127.0.0.1", PORT, timeout=8, context=ssl._create_unverified_context(),
+    )
     headers = {"Host": AUTHORITY}
     if cookie:
         headers["Cookie"] = cookie

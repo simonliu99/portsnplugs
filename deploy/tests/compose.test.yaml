@@ -1,0 +1,18 @@
+# Every staged-image Compose case adds this file to deploy/compose.yaml.
+services:
+  hub:
+    image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
+    pull_policy: never
+    restart: "no"
+    environment:
+      PORTSNPLUGS_ORIGIN: "${PORTSNPLUGS_ORIGIN:-}"
+    ports: !override
+      - target: 8443
+        published: "${PORTSNPLUGS_PORT:?Set the published test port}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    healthcheck:
+      test: ["CMD", "python", "-m", "hub.serve", "ready"]
+      interval: 1s
+      timeout: 2s
+      retries: 15

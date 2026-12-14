@@ -8,9 +8,9 @@ from hub.models import utc_now
 from hub.readers.fixture import Settings, demo_seed, settings_for
 
 
-def fixture_initialize(database: Path, fixture: str) -> None:
+def fixture_initialize(database: Path, fixture: str, *, if_missing: bool = False) -> bool:
     settings = settings_for(fixture)
-    initialize(database, settings.site_id, settings.name, f"demo:{fixture}")
+    return initialize(database, settings.site_id, settings.name, f"demo:{fixture}", if_missing=if_missing)
 
 
 class VolumeUnavailable(ValueError):

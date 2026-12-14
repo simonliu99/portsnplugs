@@ -5,6 +5,7 @@ from secrets import token_hex
 from threading import Event
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from hub.app import create_app
@@ -14,6 +15,7 @@ from hub.db import connect
 from hub.demo import fixture_initialize
 from hub.readers.fixture import packaged_settings
 from hub.tests.support import (
+    INVENTORY,
     ORIGIN,
     TestClock,
     cli,
@@ -22,6 +24,7 @@ from hub.tests.support import (
     mounted_api,
     provision,
     seeded,
+    write_headers,
 )
 
 
@@ -271,3 +274,82 @@ def test_reset_between_verification_and_session_publication(tmp_path: Path, monk
         assert [row[0] for row in conn.execute("SELECT action FROM audit_events ORDER BY id")] == [
             "account.create", "account.reset", "login.failed",
         ]
+
+
+def any_host_app(database: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    monkeypatch.delenv("PORTSNPLUGS_ORIGIN", raising=False)
+    return create_app(database=database, fixture="dual", schedule=False)
+
+
+def test_unset_origin_accepts_any_host_and_requires_matching_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = seeded(tmp_path)
+    account = provision(database)
+    app = any_host_app(database, monkeypatch)
+    for origin in ("https://a.test:8443", "https://192.0.2.7:8443"):
+        with TestClient(app, base_url=origin) as client:
+            assert client.get("/readyz").status_code == 200
+            assert client.get("/auth/session").status_code == 401
+            login(client, account)
+            assert client.get("/api/v1/nodes").status_code == 200
+            for other in ("https://b.test:8443", origin.replace(":8443", ":9443"), origin.replace("https:", "http:")):
+                bootstrap = client.get("/auth/bootstrap").json()["csrf_token"]
+                response = client.post(
+                    "/auth/login", headers={"Origin": other, "X-CSRF-Token": bootstrap},
+                    json={"username": account.username, "password": account.password},
+                )
+                assert (response.status_code, response.json()) == (403, {"detail": "Invalid Origin"}), other
+            for host in ("a b", "x:0", "name@x", "bad_host", "A.TEST", "a.test:443", "a.test/x"):
+                response = client.get("/readyz", headers={"Host": host})
+                assert (response.status_code, response.json()) == (400, {"detail": "Invalid Host"}), host
+    with TestClient(app, base_url="http://a.test:8080") as client:
+        assert client.get("/readyz").status_code == 400
+    with TestClient(app, base_url="http://portsnplugs.localhost:8080") as client:
+        assert client.get("/readyz").status_code == 200
+
+
+def test_unset_origin_mutation_binds_to_connected_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = seeded(tmp_path)
+    account = provision(database, "editor")
+    with TestClient(any_host_app(database, monkeypatch), base_url="https://a.test:8443") as client:
+        security = login(client, account)
+        assert security["Origin"] == "https://a.test:8443"
+        headers = write_headers(client, security)
+        revision = int(headers["If-Match"].strip('"').removeprefix("inventory-"))
+        created = client.post(INVENTORY + "/assets", headers=headers, json={"kind": "ups", "name": "first"})
+        assert created.status_code == 201, created.text
+        assert created.headers["etag"] == f'"inventory-{revision + 1}"'
+        crossed = client.post(
+            INVENTORY + "/assets", headers={**headers, "Origin": "https://b.test:8443", "If-Match": created.headers["etag"]},
+            json={"kind": "ups", "name": "second"},
+        )
+        assert crossed.status_code == 403
+        assert crossed.json() == {"detail": "Invalid Origin"}
+        inventory = client.get(INVENTORY)
+        assert inventory.json()["revision"] == revision + 1
+    with closing(connect(database)) as conn:
+        names = {row[0] for row in conn.execute("SELECT name FROM assets")}
+    assert "first" in names and "second" not in names
+
+
+def test_set_origin_refuses_other_hosts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    database = seeded(tmp_path)
+    account = provision(database)
+    monkeypatch.setenv("PORTSNPLUGS_ORIGIN", ORIGIN)
+    app = create_app(database=database, fixture="dual", schedule=False)
+    with TestClient(app, base_url="https://a.test:8443") as client:
+        response = client.get("/readyz")
+        assert (response.status_code, response.json()) == (400, {"detail": "Invalid Host"})
+        refused = client.post(
+            "/auth/login", headers={"Origin": "https://a.test:8443"},
+            json={"username": account.username, "password": account.password},
+        )
+        assert (refused.status_code, refused.json()) == (400, {"detail": "Invalid Host"})
+        assert client.get("/readyz", headers={"Host": "a.test:8443", "Origin": ORIGIN}).status_code == 400
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.get("/readyz").status_code == 200
+        login(client, account)
+        assert client.get("/api/v1/nodes").status_code == 200

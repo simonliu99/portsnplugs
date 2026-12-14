@@ -12,15 +12,15 @@ expected_image=$(docker image inspect --format '{{.Id}}' "$image")
 printf 'Portability staged image %s\n' "$expected_image"
 
 if [[ -z "$case_name" ]]; then
-    for case_name in demo-dual staff-dual demo-minimal staff-minimal demo-training staff-training site-mismatch transport; do
+    for case_name in demo-dual demo-minimal demo-training site-mismatch transport; do
         PORTSNPLUGS_PORTABILITY_IMAGE_ID="$expected_image" "$0" "$image" "$run" "$base_project" "$case_name"
     done
-    echo '8 cases passed: six viewer profile/site boots, cross-site volume rejection, offline fixture transport'
+    echo '5 cases passed: three viewer site boots, cross-site volume rejection, offline fixture transport'
     exit
 fi
 
 case "$case_name" in
-    demo-dual|staff-dual|demo-minimal|staff-minimal|demo-training|staff-training)
+    demo-dual|demo-minimal|demo-training)
         profile=${case_name%%-*}
         fixture=${case_name#*-}
         ;;
@@ -113,7 +113,6 @@ for name, service in json.load(sys.stdin)["services"].items():
 # Each case begins with a new project and empty inventory volume.
 existing_volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
 [[ -z "$existing_volumes" ]] || exit 1
-if [[ "$profile" == staff ]]; then prepare_staff_socket; fi
 run_cli init
 run_cli seed --operator fixture-operator
 if [[ "$case_name" != site-mismatch ]]; then
@@ -137,14 +136,7 @@ fi
 start_service hub
 hub=$("${compose[@]}" ps --quiet hub)
 assert_image "$hub"
-ingress=hub
-if [[ "$profile" == staff ]]; then
-    [[ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$hub")" == none ]] || exit 1
-    start_service browser-bridge
-    assert_image "$("${compose[@]}" ps --quiet browser-bridge)"
-    ingress=browser-bridge
-fi
-assert_loopback "$ingress"
+assert_loopback hub
 
 if [[ "$case_name" == site-mismatch ]]; then
     volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$hub")
@@ -164,7 +156,7 @@ with open("/data/inventory.db", "rb") as db:
         --mount "type=volume,source=$volume,target=/data" \
         --env "PORTSNPLUGS_ORIGIN=$PORTSNPLUGS_ORIGIN" \
         --env PORTSNPLUGS_FIXTURE=training --env PORTSNPLUGS_SETTINGS=/app/fixtures/settings/training.json \
-        --health-cmd 'python -m deploy.runtime ready tcp' --health-interval 1s --health-timeout 2s \
+        --health-cmd 'python -m hub.serve ready' --health-interval 1s --health-timeout 2s \
         --health-retries 3 "$expected_image")
     assert_image "$subject"
     created=$(docker inspect --format '{{.Created}}' "$subject")
@@ -188,6 +180,7 @@ const assert = require("node:assert/strict");
 const { mkdirSync } = require("node:fs");
 const { join } = require("node:path");
 const { chromium } = require("./web/node_modules/playwright");
+const { newPage } = require("./deploy/tests/browser-session.cjs");
 
 const [origin, fixture, artifact, username] = process.argv.slice(2);
 const password = process.env.PORTSNPLUGS_TEST_PASSWORD;
@@ -206,7 +199,7 @@ async function json(page, path) {
 
 async function check(browser) {
     const [id, name, switchName, pduName, nodeId, nodeName, sourceLabel] = sites[fixture];
-    const page = await browser.newPage();
+    const page = await newPage(browser);
     page.setDefaultTimeout(8_000);
     page.setDefaultNavigationTimeout(8_000);
     assert.deepEqual(await json(page, "/readyz"), { status: "ready" });

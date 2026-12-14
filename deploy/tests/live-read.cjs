@@ -71,7 +71,7 @@ async function main() {
     assert.ok(username && password, "Missing the CLI-provisioned editor credentials");
     const endpoint = new URL(origin);
     assert.equal(endpoint.hostname, "portsnplugs.localhost");
-    assert.equal(endpoint.protocol, "http:");
+    assert.equal(endpoint.protocol, "https:");
     assert.equal(endpoint.origin, origin);
     const browserArtifact = join(artifact, "read-" + phase);
     mkdirSync(browserArtifact, { mode: 0o700 });

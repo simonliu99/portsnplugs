@@ -4,33 +4,17 @@ umask 077
 
 source deploy/tests/support.sh
 configure_test demo "$1" "$2/inventory-export" "$3-export-src"
-destination_project="$3-export-dst"
-destination=(docker compose --project-name "$destination_project" -f deploy/compose.yaml)
+source_compose=("${compose[@]}")
+destination_compose=(docker compose --project-name "$3-export-dst"
+    -f deploy/compose.yaml -f deploy/tests/compose.test.yaml -f deploy/tests/compose.fixture-test.yaml)
 
 cleanup_export() {
     local status=$?
-    "${destination[@]}" down --volumes --remove-orphans >&2 || status=1
+    "${destination_compose[@]}" down --volumes --remove-orphans >&2 || status=1
     if (( status != 0 )); then result=; fi
     cleanup_test
 }
 trap cleanup_export EXIT
-
-demo_compose() { "${compose[@]}" "$@"; }
-staff_compose() { "${destination[@]}" "$@"; }
-
-guide_recipe() {
-    python3 - "$1" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-guide = Path("docs/DEPLOYMENT.md").read_text()
-section = guide.split(f"\n## {sys.argv[1]}\n", 1)[1].split("\n## ", 1)[0]
-recipe = re.search(r"```sh\n(.+?)\n```", section, re.S)
-assert recipe, sys.argv[1]
-print(recipe[1])
-PY
-}
 
 inventory_rows() {
     "$@" run --rm --no-deps -T --pull never hub python - <<'PY'
@@ -58,7 +42,7 @@ PY
 }
 
 digest() {
-    demo_compose run --rm --no-deps -T --pull never --user 0:0 \
+    "${source_compose[@]}" run --rm --no-deps -T --pull never --user 0:0 \
         --volume "$INVENTORY_EXPORT_DIR:/inventory-export:ro" hub python - <<'PY'
 import hashlib
 import stat
@@ -71,14 +55,19 @@ print(hashlib.sha256(path.read_bytes()).hexdigest())
 PY
 }
 
+export_inventory() {
+    "${source_compose[@]}" run --rm --no-deps -T --pull never \
+        --volume "$INVENTORY_EXPORT_DIR:/inventory-export" hub "${fixture_cli[@]}" \
+        export --file /inventory-export/site.yaml --operator fixture-operator
+}
+
 run_cli init
 run_cli seed --operator fixture-operator
 
-export INVENTORY_EXPORT_DIR="$artifact/staging"
-export INVENTORY_EXPORT_OPERATOR=fixture-operator
-export SEED_FILE="$INVENTORY_EXPORT_DIR/site.yaml"
+INVENTORY_EXPORT_DIR="$artifact/staging"
+SEED_FILE="$INVENTORY_EXPORT_DIR/site.yaml"
 mkdir "$INVENTORY_EXPORT_DIR"
-demo_compose run --rm --no-deps -T --pull never --user 0:0 \
+"${source_compose[@]}" run --rm --no-deps -T --pull never --user 0:0 \
     --volume "$INVENTORY_EXPORT_DIR:/inventory-export" hub python - <<'PY'
 import os
 import stat
@@ -90,17 +79,16 @@ path.chmod(0o700)
 info = path.stat()
 assert info.st_uid == 10001 and stat.S_IMODE(info.st_mode) == 0o700
 PY
-export_recipe=$(guide_recipe "Export inventory")
-seed_recipe=$(guide_recipe "Seed and edit inventory")
-source /dev/stdin <<< "$export_recipe"
+export_inventory
 original=$(digest)
-staff_compose run --rm --no-deps -T --pull never hub "${fixture_cli[@]}" init
-source /dev/stdin <<< "$seed_recipe"
-inventory_rows demo_compose > "$artifact/source.json"
-inventory_rows staff_compose > "$artifact/destination.json"
+"${destination_compose[@]}" run --rm --no-deps -T --pull never hub "${fixture_cli[@]}" init
+"${destination_compose[@]}" run --rm --no-deps -T --pull never --volume "$SEED_FILE:/input/site.yaml:ro" \
+    hub "${fixture_cli[@]}" seed --file /input/site.yaml --operator fixture-operator
+inventory_rows "${source_compose[@]}" > "$artifact/source.json"
+inventory_rows "${destination_compose[@]}" > "$artifact/destination.json"
 diff -u "$artifact/source.json" "$artifact/destination.json"
 
 status=0
-(source /dev/stdin <<< "$export_recipe") || status=$?
+export_inventory || status=$?
 [[ "$status" == 1 && "$(digest)" == "$original" ]]
 result="1 case passed: compose export and seed round trip"
