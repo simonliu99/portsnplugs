@@ -97,3 +97,31 @@ test('shows filtered changes to an editor and clears them when the session ends'
   await expect(page.getByLabel('Username')).toBeVisible();
   await expect(change).toHaveCount(0);
 });
+
+test('opens More on a narrow screen', async ({ page, fixtureServer }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { editor } = fixtureServer.accounts;
+  if (!editor) throw new Error('Editor account was not provisioned');
+  await signIn(page, '/networking', editor);
+  const navigation = page.locator('nav[aria-label="Inventory"] >> visible=true');
+  await expect(navigation.getByRole('link')).toHaveCount(4);
+  await expect(page.locator('aside[aria-label="Ports and Plugs"]')).toBeHidden();
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+
+  const dialog = page.getByRole('dialog', { name: 'More', exact: true });
+  await expect(dialog.getByRole('link', { name: 'Ports and Plugs', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('navigation', { name: 'Inventory' }).getByRole('link')).toHaveCount(5);
+  await expect(dialog.getByRole('link', { name: 'Audit', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(more).toBeFocused();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+
+  await more.click();
+  await dialog.getByRole('link', { name: 'Audit', exact: true }).click();
+  await expect(page).toHaveURL(/\/audit$/);
+  await expect(page.getByRole('heading', { name: 'Audit', level: 1 })).toBeVisible();
+});

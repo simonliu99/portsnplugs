@@ -25,7 +25,8 @@ printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
     '') steps=(checkout python-env python-deps web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo staff-socket authenticated-profiles recovery export live portability docs-smoke) ;;
-    core-pin) steps=(checkout) ;;
+    source-check) steps=(checkout) ;;
+    web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
     seed-atomic|read-navigation|refresh-attribution|refresh-metric-identity|refresh-identity-history|refresh-age|refresh-clock-rollback|refresh-generation|refresh-loss|refresh-storage|demo-guard|demo-settings|demo-volume-switch|p2-hub|auth-reads|auth-boundary|auth-limit|auth-epochs|auth-reset-race|edit-permissions|read-thread|edit-demotion|edit-revision|edit-audit|edit-retirement|edit-seed|binding-suspension|schema-upgrade)
         steps=(checkout python-env python-deps hub-tests) ;;
@@ -35,7 +36,9 @@ case "$focus" in
     live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
         steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
-    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit) steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
+    browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
+    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-focus|browser-narrow)
+        steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     staff-socket) steps=(checkout image staff-socket) ;;
     profile-demo|profile-staff) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
@@ -107,8 +110,8 @@ export PLAYWRIGHT_BROWSERS_PATH="$run/browsers" PORTSNPLUGS_BROWSER_STATIC="$run
 for phase in "${steps[@]}"; do
     case "$phase" in
         checkout)
-            step "$phase" 15 scripts/check-core
-            grep -F 'Core gitlink' "$run/$phase.log" | tee -a "$summary" ;;
+            step "$phase" 15 scripts/check-source
+            grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
         python-env) step "$phase" 45 python3.13 -m venv "$run/venv" ;;
         python-deps) step "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
         web-deps) step "$phase" 180 npm --prefix web ci --no-audit --no-fund ;;
@@ -210,6 +213,12 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'keeps a stale draft open' ;;
                 browser-audit)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" audit.spec.ts ;;
+                browser-theme-image)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'applies the theme' ;;
+                browser-focus)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'restores focus and holds a busy dialog' ;;
+                browser-narrow)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'opens More on a narrow screen|keeps mobile navigation editor-only' ;;
                 *)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" ;;
             esac ;;

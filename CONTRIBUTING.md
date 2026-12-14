@@ -6,14 +6,13 @@ The migration and recovery tests load [checked-in legacy databases](fixtures/com
 
 You need Python 3.13, Node.js 22 or later with npm, Docker with Compose 2.24.4 or later, and Chromium for browser validation.
 
-The web package uses `@simonliu99/core` from `web/vendor/core`. Core v0.5.3 is pinned at `92a6ae5ea37cf71ca4566729957319725d25f042`. Core is private and unlicensed. Obtain authorized access to that checkout and its packaged assets from the owner.
+Install the web dependencies from the npm lockfile.
 
 ```sh
-git submodule update --init --recursive
-scripts/check-core
+npm --prefix web ci
 ```
 
-The check verifies the Core commit, the CSS and React distribution, and the DM Sans and DM Mono fonts. The image build copies the Core checkout into its build context and installs web dependencies using the npm lockfile.
+From `web/`, use `npx shadcn@4.24.1 add <component>` to add shadcn/ui source to `src/components/ui`. Import UI primitives through `@/components/ui` and keep Radix imports inside that layer. The [upstream license](web/src/components/ui/LICENSE-shadcn-ui.md) lives with the component source.
 
 ## Develop and submit a change
 

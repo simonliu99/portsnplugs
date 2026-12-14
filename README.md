@@ -6,4 +6,4 @@ Ports and Plugs is a network and power inventory dashboard. The offline fixture 
 
 See the guide for [inventory editing](docs/DEPLOYMENT.md#seed-and-edit-inventory), [encrypted backup and restore](docs/DEPLOYMENT.md#back-up-and-restore), and [account and reader recovery](docs/DEPLOYMENT.md#recover-access-and-readers). Staff browser and TrueNAS qualification are [pending owner checks](docs/DEPLOYMENT.md#owner-qualification).
 
-To build from source, you need access to the pinned Core submodule. See the setup steps in the [contributor guide](CONTRIBUTING.md) and the validation sequence in [Engineering checks](docs/ENGINEERING.md).
+See the [contributor guide](CONTRIBUTING.md) for source setup and [Engineering checks](docs/ENGINEERING.md) for validation.

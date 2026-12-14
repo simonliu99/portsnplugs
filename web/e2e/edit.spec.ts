@@ -52,6 +52,46 @@ function activeLink(inventory: Inventory): InventoryLink {
   return active[0];
 }
 
+async function observeRequiredConfirmation(confirmation: Locator) {
+  const valueMissing = await confirmation.evaluate((element) => {
+    if (!(element instanceof HTMLInputElement) || !element.form) {
+      throw new Error('Confirmation must be a native input associated with a form');
+    }
+    const form = element.form;
+    form.dataset.confirmationInvalid = '0';
+    form.dataset.confirmationSubmits = '0';
+    form.addEventListener('invalid', (event) => {
+      if (event.target === element) {
+        form.dataset.confirmationInvalid = String(Number(form.dataset.confirmationInvalid) + 1);
+      }
+    }, { capture: true });
+    form.addEventListener('submit', () => {
+      form.dataset.confirmationSubmits = String(Number(form.dataset.confirmationSubmits) + 1);
+    });
+    return element.validity.valueMissing;
+  });
+  expect(valueMissing).toBe(true);
+}
+
+async function expectInvalidConfirmation(confirmation: Locator) {
+  const events = await confirmation.evaluate((element: HTMLInputElement) => {
+    if (!element.form) throw new Error('Confirmation lost its form');
+    return {
+      invalid: Number(element.form.dataset.confirmationInvalid),
+      submits: Number(element.form.dataset.confirmationSubmits),
+    };
+  });
+  expect(events).toEqual({ invalid: 1, submits: 0 });
+}
+
+async function expectConfirmationValue(confirmation: Locator, name: string) {
+  const value = await confirmation.evaluate((element: HTMLInputElement, field) => {
+    if (!element.form) throw new Error('Confirmation lost its form');
+    return new FormData(element.form).get(field);
+  }, name);
+  expect(value).toBe('on');
+}
+
 test('edits unseeded inventory, checks shared wiring and history, and enforces viewer access', async ({
   page, fixtureServer,
 }) => {
@@ -105,10 +145,14 @@ test('edits unseeded inventory, checks shared wiring and history, and enforces v
   await expect(create).toBeVisible();
   expect((await readInventory(page)).inventory.links).toEqual([]);
   await create.getByLabel('Evidence note').fill('Traced the primary power cable');
+  const confirmation = create.getByLabel('I verified these endpoints');
+  await observeRequiredConfirmation(confirmation);
   await create.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectInvalidConfirmation(confirmation);
   await expect(create).toBeVisible();
   expect((await readInventory(page)).inventory.links).toEqual([]);
   await create.getByLabel('I verified these endpoints').check();
+  await expectConfirmationValue(confirmation, 'confirmed');
   await create.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(create).toBeHidden();
 
@@ -294,10 +338,14 @@ test('keeps a stale draft open while preserving another editor’s changes', asy
     await expect(sameField.getByText('Name changed to Concurrent name while this draft was open.')).toBeVisible();
     await expect(sameField.getByLabel('Name', { exact: true })).toHaveValue('Chosen name');
     await expect(sameField.getByLabel('Overwrite these fields')).not.toBeChecked();
+    const overwrite = sameField.getByLabel('Overwrite these fields');
+    await observeRequiredConfirmation(overwrite);
     await sameField.getByRole('button', { name: 'Save', exact: true }).click();
+    await expectInvalidConfirmation(overwrite);
     await expect(sameField).toBeVisible();
     expect(namedAsset((await readInventory(page)).inventory, 'Concurrent name').id).toBe(renamed.id);
     await sameField.getByLabel('Overwrite these fields').check();
+    await expectConfirmationValue(overwrite, 'overwrite');
     await saveEdit(sameField);
     expect(namedAsset((await readInventory(page)).inventory, 'Chosen name').id).toBe(renamed.id);
 
@@ -325,4 +373,55 @@ test('keeps a stale draft open while preserving another editor’s changes', asy
   } finally {
     await otherContext.close();
   }
+});
+
+test('restores focus and holds a busy dialog', async ({ page, fixtureServer }) => {
+  const { editor } = fixtureServer.accounts;
+  if (!editor) throw new Error('Editor account was not provisioned');
+  await signIn(page, '/networking', editor);
+  await addAsset(page, 'switch', 'Focus switch');
+  await openDetails(page, 'Manage assets and components');
+  const asset = namedAsset((await readInventory(page)).inventory, 'Focus switch');
+  const triggerName = 'Edit Focus switch';
+  const trigger = page.getByRole('button', { name: triggerName, exact: true });
+
+  const escaped = await startDraft(page, triggerName, 'Edit asset');
+  await page.keyboard.press('Escape');
+  await expect(escaped).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  const cancelled = await startDraft(page, triggerName, 'Edit asset');
+  await cancelled.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(cancelled).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  const dialog = await startDraft(page, triggerName, 'Edit asset');
+  await dialog.getByLabel('Management address').fill('192.0.2.50');
+  let acknowledgeHold!: () => void;
+  const held = new Promise<void>((resolve) => { acknowledgeHold = resolve; });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/inventory/assets/' + asset.id, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      acknowledgeHold();
+      await released;
+    }
+    await route.continue();
+  });
+
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  try {
+    await save.click();
+    await held;
+    await expect(save).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(5, 5);
+    await expect(dialog).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(dialog).toBeHidden();
+  expect(namedAsset((await readInventory(page)).inventory, 'Focus switch').management_address).toBe('192.0.2.50');
+  await expect(trigger).toBeFocused();
 });

@@ -1,4 +1,7 @@
-import { Button, Notice, Panel, Spinner } from '@simonliu99/core';
+import { Button } from '@/components/ui/button';
+import { Notice } from '@/components/ui/notice';
+import { Panel } from '@/components/ui/panel';
+import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useState } from 'react';
 import { useSession } from '../auth';
 import { timestamp } from '../pages/shared';
@@ -15,7 +18,9 @@ type Props = {
   onSaved: () => void;
 };
 
-function AssetTools({ asset, open }: { asset: InventoryAsset; open: (draft: Draft) => void }) {
+type OpenDraft = (draft: Draft, opener: HTMLButtonElement) => void;
+
+function AssetTools({ asset, open }: { asset: InventoryAsset; open: OpenDraft }) {
   return (
     <li className="inventory-item">
       <div>
@@ -24,11 +29,12 @@ function AssetTools({ asset, open }: { asset: InventoryAsset; open: (draft: Draf
       </div>
       <div className="inventory-actions">
         <Button size="sm" aria-label={'Edit ' + asset.name}
-          onClick={() => open({ type: 'editAsset', assetId: asset.id })}>Edit</Button>
+          onClick={(event) => open({ type: 'editAsset', assetId: asset.id }, event.currentTarget)}>Edit</Button>
         <Button size="sm" aria-label={'Retire ' + asset.name}
-          onClick={() => open({ type: 'retireAsset', assetId: asset.id })}>Retire</Button>
+          onClick={(event) => open({ type: 'retireAsset', assetId: asset.id }, event.currentTarget)}>Retire</Button>
         {componentKinds[asset.kind].map((kind) => (
-          <Button key={kind} size="sm" onClick={() => open({ type: 'addComponent', assetId: asset.id, kind })}>
+          <Button key={kind} size="sm"
+            onClick={(event) => open({ type: 'addComponent', assetId: asset.id, kind }, event.currentTarget)}>
             Add {componentLabels[kind]}
           </Button>
         ))}
@@ -47,13 +53,17 @@ function AssetTools({ asset, open }: { asset: InventoryAsset; open: (draft: Draf
               </div>
               {kind !== 'lag' && <div className="inventory-actions">
                 <Button size="sm" aria-label={'Edit ' + asset.name + ' / ' + component.label}
-                  onClick={() => open({ type: 'editComponent', assetId: asset.id, componentId: component.id })}>Edit</Button>
+                  onClick={(event) => open({
+                    type: 'editComponent', assetId: asset.id, componentId: component.id,
+                  }, event.currentTarget)}>Edit</Button>
                 <Button size="sm" aria-label={'Retire ' + asset.name + ' / ' + component.label}
-                  onClick={() => open({ type: 'retireComponent', assetId: asset.id, componentId: component.id })}>Retire</Button>
+                  onClick={(event) => open({
+                    type: 'retireComponent', assetId: asset.id, componentId: component.id,
+                  }, event.currentTarget)}>Retire</Button>
                 {linkKind && <Button size="sm" aria-label={'Add link from ' + asset.name + ' / ' + component.label}
-                  onClick={() => open({ type: 'addLink', kind: linkKind, endpoint: {
+                  onClick={(event) => open({ type: 'addLink', kind: linkKind, endpoint: {
                     asset_id: asset.id, component_id: component.id,
-                  } })}>Add link</Button>}
+                  } }, event.currentTarget)}>Add link</Button>}
               </div>}
             </li>
           );
@@ -66,7 +76,7 @@ function AssetTools({ asset, open }: { asset: InventoryAsset; open: (draft: Draf
 function LinkList({ inventory, links, open }: {
   inventory: Inventory;
   links: InventoryLink[];
-  open?: (draft: Draft) => void;
+  open?: OpenDraft;
 }) {
   if (!links.length) return <p>{open ? 'No active links' : 'No ended links'}</p>;
   return (
@@ -82,8 +92,10 @@ function LinkList({ inventory, links, open }: {
           </div>
           {link.evidence_note && <div className="link-proof">{link.evidence_note}</div>}
           {open && <div className="inventory-actions">
-            <Button size="sm" onClick={() => open({ type: 'replaceLink', linkId: link.id })}>Replace link</Button>
-            <Button size="sm" onClick={() => open({ type: 'endLink', linkId: link.id })}>End link</Button>
+            <Button size="sm"
+              onClick={(event) => open({ type: 'replaceLink', linkId: link.id }, event.currentTarget)}>Replace link</Button>
+            <Button size="sm"
+              onClick={(event) => open({ type: 'endLink', linkId: link.id }, event.currentTarget)}>End link</Button>
           </div>}
         </li>
       ))}
@@ -94,7 +106,7 @@ function LinkList({ inventory, links, open }: {
 function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
   const { expire } = useSession();
   const [inventory, setInventory] = useState<Inventory>();
-  const [draft, setDraft] = useState<Draft>();
+  const [editing, setEditing] = useState<{ draft: Draft; opener: HTMLButtonElement }>();
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState(true);
   const [error, setError] = useState(false);
@@ -119,8 +131,10 @@ function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
     setAttempt((previous) => previous + 1);
   }
 
+  const open: OpenDraft = (draft, opener) => setEditing({ draft, opener });
+
   function saved() {
-    setDraft(undefined);
+    setEditing(undefined);
     reload();
     onSaved();
   }
@@ -138,25 +152,27 @@ function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
     <>
       <Panel title="Inventory editing" actions={<div className="inventory-actions">
         {!assetId && kinds.map((kind) => (
-          <Button key={kind} onClick={() => setDraft({ type: 'addAsset', kind })}>Add {assetLabels[kind]}</Button>
+          <Button key={kind} onClick={(event) => open({ type: 'addAsset', kind }, event.currentTarget)}>
+            Add {assetLabels[kind]}
+          </Button>
         ))}
-        <Button onClick={() => setDraft({ type: 'addLink', kind: linkKind })}>Add link</Button>
+        <Button onClick={(event) => open({ type: 'addLink', kind: linkKind }, event.currentTarget)}>Add link</Button>
       </div>}>
         <div className="entry-form">
           {error && <Notice tone="neg" action={<Button onClick={reload}>Retry</Button>}>Could not load inventory</Notice>}
-          {pending && <Spinner label="Loading inventory" />}
+          {pending && <Spinner aria-label="Loading inventory" />}
           {inventory && <>
             <details>
               <summary>Manage assets and components</summary>
               {assets.length ? (
                 <ul className="inventory-list">
-                  {assets.map((asset) => <AssetTools key={asset.id} asset={asset} open={setDraft} />)}
+                  {assets.map((asset) => <AssetTools key={asset.id} asset={asset} open={open} />)}
                 </ul>
               ) : <p>No active assets</p>}
             </details>
             <details>
               <summary>Manage active links</summary>
-              <LinkList inventory={inventory} links={links.filter((link) => !link.ended_at)} open={setDraft} />
+              <LinkList inventory={inventory} links={links.filter((link) => !link.ended_at)} open={open} />
             </details>
             <details>
               <summary>Ended link history</summary>
@@ -165,7 +181,7 @@ function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
           </>}
         </div>
       </Panel>
-      {draft && <DraftDialog draft={draft} cancel={() => setDraft(undefined)} saved={saved} />}
+      {editing && <DraftDialog {...editing} cancel={() => setEditing(undefined)} saved={saved} />}
     </>
   );
 }

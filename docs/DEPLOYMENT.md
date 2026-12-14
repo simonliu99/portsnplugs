@@ -4,10 +4,9 @@ Ports and Plugs serves the UI and API from one FastAPI process. Each Compose pro
 
 ## Stage the image
 
-From the repository root, initialize the pinned Core submodule and build the image before starting either deployment.
+From the repository root, build the image before starting either deployment.
 
 ```sh
-git submodule update --init web/vendor/core
 export PORTSNPLUGS_IMAGE=portsnplugs:demo
 docker build --file deploy/Dockerfile --tag "$PORTSNPLUGS_IMAGE" .
 ```

@@ -65,3 +65,47 @@ test('shows loss for each power source while retaining its verified outlet link'
   await expect(page.getByText('Source read failed')).toHaveCount(3);
   await expect(page.getByText('Energized', { exact: true })).toHaveCount(2);
 });
+
+test('applies the theme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/networking');
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+  await expect(signIn).toBeVisible();
+  const { primary, background, button, body } = await signIn.evaluate((element) => {
+    const probe = document.createElement('div');
+    document.body.append(probe);
+    try {
+      probe.style.backgroundColor = 'var(--primary)';
+      const primary = getComputedStyle(probe).backgroundColor;
+      probe.style.backgroundColor = 'var(--background)';
+      return {
+        primary,
+        background: getComputedStyle(probe).backgroundColor,
+        button: getComputedStyle(element).backgroundColor,
+        body: getComputedStyle(document.body).backgroundColor,
+      };
+    } finally {
+      probe.remove();
+    }
+  });
+  expect(primary).not.toBe('rgba(0, 0, 0, 0)');
+  expect(background).not.toBe('rgba(0, 0, 0, 0)');
+  expect(primary).not.toBe(background);
+  expect(button).toBe(primary);
+  expect(body).toBe(background);
+});
+
+test('keeps mobile navigation editor-only', async ({ page, fixtureServer }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, '/networking', fixtureServer.accounts.viewer);
+  const navigation = page.locator('nav[aria-label="Inventory"] >> visible=true');
+  await expect(navigation.getByRole('link')).toHaveCount(4);
+  await expect(page.getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Audit', exact: true })).toHaveCount(0);
+});
+
+test('shows one Inventory navigation on desktop', async ({ page, fixtureServer }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await signIn(page, '/networking', fixtureServer.accounts.viewer);
+  await expect(page.locator('nav[aria-label="Inventory"] >> visible=true')).toHaveCount(1);
+});

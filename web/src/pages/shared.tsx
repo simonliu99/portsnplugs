@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
-import { Button, DataTable, Notice, PageHeader, Panel } from '@simonliu99/core';
+import { Button } from '@/components/ui/button';
+import { DataTable } from '@/components/ui/data-table';
+import { Notice } from '@/components/ui/notice';
+import { PageHeader } from '@/components/ui/page-header';
+import { Panel } from '@/components/ui/panel';
 import type { Schema } from '../api';
 
 const time = new Intl.DateTimeFormat('en-US', {

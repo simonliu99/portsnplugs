@@ -6,7 +6,7 @@ source deploy/tests/support.sh
 configure_test demo "$1" "$2/demo-upgrade" "$3-demo-upgrade"
 
 docker run --rm --network none --pull never --label "portsnplugs.test=$project" "$image" \
-    test ! -e /app/fixtures/compat
+    sh -ec 'test ! -e /app/fixtures/compat && test -s /app/licenses/shadcn-ui.md'
 compat="$artifact/compat"
 mkdir "$compat"
 cp hub/tests/compat.py fixtures/compat/v1-seeded.sql fixtures/compat/provenance.json "$compat/"

@@ -1,9 +1,8 @@
 FROM node:22-bookworm-slim AS web
 WORKDIR /build
 COPY web/package.json web/package-lock.json ./
-COPY web/vendor/core ./vendor/core
 RUN npm ci --no-audit --no-fund
-COPY web/index.html web/tsconfig.json ./
+COPY web/index.html web/tsconfig.json web/vite.config.ts ./
 COPY web/src ./src
 RUN npm run build
 
@@ -17,6 +16,7 @@ COPY hub /app/hub
 COPY fixtures /app/fixtures
 COPY deploy/runtime.py /app/deploy/runtime.py
 COPY --from=web /build/dist /app/web/dist
+COPY web/src/components/ui/LICENSE-shadcn-ui.md /app/licenses/shadcn-ui.md
 RUN mkdir /data && chown 10001:10001 /data
 USER 10001:10001
 CMD ["python", "-m", "uvicorn", "hub.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--workers", "1"]

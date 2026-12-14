@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+if [[ -e .gitmodules || -L .gitmodules ]]; then
+    printf 'Source checkout contains .gitmodules\n' >&2
+    exit 1
+fi
+
+entries=$(git ls-files --stage)
+gitlinks=$(awk '$1 == "160000" { sub(/^[^\t]*\t/, ""); print }' <<< "$entries")
+if [[ -n "$gitlinks" ]]; then
+    printf 'Source gitlinks found:\n%s\n' "$gitlinks" >&2
+    exit 1
+fi
+printf 'Source gitlinks 0\n'
