@@ -92,7 +92,7 @@ function Setup({ onDone }: { onDone: (created: boolean) => void }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
         body: JSON.stringify({
-          setup_code: fields.get('setup_code'),
+          setup_code: String(fields.get('setup_code') ?? '').trim(),
           username: fields.get('username'),
           password: fields.get('password'),
         }),
