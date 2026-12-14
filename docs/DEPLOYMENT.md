@@ -39,9 +39,9 @@ Until the first account exists, each start prints a new setup code to the contai
 hub_compose logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1
 ```
 
-On the Setup page, enter that code, a username, and a password of 12 to 1024 characters. Setup creates an `editor` account, then shows sign-in. Only the newest code works. Once any account exists, the hub prints no code and the Setup page is closed.
+The command prints one line that starts with the words Setup code, then the code. On the Setup page, enter only the code, a username, and a password of 12 to 1024 characters. Setup creates an `editor` account, then shows sign-in. Only the newest code works. Once any account exists, the hub prints no code and the Setup page is closed.
 
-Create further accounts with the hub CLI in the running container. An account created with the CLI before web setup closes the setup page. After web setup, the CLI still adds accounts.
+Create further accounts with the hub CLI in the running container. An account created with the CLI before web setup closes the Setup page. After web setup, the CLI still adds accounts.
 
 ```sh
 hub_cli() { hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json "$@"; }

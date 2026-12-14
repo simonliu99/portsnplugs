@@ -112,7 +112,7 @@ setup_blocks = [[tokens(line) for line in body.splitlines()] for body in fences(
 assert setup_blocks == [[[
     "hub_compose", "logs", "--no-log-prefix", "hub", "|", "grep", "^Setup code: ", "|", "tail", "-n", "1",
 ]]], "Create the first account must read the newest code with: hub_compose logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1"
-assert ("An account created with the CLI before web setup closes the setup page. "
+assert ("An account created with the CLI before web setup closes the Setup page. "
         "After web setup, the CLI still adds accounts.") in " ".join(first.split()), "Missing the CLI fallback sentence"
 
 # Every command naming the hub CLI is the generic helper or the account command; nothing else is documented.
