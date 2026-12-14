@@ -4,7 +4,13 @@ Ports and Plugs runs as one container. It serves the UI and API over HTTPS on po
 
 ## Start
 
-The published image `ghcr.io/simonliu99/portsnplugs:edge` is built for `linux/amd64` only. Repository visibility and package visibility have separate controls. A newly published package starts private. While it remains private, sign in with `docker login ghcr.io` before pulling. The owner sets package access. If an existing package with the same name denies the workflow token, the owner connects it to this repository and grants GitHub Actions write access before a rerun.
+The published image `ghcr.io/simonliu99/portsnplugs:edge` is built for `linux/amd64` only. Repository visibility and package visibility have separate controls. A newly published package starts private. While it remains private, sign in to the registry before pulling. The owner sets package access.
+
+```sh
+docker login ghcr.io
+```
+
+If an existing package with the same name denies the workflow token, the owner connects it to this repository and grants GitHub Actions write access before a rerun.
 
 Each publish from `master` pushes a full commit SHA tag. A publish advances `edge` when its commit matches the upstream `master` tip at the channel check. A stable version publish pushes its literal `vX.Y.Z` tag and advances `latest` when that tag is the highest stable upstream tag in Git version order. To run a specific build, change `image` in your copy of the Compose file to its published reference, such as `ghcr.io/simonliu99/portsnplugs:v1.2.3`.
 
@@ -23,7 +29,7 @@ The hub publishes port 8443 on every host interface. On first start it creates t
 
 ## Open the page
 
-Open `https://<host>:8443`, where `<host>` is the name or address of the machine running the container, and accept the certificate warning. The inventory is empty under the site name `Site`, and the page header reads `Site · Revision 0`. Sign-in needs the account from the next step.
+Open `https://<host>:8443`, where `<host>` is the name or address of the machine running the container. The browser warns that it does not trust the generated certificate. Accept a certificate exception for this site in the browser. Do not install the generated certificate as a trusted certificate authority. For a page that opens without an exception, use a certificate issued for the access name, as described in [Certificate](#certificate). The inventory is empty under the site name `Site`, and the page header reads `Site · Revision 0`. Sign-in needs the account from the next step.
 
 ## Create the first account
 
@@ -63,11 +69,11 @@ The generated certificate names the origin from the first start. If you set `POR
 
 ## Certificate
 
-On first start the hub generates a self-signed certificate and key in `/data/tls` (`cert.pem` and `key.pem`), valid for 825 days. The certificate's subject alternative name is the host name or IP address in `PORTSNPLUGS_ORIGIN`, or `localhost` when the origin is unset. Browsers do not trust it, so each browser shows a warning until you accept it.
+On first start the hub generates a self-signed server certificate and key in `/data/tls` (`cert.pem` and `key.pem`), valid for 825 days. The certificate's subject alternative name is the host name or IP address in `PORTSNPLUGS_ORIGIN`, or `localhost` when the origin is unset. Browsers do not trust it, so each browser shows a warning until you accept a certificate exception for this site.
 
-The generated certificate is untrusted. If you trust it, it verifies only its subject alternative name, which is `localhost` when no origin was set. For a name browsers can verify, set `PORTSNPLUGS_ORIGIN` before the first start, remove `/data/tls` after setting it, or supply a pair issued for the name.
+Accept the exception in each browser for this site only. Do not import the generated certificate into a browser or system trust store as a certificate authority. For a page browsers open without an exception, use a certificate issued for the name or address the browser uses.
 
-To regenerate the pair, remove `/data/tls` and restart. To use your own pair, place `cert.pem` and `key.pem` in `/data/tls`, or mount both files read-only at `/data/tls/cert.pem` and `/data/tls/key.pem`. UID 10001 must be able to read the key. When `/data/tls` exists, the hub never changes it and refuses to start if either file is missing or the two do not load as a pair.
+To regenerate the pair, remove `/data/tls` and restart. To use a certificate issued for the access name, place `cert.pem` and `key.pem` in `/data/tls`, or mount both files read-only at `/data/tls/cert.pem` and `/data/tls/key.pem`. UID 10001 must be able to read the key. When `/data/tls` exists, the hub never changes it and refuses to start if either file is missing or the two do not load as a pair.
 
 ## Local build
 
@@ -78,7 +84,7 @@ docker build --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfil
 hub_compose up -d --wait --pull never
 ```
 
-A later `hub_compose pull hub` returns to the published image.
+Running the pull and start commands in [Start](#start) again returns to the published image.
 
 ## Not yet documented
 
@@ -122,7 +128,7 @@ The owner runs these checks on the image published from the release's merge and 
 
 ### OK2 Certificate acceptance and sign-in
 
-**Open.** Step: in one browser, open `https://<nas>:8443`, accept the warning, and sign in with an account created by the [account command](#truenas). Observation: the header reads `Site · Revision 0`. Record the browser, its version, and pass or fail.
+**Open.** Step: in one browser, open `https://<nas>:8443`, accept a certificate exception for this site, and sign in with an account created by the [account command](#truenas). Observation: the header reads `Site · Revision 0`. Record the browser, its version, and pass or fail.
 
 ### OK3 Fixed-address refusal from another device
 

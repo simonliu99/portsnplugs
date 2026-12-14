@@ -12,7 +12,14 @@ Install the web dependencies from the npm lockfile.
 npm --prefix web ci
 ```
 
-From `web/`, use `npx shadcn@4.24.1 add <component>` to add shadcn/ui source to `src/components/ui`. Import UI primitives through `@/components/ui` and keep Radix imports inside that layer. The [upstream license](web/src/components/ui/LICENSE-shadcn-ui.md) lives with the component source.
+To add shadcn/ui source to `src/components/ui`, run the shadcn CLI from `web/` with the component name, such as `button`.
+
+```sh
+cd web
+npx shadcn@4.24.1 add button
+```
+
+Import UI primitives through `@/components/ui` and keep Radix imports inside that layer. The [upstream license](web/src/components/ui/LICENSE-shadcn-ui.md) lives with the component source.
 
 ## Develop and submit a change
 
