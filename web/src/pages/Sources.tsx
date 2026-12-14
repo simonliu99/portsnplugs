@@ -1,26 +1,12 @@
-import { useState } from 'react';
 import { DataTable } from '@/components/ui/data-table';
 import { Panel } from '@/components/ui/panel';
 import { useRead } from '../api';
-import { useSession } from '../auth';
-import { ReaderSources } from '../readers/ReaderSources';
 import { ReadPage, timestamp } from './shared';
 
 export function Sources() {
   const page = useRead('/api/v1/sources');
-  const { session } = useSession();
-  const [readerRefresh, setReaderRefresh] = useState(0);
-
-  function refresh() {
-    page.retry();
-    setReaderRefresh((current) => current + 1);
-  }
-
   return (
-    <ReadPage title="Sources" site={page.data?.site} loading={page.pending} error={page.error} retry={refresh}>
-      {session.role === 'editor' && (
-        <ReaderSources observations={page.data?.sources ?? []} refresh={readerRefresh} onChanged={refresh} />
-      )}
+    <ReadPage title="Sources" site={page.data?.site} loading={page.pending} error={page.error} retry={page.retry}>
       {page.data?.sources.length === 0 && <Panel flush><DataTable label="Sources" empty="No bound sources" /></Panel>}
       {page.data && page.data.sources.length > 0 && (
         <Panel flush>
