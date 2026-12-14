@@ -5,7 +5,7 @@ import secrets
 import socket
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -14,8 +14,12 @@ import uvicorn
 
 from hub.app import create_app
 from hub.auth.store import create_account
+from hub.db import initialize
 from hub.demo import fixture_import, fixture_initialize
+from hub.live import LiveVolume, load_site
+from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
+from hub.tests.sim.nut import NutSimulator
 from hub.tests.support import CAPTURED
 
 
@@ -30,21 +34,30 @@ class BrowserServer(uvicorn.Server):
             self.ready.set()
 
 
-async def serve_case(run_dir: Path, seeded: bool) -> None:
+async def serve_case(run_dir: Path, profile: str) -> None:
     database = run_dir / "inventory.db"
-    fixture_initialize(database, "dual")
-    if seeded:
-        fixture_import(database, "dual", "browser-fixture")
+    site = Path("fixtures/generic/site.json") if profile == "live" else None
+    if site is not None:
+        volume = LiveVolume(load_site(site))
+        initialize(database, volume.site.site_id, volume.site.name, volume.profile)
+    else:
+        fixture_initialize(database, "dual")
+        if profile == "seeded":
+            fixture_import(database, "dual", "browser-fixture")
 
     control = run_dir / "conditions.json"
     control.write_text('{"seconds": 1, "lost": []}')
+    offset = 0
 
     def conditions() -> dict[str, Any]:
         result: dict[str, Any] = json.loads(control.read_text())
         return result
 
     def clock() -> datetime:
-        return CAPTURED + timedelta(seconds=conditions()["seconds"])
+        return CAPTURED + timedelta(seconds=conditions()["seconds"] + offset)
+
+    def loopback(address: Address) -> bool:
+        return str(address) == "127.0.0.1"
 
     async def transport(source: Source) -> Reply:
         if source.id in conditions()["lost"]:
@@ -54,7 +67,8 @@ async def serve_case(run_dir: Path, seeded: bool) -> None:
     @asynccontextmanager
     async def running(listener: socket.socket, origin: str) -> AsyncIterator[None]:
         app = create_app(
-            database=database, fixture="dual", origin=origin, clock=clock, transport=transport,
+            database=database, fixture="" if site else "dual", site=site, origin=origin, clock=clock,
+            transport=transport, egress=loopback if site else production_policy,
             static=Path(os.environ["PORTSNPLUGS_BROWSER_STATIC"]),
             # Stdout carries the harness protocol; the harness creates its accounts directly.
             announce=lambda _line: None,
@@ -67,7 +81,7 @@ async def serve_case(run_dir: Path, seeded: bool) -> None:
             try:
                 await asyncio.wait((task, started), return_when=asyncio.FIRST_COMPLETED)
                 if not server.started:
-                    raise RuntimeError("Fixture server did not start")
+                    raise RuntimeError("Browser server did not start")
                 yield
             finally:
                 started.cancel()
@@ -75,21 +89,33 @@ async def serve_case(run_dir: Path, seeded: bool) -> None:
                 server.should_exit = True
                 await task
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+    async with AsyncExitStack() as stack:
+        listener = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
         listener.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        simulator = NutSimulator() if site else None
+        if simulator is not None:
+            await stack.enter_async_context(await simulator.serve("127.0.0.1", 0))
         async with running(listener, origin):
             accounts = {}
             roles: list[tuple[str, Literal["viewer", "editor"]]] = [("viewer", "viewer")]
-            if not seeded:
+            if profile != "seeded":
                 roles.extend((("editor", "editor"), ("otherEditor", "editor")))
             for identity, role in roles:
                 username = role + "-" + secrets.token_hex(6)
                 password = secrets.token_urlsafe(24)
                 create_account(database, username, role, password, "browser-fixture", clock())
                 accounts[identity] = {"username": username, "password": password}
-            print(json.dumps({"origin": origin, "control": str(control), "accounts": accounts}), flush=True)
-            command = await asyncio.to_thread(sys.stdin.readline)
+            print(json.dumps({
+                "origin": origin, "control": str(control), "accounts": accounts,
+                "nutPort": simulator.port if simulator else None,
+            }), flush=True)
+            while (command := await asyncio.to_thread(sys.stdin.readline)) in {"mismatch\n", "restore-identity\n"}:
+                if simulator is None:
+                    raise ValueError("This browser case has no NUT simulator")
+                simulator.mode = "wrong-identity" if command == "mismatch\n" else "ok"
+                offset += 600
+                print("ready", flush=True)
 
         while command == "restart\n":
             async with running(listener, origin):
@@ -120,6 +146,6 @@ async def run(run_dir: Path, extra: list[str]) -> int:
 
 if __name__ == "__main__":
     if sys.argv[1] == "--serve":
-        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3] == "seeded"))
+        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3]))
     else:
         raise SystemExit(asyncio.run(run(Path(sys.argv[1]), sys.argv[2:])))

@@ -54,6 +54,17 @@ Enter the password twice at the prompts. `--operator` names the person running t
 
 Sign in as an editor. Use Networking for switches, Power for PDUs and UPSs, and Nodes for hosts. For each physical link, select both endpoints, confirm the cable or feed, and enter an evidence note. Leave unverified links unmapped. Audit shows the recorded changes and supports asset and actor filters.
 
+## Live readers
+
+If you plan to import an inventory seed, do it before adding any reader source. Adding a reader source by name populates the inventory, which prevents a later seed import.
+
+1. Configure the NUT server's `upsd` to listen on an IP address the hub can reach. Note the UPS name configured in NUT and the serial number on the UPS label or its management page.
+2. As an editor, open **Sources**, select **Add reader source**, and choose **UPS over NUT**. Enter the NUT server's IP address, port (3493 by default), and NUT UPS name. Enter a display name for a new UPS or select an existing UPS without a reader. Save the source.
+3. Select **Enable**. Compare the reported device identity with the UPS serial number. Select **Confirm** if it matches, or **Cancel** to leave the source disabled. The hub checks the identity again before enabling the reader.
+4. Refresh **Sources** to check for `fresh` quality and `verified` identity. **Power** shows the UPS state, charge, load, and runtime as the reader collects them. If Sources shows an identity mismatch, check that NUT is serving the intended UPS.
+
+Saving a change to the source or changing the UPS asset's management address disables the reader. Return to **Sources** and select **Enable** to resume reads. The hub checks the previously confirmed identity when you re-enable it.
+
 ## Address
 
 With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page, or the Setup page before the first account exists. Setup needs the newest code from the container log.
@@ -85,7 +96,7 @@ Running the pull and start commands in [Start](#start) again returns to the publ
 
 ## Not yet documented
 
-Export, seed from a file, backup, restore, account recovery and live-site snapshot import are not yet documented for this install.
+Export, the seed import command, backup, restore, account recovery and live-site snapshot import are not yet documented for this install. The UPS commissioning steps are in [Live readers](#live-readers).
 
 ## Packaged sites
 
@@ -107,7 +118,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 | --- | --- | --- | --- |
 | Switch | Synthetic switch response | Manual switch snapshot import exercised with synthetic data | Pending separate commissioning |
 | PDU | Synthetic responses for two PDUs | No device capture | Pending separate commissioning |
-| UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning |
+| UPS | Synthetic state, charge, load, and runtime | No device capture | NUT commissioning steps above. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |
 | BMC | No packaged response | No device capture | Pending identity and separate commissioning |
 
