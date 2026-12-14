@@ -66,7 +66,7 @@ def test_every_api_read_requires_session(
     mounted = {path for _, path in mounted_api(app, {"GET", "HEAD"})}
     assert {
         "/api/v1/networking", "/api/v1/power", "/api/v1/nodes",
-        "/api/v1/nodes/{node_id}", "/api/v1/sources", "/api/v1/inventory", "/api/v1/audit",
+        "/api/v1/nodes/{node_id}", "/api/v1/sources", "/api/v1/inventory", "/api/v1/audit", "/api/v1/site",
     } <= mounted
     account = provision(database)
     paths = {path.replace("{node_id}", node_id) for path in mounted}

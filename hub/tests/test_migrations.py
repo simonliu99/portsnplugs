@@ -75,7 +75,7 @@ def test_v3_database_upgrades_and_keeps_fixture_bindings(tmp_path: Path) -> None
         assert prior_bindings and len(prior_bindings) == len(prior_observations)
     fixture_open(database, "dual")
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
         assert [tuple(row) for row in conn.execute(bindings)] == prior_bindings
         assert [tuple(row) for row in conn.execute(observations)] == prior_observations
         assert [row[0] for row in conn.execute("SELECT manifest_digest FROM source_bindings")] == [

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from hub.audit.write import host_actor
 from hub.auth.store import create_account
 from hub.db import connect
-from hub.demo import FixtureVolume
+from hub.demo import FixtureVolume, fixture_initialize
 from hub.inventory import seed
 from hub.readers.fixture import demo_seed, packaged_settings, settings_for
 from hub.tests.support import (
@@ -328,3 +328,96 @@ def test_export_refuses_late_collision(tmp_path: Path, monkeypatch: pytest.Monke
     assert output.read_bytes() == b"intervening file", "Export must preserve the file created during publication"
     assert failure is not None and prepared
     assert not list(tmp_path.glob(".inventory-export-*"))
+
+
+def test_web_export_is_audited_and_portable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    database = seeded(tmp_path / "source")
+    asyncio.run(Driver(database).tick())
+    account = Account("only-source-canary", "synthetic-source-password")
+    create_account(database, account.username, "editor", account.password, OPERATOR, CAPTURED)
+    output = tmp_path / "inventory.json"
+    with fixture_client(database) as client, closing(connect(database)) as conn:
+        actor = login(client, account)
+        retired = edit(client, actor, "POST", "/assets", {"kind": "ups", "name": "Retired canary"})
+        edit(client, actor, "PATCH", "/assets/" + retired, {"retire": True})
+        edit(client, actor, "PATCH", "/links/power-compute-b", {"end": True})
+        edit(client, actor, "PATCH", "/assets/strip-b/components/o2", {"retire": True})
+        canaries = [account.username, account.password, retired, "power-compute-b"]
+        for table, column in (("accounts", "credential_hash"), ("sessions", "csrf_token"),
+                              ("source_bindings", "object_id"), ("observations", "sample_json")):
+            values = [row[0] for row in conn.execute(f"SELECT {column} FROM {table} WHERE {column} IS NOT NULL")]
+            assert values
+            canaries.extend(values)
+        expected = portable_rows(conn)
+        volume = FixtureVolume(settings_for("dual"), "demo:dual")
+        publish = os.link
+        published_digests: list[str] = []
+
+        def check_publication(staged: str, destination: Path) -> None:
+            assert destination == output and not output.exists()
+            digest = sha256(Path(staged).read_bytes()).hexdigest()
+            events = conn.execute("SELECT after_json FROM audit_events WHERE action = 'export'").fetchall()
+            assert len(events) == 1 and json.loads(events[0]["after_json"])["seed_sha256"] == digest
+            published_digests.append(digest)
+            publish(staged, destination)
+
+        monkeypatch.setattr(os, "link", check_publication)
+        seed.export_seed(database, output, OPERATOR, CAPTURED, volume.verify, for_web=True)
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
+        raw = output.read_bytes()
+        assert published_digests == [sha256(raw).hexdigest()]
+        data = json.loads(raw)
+        assert set(data) == {"schema_version", "site_id", "site_name", "profile", "inventory_revision", "assets", "links"}
+        assert data["schema_version"] == 2 and data["profile"] == "demo:dual"
+        assert {asset["id"] for asset in data["assets"]} == {asset[0] for asset in expected["assets"]}
+        assert {link["id"] for link in data["links"]} == {link[0] for link in expected["links"]}
+        assert {outlet["id"] for asset in data["assets"] if asset["id"] == "strip-b" for outlet in asset["outlets"]} == {"o1"}
+        for marker in canaries:
+            assert marker.encode() not in raw
+
+
+@pytest.mark.parametrize("case", ["addresses", "password", "bytes", "rows", "empty"])
+def test_web_export_respects_limits(tmp_path: Path, case: str) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    output = tmp_path / "inventory.json"
+    addresses = ["pdu-1.example.test:8443", "https://pdu-1.example.test/ui", "BMC 192.0.2.5"]
+    rows: list[tuple[str, str, str | None]]
+    with closing(connect(database)) as conn:
+        if case == "addresses":
+            rows = [(f"pdu-{index}", "Synthetic PDU", address) for index, address in enumerate(addresses)]
+        elif case == "password":
+            rows = [("refused-pdu", "Synthetic PDU", "https://name:synthetic-password-marker@pdu-1.example.test")]
+        elif case == "bytes":
+            rows = [(f"pdu-{index}", "x" * 120, "y" * 120) for index in range(4000)]
+        elif case == "rows":
+            rows = [(f"pdu-{index}", "PDU", None) for index in range(10_001)]
+        else:
+            rows = []
+        conn.executemany("INSERT INTO assets (id, kind, name, management_address) VALUES (?, 'pdu', ?, ?)", rows)
+        result = cli(database, "export", "--for-web", "--file", str(output), "--operator", OPERATOR)
+        events = conn.execute("SELECT after_json FROM audit_events WHERE action = 'export'").fetchall()
+        if case == "addresses":
+            assert result.returncode == 0, result.stderr
+            data = json.loads(output.read_bytes())
+            assert [asset["management_address"] for asset in data["assets"]] == addresses
+            assert len(events) == 1
+            target = tmp_path / "target.db"
+            fixture_initialize(target, "dual")
+            editor = provision(target, "editor")
+            with fixture_client(target) as client:
+                headers = write_headers(client, login(client, editor))
+                response = client.post(INVENTORY + "/import", content=output.read_bytes(), headers={
+                    **headers, "Content-Type": "application/octet-stream",
+                })
+                assert response.status_code == 201, response.text
+                assert sorted(asset["management_address"] for asset in client.get(INVENTORY).json()["assets"]) == sorted(addresses)
+        else:
+            assert result.returncode == 1 and not output.exists() and not events
+            assert not list(tmp_path.glob(".inventory-export-*"))
+            if case == "password":
+                assert "Asset refused-pdu has an embedded password" in result.stderr
+                assert "synthetic-password-marker" not in result.stderr
+            else:
+                expected = {"bytes": "1 MiB", "rows": "10,000 inventory rows", "empty": "at least one asset"}
+                assert expected[case] in result.stderr

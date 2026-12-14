@@ -12,7 +12,7 @@ if [[ -z "$case_name" ]]; then
     for case_name in start tls address mode setup; do
         "$0" "$image" "$run" "$base_project" "$case_name"
     done
-    echo '5 cases passed: generic HTTPS start and sign-in, verified and mounted certificates, address modes, packaged site mode, web setup'
+    echo '5 cases passed: generic HTTPS start, sign-in and inventory export, verified and mounted certificates, address modes, packaged site mode, web setup'
     exit
 fi
 [[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
@@ -168,7 +168,42 @@ print(f"certificate profile: basicConstraints {constraints}, extendedKeyUsage {u
     mkdir "$artifact/browser"
     PORTSNPLUGS_TEST_PASSWORD="$password" run_browser_test deploy/tests/container-browser.cjs \
         "$browser_origin" "$artifact/browser" "$username"
-    result='1 case passed: generic compose start over generated HTTPS, CLI editor, browser sign-in and edit'
+    (
+        hub_compose() { "${compose[@]}" "$@"; }
+        export TMPDIR="$artifact"
+        WEB_EXPORT_STAGE=$(hub_compose exec -T hub mktemp -d /tmp/portsnplugs-web-export.XXXXXXXX)
+        WEB_EXPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/portsnplugs-web-export.XXXXXXXX")
+        hub_compose exec -T hub python -m hub.cli --site /app/fixtures/generic/site.json export --for-web --operator migration --file "$WEB_EXPORT_STAGE/inventory.json"
+        hub_compose exec -T hub python -c '
+import stat
+import sys
+from pathlib import Path
+
+staging = Path(sys.argv[1])
+assert stat.S_IMODE(staging.stat().st_mode) == 0o700
+assert stat.S_IMODE((staging / "inventory.json").stat().st_mode) == 0o600
+' "$WEB_EXPORT_STAGE"
+        hub_compose cp "hub:$WEB_EXPORT_STAGE/inventory.json" "$WEB_EXPORT_DIR/inventory.json"
+        hub_compose exec -T hub rm -- "$WEB_EXPORT_STAGE/inventory.json"
+        hub_compose exec -T hub rmdir -- "$WEB_EXPORT_STAGE"
+        hub_compose exec -T hub test ! -e "$WEB_EXPORT_STAGE"
+        python3 -c '
+import json
+import stat
+import sys
+from pathlib import Path
+
+staging = Path(sys.argv[1])
+assert stat.S_IMODE(staging.stat().st_mode) == 0o700
+path = staging / "inventory.json"
+assert stat.S_IMODE(path.stat().st_mode) == 0o600
+bundle = json.loads(path.read_bytes())
+assert (bundle["schema_version"], bundle["site_id"], bundle["profile"]) == (2, "site", "live:site")
+assert [(asset["kind"], asset["name"]) for asset in bundle["assets"]] == [("ups", "Rack UPS")]
+print("Web inventory export copied from private staging and source staging removed")
+' "$WEB_EXPORT_DIR"
+    )
+    result='1 case passed: generic compose start over generated HTTPS, CLI editor, browser sign-in, edit and web inventory export'
 elif [[ "$case_name" == tls ]]; then
     # Verify each name against the generated certificate from a container sharing the hub's network.
     expect_names() {

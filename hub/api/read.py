@@ -44,6 +44,7 @@ def value(item: T | None, unit: str | None = None, reason: str = "Not observed")
 class Site(BaseModel):
     id: str
     name: str
+    description: str
     revision: int
 
 
@@ -69,6 +70,7 @@ class VerifiedLink(BaseModel):
     verified_at: datetime
     revision: int
     source_revision: str | None
+    imported: bool
 
 
 class SourceState(BaseModel):
@@ -260,6 +262,7 @@ class Snapshot:
                 id=row["id"], kind=row["kind"], a=a, b=b, source=row["verification_source"],
                 verifier=row["verifier_label"], verified_at=row["verified_at"],
                 revision=row["revision"], source_revision=row["source_revision"],
+                imported=row["verifier_kind"] == "imported",
             )
             self.links[(a.asset.id, a.component_id)] = link
             self.links[(b.asset.id, b.component_id)] = link

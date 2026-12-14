@@ -67,6 +67,30 @@ class ExportEvent:
     inventory_revision: str
 
 
+@dataclass(frozen=True)
+class SiteState:
+    name: str
+    description: str
+
+
+@dataclass(frozen=True)
+class SiteUpdateEvent:
+    site_id: str
+    revision: int
+    before: SiteState
+    after: SiteState
+
+
+@dataclass(frozen=True)
+class InventoryImportEvent:
+    site_id: str
+    revision: int
+    sha256: str
+    inventory_revision: str
+    source_site_name: str
+    assets: tuple[str, ...]
+
+
 AccountEventKind = Literal[
     "account.create", "account.enable", "account.disable", "account.role", "account.reset", "login.reenable",
 ]
@@ -168,7 +192,7 @@ class InventoryEvent:
 
 
 Event = (
-    SeedEvent | ExportEvent | AccountEvent | LoginEvent | LogoutEvent | ReadersEvent |
+    SeedEvent | ExportEvent | SiteUpdateEvent | InventoryImportEvent | AccountEvent | LoginEvent | LogoutEvent | ReadersEvent |
     CommissionEvent | SnapshotEvent | DriftEvent | RestoreEvent | InventoryEvent
 )
 
@@ -189,6 +213,17 @@ def append(conn: sqlite3.Connection, actor: Actor, now: datetime, event: Event) 
         case ExportEvent():
             action, subject_kind, subject_id = "export", "site", event.site_id
             after = {"seed_sha256": event.sha256, "inventory_revision": event.inventory_revision}
+        case SiteUpdateEvent():
+            action, subject_kind, subject_id = "site.update", "site", event.site_id
+            revision = event.revision
+            before, after = asdict(event.before), asdict(event.after)
+        case InventoryImportEvent():
+            action, subject_kind, subject_id = "inventory.import", "site", event.site_id
+            revision, assets = event.revision, event.assets
+            after = {
+                "seed_sha256": event.sha256, "inventory_revision": event.inventory_revision,
+                "source_site_name": event.source_site_name,
+            }
         case AccountEvent():
             action, subject_kind, subject_id = event.action, "account", event.account_id
             before = asdict(event.before) if event.before else None

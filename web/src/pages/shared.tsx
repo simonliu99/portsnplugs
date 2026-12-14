@@ -64,10 +64,19 @@ export function LinkCell({ link, fromNode = false }: {
       <a href={url}>{endpoint.asset.name} / {endpoint.component_label}</a>
       <div className="link-id">{link.id}</div>
       <div className="link-proof">
-        Verified by {link.verifier} · {link.source} · {timestamp(link.verified_at)}
+        {link.imported ? 'Imported verification · ' : 'Verified by '}{link.verifier} · {link.source} · {timestamp(link.verified_at)}
         {' · Revision '}{link.revision}{link.source_revision && ' (' + link.source_revision + ')'}
       </div>
     </div>
+  );
+}
+
+export function SiteMeta({ site }: { site: Schema['Site'] }) {
+  return (
+    <>
+      <p className="wrap-anywhere">{site.name} · Revision {site.revision}</p>
+      {site.description && <p className="whitespace-pre-wrap wrap-anywhere">{site.description}</p>}
+    </>
   );
 }
 
@@ -85,7 +94,7 @@ export function ReadPage({ title, site, loading, error, retry, back, children }:
       <PageHeader
         title={title}
         back={back}
-        meta={site && site.name + ' · Revision ' + site.revision}
+        meta={site && <SiteMeta site={site} />}
         actions={<Button onClick={retry} disabled={loading}>Refresh</Button>}
       />
       {error && <Notice tone="neg" action={<Button onClick={retry}>Retry</Button>}>{error}</Notice>}

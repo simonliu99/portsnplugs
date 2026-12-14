@@ -192,6 +192,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inventory/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Inventory */
+        post: operations["import_inventory_api_v1_inventory_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/inventory/assets": {
         parameters: {
             query?: never;
@@ -292,6 +309,24 @@ export interface paths {
         head?: never;
         /** Change Link */
         patch: operations["change_link_api_v1_inventory_links__link_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Site */
+        get: operations["read_site_api_v1_site_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Site */
+        patch: operations["update_site_api_v1_site_patch"];
         trace?: never;
     };
     "/api/v1/audit": {
@@ -485,14 +520,23 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end";
+            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import";
             subject: components["schemas"]["AuditSubject"];
             /** Revision */
             revision: number | null;
             /** Before */
-            before: components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
+            before: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
             /** After */
-            after: components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
+            after: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
+        };
+        /** AuditInventoryImport */
+        AuditInventoryImport: {
+            /** Seed Sha256 */
+            seed_sha256: string;
+            /** Inventory Revision */
+            inventory_revision: string;
+            /** Source Site Name */
+            source_site_name: string;
         };
         /** AuditLinkEnd */
         AuditLinkEnd: {
@@ -589,6 +633,13 @@ export interface components {
             seed_sha256: string;
             /** Inventory Revision */
             inventory_revision: string;
+        };
+        /** AuditSiteState */
+        AuditSiteState: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
         };
         /** AuditSnapshot */
         AuditSnapshot: {
@@ -908,8 +959,30 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Description */
+            description: string;
             /** Revision */
             revision: number;
+        };
+        /** SiteDraft */
+        SiteDraft: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+        };
+        /** SiteSettings */
+        SiteSettings: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Revision */
+            revision: number;
+            /** Import Available */
+            import_available: boolean;
         };
         /** SourceState */
         SourceState: {
@@ -1079,6 +1152,8 @@ export interface components {
             revision: number;
             /** Source Revision */
             source_revision: string | null;
+            /** Imported */
+            imported: boolean;
         };
     };
     responses: never;
@@ -1362,6 +1437,30 @@ export interface operations {
             };
         };
     };
+    import_inventory_api_v1_inventory_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationResult"];
+                };
+            };
+        };
+    };
     create_asset_api_v1_inventory_assets_post: {
         parameters: {
             query?: never;
@@ -1546,6 +1645,59 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LinkDraft"] | components["schemas"]["EndLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_site_api_v1_site_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteSettings"];
+                };
+            };
+        };
+    };
+    update_site_api_v1_site_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteDraft"];
             };
         };
         responses: {

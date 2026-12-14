@@ -5,6 +5,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints
 
 ID = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+SiteDescription = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 AssetKind = Literal["node", "switch", "pdu", "ups"]
 SourceKind = Literal["switch", "pdu", "ups", "metrics"]
 Mode = Literal["synthetic", "captured_snapshot"]

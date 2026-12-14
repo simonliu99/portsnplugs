@@ -74,6 +74,7 @@ def main() -> None:
     export = commands.add_parser("export")
     export.add_argument("--operator", required=True)
     export.add_argument("--file", type=Path, required=True)
+    export.add_argument("--for-web", action="store_true", help="Write a JSON file for Settings import")
     save = commands.add_parser("backup")
     save.add_argument("--staging-dir", type=Path, required=True)
     save.add_argument("--recipient", required=True)
@@ -138,7 +139,7 @@ def main() -> None:
             )
             site_id = volume.site.site_id if isinstance(volume, LiveVolume) else volume.settings.site_id
             if args.command == "export":
-                export_seed(args.database, args.file, args.operator, utc_now(), volume.verify)
+                export_seed(args.database, args.file, args.operator, utc_now(), volume.verify, for_web=args.for_web)
             elif args.command == "backup":
                 if bool(args.nfs_dir) != bool(args.nfs_source):
                     raise ValueError("Supply both --nfs-dir and --nfs-source for NFS publication")

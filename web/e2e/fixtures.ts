@@ -9,20 +9,24 @@ type FixtureInfo = {
   origin: string;
   control: string;
   accounts: { viewer: Credentials; editor?: Credentials; otherEditor?: Credentials };
+  exportFile: string | null;
 };
 
 type FixtureServer = FixtureInfo & { restart: () => Promise<void> };
 
-export const test = base.extend<{ seeded: boolean; fixtureServer: FixtureServer }>({
+export const test = base.extend<{ seeded: boolean; webExport: boolean; fixtureServer: FixtureServer }>({
   seeded: [true, { option: true }],
-  fixtureServer: async ({ seeded }, use) => {
+  webExport: [false, { option: true }],
+  fixtureServer: async ({ seeded, webExport }, use) => {
     const run = process.env.PORTSNPLUGS_BROWSER_RUN;
     const python = process.env.PORTSNPLUGS_BROWSER_PYTHON;
     if (!run || !python) throw new Error('Run the browser suite through hub.tests.browser');
     const directory = await mkdtemp(join(run, seeded ? 'seeded-' : 'empty-'));
     const caseHome = join(directory, 'home');
     await mkdir(caseHome);
-    const child = spawn(python, ['-m', 'hub.tests.browser', '--serve', directory, seeded ? 'seeded' : 'empty'], {
+    const args = ['-m', 'hub.tests.browser', '--serve', directory, seeded ? 'seeded' : 'empty'];
+    if (webExport) args.push('--web-export');
+    const child = spawn(python, args, {
       cwd: resolve(import.meta.dirname, '../..'),
       env: { ...process.env, HOME: caseHome },
       stdio: ['pipe', 'pipe', 'inherit'],

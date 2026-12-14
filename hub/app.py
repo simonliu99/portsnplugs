@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from hub.api.audit import audit_router
 from hub.api.inventory import inventory_router
 from hub.api.read import Catalog, read_router
+from hub.api.site import site_router
 from hub.audit.write import host_actor
 from hub.auth.http import AuthHTTP, canonical_origin
 from hub.auth.setup import Announce, Setup, print_line, setup_router
@@ -127,6 +128,7 @@ def create_app(
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(auth.api_read, scope="function")])
     api.include_router(read_router(auth, catalog, clock))
     api.include_router(inventory_router(auth))
+    api.include_router(site_router(auth))
     api.include_router(audit_router(auth))
     app.include_router(api)
 
@@ -151,7 +153,7 @@ def create_app(
         def node_page(node_id: str) -> FileResponse:
             return page()
 
-        for route in ("/", "/networking", "/power", "/nodes", "/sources", "/audit"):
+        for route in ("/", "/networking", "/power", "/nodes", "/sources", "/audit", "/settings"):
             app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
         app.add_api_route("/nodes/{node_id}", node_page, methods=["GET"], include_in_schema=False)
     return app
