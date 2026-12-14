@@ -982,7 +982,7 @@ def test_live_starts_without_refresh(live: LiveCase) -> None:
     live.monkeypatch.setattr(app_module, "Refresh", Recorded)
     app = app_module.create_app(
         database=live.database, site=live.site, origin=ORIGIN, clock=live.clock, schedule=True,
-        readers={"nut": forbid_read},
+        readers={"nut": forbid_read}, announce=lambda _line: None,
     )
     with TestClient(app, base_url=ORIGIN) as client:
         ready = client.get("/readyz")

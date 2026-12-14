@@ -26,7 +26,8 @@ drive() {
 }
 
 existing_volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
-[[ -z "$existing_volumes" ]]
+[[ -z "$existing_volumes" ]] ||
+    { printf 'readers: volumes exist before the case: %s\n' "$existing_volumes" >&2; exit 1; }
 docker build --file deploy/tests/nut/Dockerfile --tag "$PORTSNPLUGS_NUT_IMAGE" . > "$artifact/nut-build.log" 2>&1
 test_images+=("$PORTSNPLUGS_NUT_IMAGE")
 
@@ -38,7 +39,8 @@ printf '%s\n' "$password" | run_cli accounts create "$username" --role editor --
 "${compose[@]}" up --detach --wait --wait-timeout 60 --no-build --pull never nut nut-other hub
 
 network="${project}_readers"
-[[ "$(docker network inspect --format '{{.Internal}}' "$network")" == true ]]
+internal=$(docker network inspect --format '{{.Internal}}' "$network")
+[[ "$internal" == true ]] || { printf 'readers: network %s is not internal (%s)\n' "$network" "$internal" >&2; exit 1; }
 hub=$("${compose[@]}" ps --quiet hub)
 docker inspect "$hub" | python3 -c '
 import json

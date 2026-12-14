@@ -27,7 +27,8 @@ start_hub() {
     local hub started probe_status=0
     if "${compose[@]}" up --detach --wait --wait-timeout 35 --no-build --pull never hub; then
         hub=$("${compose[@]}" ps --quiet hub)
-        [[ "$(docker inspect --format '{{.Image}}' "$hub")" == "$(docker image inspect --format '{{.Id}}' "$image")" ]]
+        [[ "$(docker inspect --format '{{.Image}}' "$hub")" == "$(docker image inspect --format '{{.Id}}' "$image")" ]] ||
+            { echo 'container start: the hub does not run the staged image' >&2; return 1; }
         assert_loopback hub
         return
     fi
@@ -58,7 +59,8 @@ hub_volume() {
     local name
     name=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" \
         --filter "label=com.docker.compose.volume=inventory")
-    [[ -n "$name" && "$name" != *$'\n'* ]]
+    [[ -n "$name" && "$name" != *$'\n'* ]] ||
+        { printf 'container: expected one inventory volume, found [%s]\n' "$name" >&2; return 1; }
     printf '%s\n' "$name"
 }
 

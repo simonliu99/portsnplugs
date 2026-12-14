@@ -337,7 +337,10 @@ def test_launcher_passes_existing_database(tmp_path: Path, monkeypatch: pytest.M
     if case == "marker-with-db":
         assert marker.read_bytes() == b"restore in progress"
     if case == "v3":
-        app = create_app(database=database, fixture="dual", origin=ORIGIN, schedule=False)
+        app = create_app(
+            database=database, fixture="dual", origin=ORIGIN, schedule=False,
+            announce=lambda _line: None,
+        )
         with TestClient(app, base_url=ORIGIN) as client:
             assert client.get("/readyz").status_code == 200
         with closing(connect(database)) as conn:
