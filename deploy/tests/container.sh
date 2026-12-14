@@ -42,6 +42,17 @@ start_hub() {
     return 1
 }
 
+expect_status() {
+    local expected=$1 actual
+    shift
+    actual=$("${probe[@]}" status "$PORTSNPLUGS_PORT" "$@")
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'address: expected HTTP %s, got %s for %s\n' "$expected" "$actual" "$*" >&2
+        return 1
+    fi
+    printf 'HTTP %s for %s\n' "$actual" "$*"
+}
+
 hub_volume() {
     local name
     name=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" \
@@ -117,7 +128,10 @@ print("generated pair 0700/0600 owned by 10001; generic site mode 644")
     "${compose[@]}" restart --timeout 10 hub
     start_hub
     after=$("${probe[@]}" fingerprint "$PORTSNPLUGS_PORT")
-    [[ "$before" == "$after" ]]
+    if [[ "$before" != "$after" ]]; then
+        printf 'certificate fingerprint changed after restart: %s then %s\n' "$before" "$after" >&2
+        exit 1
+    fi
     printf 'certificate fingerprint unchanged after restart: %s\n' "$after"
 
     # A8: the guide's account command, then a browser session on the generic site.
@@ -130,21 +144,27 @@ print("generated pair 0700/0600 owned by 10001; generic site mode 644")
         "$browser_origin" "$artifact/browser" "$username"
     result='1 case passed: generic compose start over generated HTTPS, CLI editor, browser sign-in and edit'
 elif [[ "$case_name" == tls ]]; then
-    verify_names() {
-        local hub
+    # Verify each name against the generated certificate from a container sharing the hub's network.
+    expect_names() {
+        local good=$1 bad=$2 hub actual expected
         hub=$("${compose[@]}" ps --quiet hub)
-        docker run --rm -i --network "container:$hub" --volumes-from "$hub:ro" --pull never \
-            --label "portsnplugs.test=$project" --entrypoint python "$image" - verify 8443 /data/tls/cert.pem "$@" \
-            < deploy/tests/tls-probe.py > "$artifact/verify.log"
-        cat "$artifact/verify.log"
+        actual=$(docker run --rm -i --network "container:$hub" --volumes-from "$hub:ro" --pull never \
+            --label "portsnplugs.test=$project" --entrypoint python "$image" - verify 8443 /data/tls/cert.pem \
+            "$good" "$bad" < deploy/tests/tls-probe.py)
+        printf '%s\n' "$actual"
+        expected=$(printf '%s verified\n%s CERTIFICATE_VERIFY_FAILED' "$good" "$bad")
+        if [[ "$actual" != "$expected" ]]; then
+            printf 'certificate names: expected %s verified and %s refused\n' "$good" "$bad" >&2
+            return 1
+        fi
     }
     # A1c: a generated certificate verifies its DNS or IP origin name and no other.
     start_hub
-    [[ "$(verify_names portsnplugs.localhost other.localhost)" == $'portsnplugs.localhost verified\nother.localhost CERTIFICATE_VERIFY_FAILED' ]]
+    expect_names portsnplugs.localhost other.localhost
     "${compose[@]}" down --volumes
     PORTSNPLUGS_ORIGIN="https://127.0.0.1:$PORTSNPLUGS_PORT"
     start_hub
-    [[ "$(verify_names 127.0.0.1 127.0.0.2)" == $'127.0.0.1 verified\n127.0.0.2 CERTIFICATE_VERIFY_FAILED' ]]
+    expect_names 127.0.0.1 127.0.0.2
     "${compose[@]}" down --volumes
     PORTSNPLUGS_ORIGIN="https://portsnplugs.localhost:$PORTSNPLUGS_PORT"
 
@@ -190,15 +210,14 @@ elif [[ "$case_name" == address ]]; then
     PORTSNPLUGS_ORIGIN=
     start_hub
     for host in "a.test:$PORTSNPLUGS_PORT" "127.0.0.1:$PORTSNPLUGS_PORT"; do
-        [[ "$("${probe[@]}" status "$PORTSNPLUGS_PORT" GET /readyz "Host=$host")" == 200 ]]
+        expect_status 200 GET /readyz "Host=$host"
     done
-    [[ "$("${probe[@]}" status "$PORTSNPLUGS_PORT" POST /auth/login "Host=a.test:$PORTSNPLUGS_PORT" \
-        "Origin=https://b.test:$PORTSNPLUGS_PORT")" == 403 ]]
+    expect_status 403 POST /auth/login "Host=a.test:$PORTSNPLUGS_PORT" "Origin=https://b.test:$PORTSNPLUGS_PORT"
     "${compose[@]}" down --volumes
     PORTSNPLUGS_ORIGIN=$configured
     start_hub
-    [[ "$("${probe[@]}" status "$PORTSNPLUGS_PORT" GET /readyz "Host=portsnplugs.localhost:$PORTSNPLUGS_PORT")" == 200 ]]
-    [[ "$("${probe[@]}" status "$PORTSNPLUGS_PORT" GET /readyz "Host=a.test:$PORTSNPLUGS_PORT")" == 400 ]]
+    expect_status 200 GET /readyz "Host=portsnplugs.localhost:$PORTSNPLUGS_PORT"
+    expect_status 400 GET /readyz "Host=a.test:$PORTSNPLUGS_PORT"
     result='1 case passed: any-Host reads and Origin binding without an origin, configured origin refuses other hosts'
 else
     # A11: a restrictive source mode for the generic site still yields a readable 0644 file.

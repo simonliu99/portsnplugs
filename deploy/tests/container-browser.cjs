@@ -5,6 +5,13 @@ const [origin, artifact, username] = process.argv.slice(2);
 const password = process.env.PORTSNPLUGS_TEST_PASSWORD;
 delete process.env.PORTSNPLUGS_TEST_PASSWORD;
 
+// The page header's site meta, such as "Site · Revision 0".
+async function siteMeta(page) {
+    const meta = page.getByText(/^.+ · Revision [0-9]+$/).first();
+    await meta.waitFor();
+    return meta.textContent();
+}
+
 async function check(browser) {
     const page = await newPage(browser);
     page.setDefaultTimeout(10_000);
@@ -17,8 +24,8 @@ async function check(browser) {
     await page.getByLabel("Username").fill(username);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByText("Site · Revision 0", { exact: true }).waitFor();
     await page.getByText("No switches", { exact: true }).waitFor();
+    assert.equal(await siteMeta(page), "Site · Revision 0");
 
     const host = new URL(origin).hostname;
     const cookies = await page.context().cookies(origin);
@@ -51,8 +58,8 @@ async function check(browser) {
     assert.equal(created.status, 201);
 
     await page.goto(`${origin}/power`);
-    await page.getByText("Site · Revision 1", { exact: true }).waitFor();
     await page.getByText("Rack UPS", { exact: true }).first().waitFor();
+    assert.equal(await siteMeta(page), "Site · Revision 1");
 
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
