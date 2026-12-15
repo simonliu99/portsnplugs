@@ -23,10 +23,6 @@ _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-_SECURITY_HEADERS["Content-Security-Policy"] = (
-    _SECURITY_HEADERS["Content-Security-Policy"].removesuffix("; frame-ancestors 'none'")
-)
-_SECURITY_HEADERS.pop("X-Frame-Options")
 _HASHED_ASSET = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[^/.]+")
 _ENTITY_TAG = re.compile(r'(?:^|,)[ \t]*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")[ \t]*(?=,|$)')
 _ACCEPT_PART = re.compile(r'"(?:[^"\\]|\\.)*"|[,;]')
@@ -144,6 +140,7 @@ def _accepts_html(value: str) -> bool:
 
 
 async def document_error(request: Request, error: HTTPException) -> Response:
+    response: Response
     if (
         error.status_code != 404 or request.method not in {"GET", "HEAD"}
         or request.scope.get("route") is not None
