@@ -38,7 +38,7 @@ STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
 class _BrowserApp(FastAPI):
     def build_middleware_stack(self) -> ASGIApp:
         # FastAPI can generate error responses before its user middleware runs.
-        return BrowserSecurityHeaders(super().build_middleware_stack())
+        return super().build_middleware_stack()
 
 
 def create_app(
@@ -155,6 +155,7 @@ def create_app(
     app.state.setup = setup
     app.state.readiness = readiness
     app.middleware("http")(auth.guard)
+    app.add_middleware(BrowserSecurityHeaders)
     app.include_router(auth.router())
     app.include_router(setup_router(auth, setup))
 
