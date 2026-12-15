@@ -1,0 +1,12 @@
+services:
+  hub:
+    user: "10001:10001"
+    network_mode: none
+    networks: !reset []
+    ports: !reset []
+    volumes:
+      - type: bind
+        source: ${PORTSNPLUGS_BACKUP_DIR:?Set the host backup directory}
+        target: /backups
+        bind:
+          create_host_path: false

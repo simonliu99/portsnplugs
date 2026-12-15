@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from hub.auth.http import Origin, canonical_origin
-from hub.db import initialize
+from hub.db import data_volume_lock, initialize
 from hub.demo import fixture_initialize
 from hub.live import LiveVolume, load_site
 
@@ -146,9 +146,14 @@ def ready() -> None:
 def serve() -> None:
     origin = require_https_origin()
     database = Path(os.environ.get("PORTSNPLUGS_DATABASE", DEFAULT_DATABASE))
-    ensure_volume(database)
-    cert, key = ensure_certificate(database.parent, origin)
-    run(cert, key)
+    try:
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with data_volume_lock(database.parent):
+            ensure_volume(database)
+            cert, key = ensure_certificate(database.parent, origin)
+            run(cert, key)
+    except OSError as exc:
+        raise SystemExit(f"Could not access the data volume: {exc}") from None
 
 
 def main(argv: list[str] | None = None) -> None:
