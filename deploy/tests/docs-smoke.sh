@@ -249,7 +249,7 @@ def scan(documents):
                 seen.add("account")
             else:
                 raise SystemExit(f"guide documents an unqualified maintenance command: {words[0]}")
-    assert remaining.total() == 0, "Missing qualified backup or restore example"
+    assert not any(remaining.values()), "Missing qualified backup or restore example"
     return inspected, seen
 
 
@@ -322,7 +322,7 @@ guide_controls = (
     ("scheduled keep", " --keep 7", ""),
     ("serving override excluded from restore", "-f deploy/compose.restore.yaml",
      "-f deploy/compose.restore.yaml -f deploy/compose.tls.yaml"),
-    ("backup before replace", stopped_backup, stopped_backup + " || :"),
+    ("backup before replace", replace_text, replace_text.replace(stopped_backup, stopped_backup + " || :", 1)),
     ("backup before replace requires --replace", "--operator recovery --replace", "--operator recovery"),
     ("first upgrade backup image", 'BACKUP_IMAGE="$PORTSNPLUGS_FIRST_BACKUP_IMAGE"', 'BACKUP_IMAGE="$ROLLBACK_IMAGE"'),
     ("local build upgrade path", "For an existing volume, use [Upgrade](#upgrade)",
