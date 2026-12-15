@@ -91,6 +91,7 @@ class AuditReaderSource(BaseModel):
     adapter: Literal["nut", "snmp-sentry", "snmp-switch"]
     changed: list[str]
     target_changed: bool
+    credential_changed: bool = False
     generation: int | None
     identity_pinned: bool | None
     created_components: list[ID]

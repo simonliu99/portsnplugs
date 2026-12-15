@@ -82,8 +82,8 @@ def test_site_description_upgrades_existing_volume(tmp_path: Path) -> None:
     database = materialize("v3-observed", tmp_path)
     tables = ("assets", "components", "lag_members", "links", "source_bindings", "observations")
     with closing(connect(database)) as conn, transaction(conn, write=True):
-        migrate(conn, 3, target=len(MIGRATIONS) - 1)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) - 1
+        migrate(conn, 3, target=5)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
         assert "description" not in {row["name"] for row in conn.execute("PRAGMA table_info(site)")}
         original = tuple(conn.execute("SELECT * FROM site").fetchone())
         assert original[-1] is not None
@@ -101,7 +101,12 @@ def test_site_description_upgrades_existing_volume(tmp_path: Path) -> None:
             assert tuple(conn.execute("SELECT id, profile, inventory_populated, seed_sha256 FROM site").fetchone()) == (
                 original[1], original[3], original[5], original[6],
             )
-        assert snapshot(database, *tables) == before
+            assert conn.execute("SELECT count(*) FROM components WHERE device_key IS NOT NULL").fetchone()[0] == 0
+            components = [tuple(row) for row in conn.execute(
+                "SELECT asset_id, id, kind, label, bank_id, retired_at FROM components ORDER BY rowid"
+            )]
+        after = snapshot(database, *tables)
+        assert {**after, "components": components} == before
 
 
 def import_fixture() -> bytes:

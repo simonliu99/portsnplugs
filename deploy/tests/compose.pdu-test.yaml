@@ -1,0 +1,29 @@
+# Isolated SNMP interoperability. The common readers file holds the hub and driver.
+x-net-snmp: &net-snmp
+  image: "${PORTSNPLUGS_SNMP_IMAGE:?Build the SNMP test image}"
+  pull_policy: never
+  init: true
+  networks: [readers]
+
+services:
+  sentry4:
+    <<: *net-snmp
+    command: ["/usr/local/bin/start.sh", "sentry4"]
+  sentry3:
+    <<: *net-snmp
+    command: ["/usr/local/bin/start.sh", "sentry3"]
+  other:
+    <<: *net-snmp
+  snmp-sim:
+    image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
+    pull_policy: never
+    init: true
+    networks: [readers]
+    command: ["python", "/sim/snmp.py", "--walk", "/app/fixtures/snmp/sentry4.walk", "--listen", "0.0.0.0"]
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_SNMP_SIM:?Set the SNMP simulator path}"
+        target: /sim/snmp.py
+        read_only: true
+    healthcheck:
+      disable: true

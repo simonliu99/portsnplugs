@@ -19,6 +19,8 @@ ORIGIN = "https://hub:8443"
 SERIAL = "SYNTH-NUT-0001"
 OTHER_SERIAL = "SYNTH-UPS-9999"
 READERS = "/api/v1/reader-sources"
+INVENTORY = "/api/v1/inventory"
+COMMUNITY = "SYNTH-RO-COMMUNITY-42"
 
 
 class Hub:
@@ -139,11 +141,72 @@ def restart(hub: Hub, previous: str) -> None:
     print(json.dumps({"collected_at": ups["observation"]["collected_at"], "charge": ups["charge"]["value"]}))
 
 
+def pdu(hub: Hub) -> None:
+    assert hub.expect("GET", INVENTORY, 200)["assets"] == []
+    sources = {}
+    for name in ("sentry4", "sentry3", "other"):
+        item = hub.expect("POST", READERS, 201, {
+            "adapter": "snmp-sentry", "name": name, "host": socket.gethostbyname(name), "port": 1161,
+            "credential": {"community": COMMUNITY}, "options": {},
+        })
+        sources[name] = item["asset_id"]
+        path = f"{READERS}/{item['id']}"
+        if name == "other":
+            assert hub.expect("POST", path + "/discover", 502) == {"detail": "unsupported"}
+            continue
+        generation = name[-1]
+        provenance = f"Sentry{generation}-MIB"
+        found = hub.expect("POST", path + "/discover", 200)
+        assert found["provenance"] == provenance
+        assert found["identities"] == [f"SYNTH-S{generation}-0001", f"SYNTH-S{generation}-0002"]
+        enabled = hub.expect("POST", path + "/enable", 200, {"identity": found["identities"][0]},
+                             **{"If-Match": '"reader-1"'})
+        assert (enabled["created"], enabled["missing"], enabled["skipped"]) == (10, 0, 0), enabled
+
+    deadline = time.monotonic() + 60
+    while True:
+        power = hub.expect("GET", "/api/v1/power", 200)["pdus"]
+        observed = {item["asset"]["name"]: item for item in power}
+        if all((observed[name]["observation"] or {}).get("quality") == "fresh" for name in ("sentry4", "sentry3")):
+            break
+        assert time.monotonic() < deadline, power
+        time.sleep(0.2)
+    selected = None
+    for name in ("sentry4", "sentry3"):
+        item = observed[name]
+        assert item["observation"]["provenance"] == f"Sentry{name[-1]}-MIB"
+        assert item["observation"]["identity"] == "verified"
+        outlets = {outlet["label"]: outlet for bank in item["banks"] for outlet in bank["outlets"]}
+        assert len(outlets) == 8
+        assert [outlets[f"AA{number}"]["energized"]["value"] for number in (1, 2, 3)] == [True, False, None]
+        if name == "sentry4":
+            selected = outlets["AA1"]["id"]
+    assert selected is not None
+    assert observed["other"]["banks"] == [] and observed["other"]["observation"] is None
+
+    def write(path: str, body: object) -> Any:
+        revision = hub.expect("GET", INVENTORY, 200)["revision"]
+        return hub.expect("POST", INVENTORY + path, 201, body, **{"If-Match": f'"inventory-{revision}"'})
+
+    node = write("/assets", {"kind": "node", "name": "Synthetic node"})["id"]
+    psu = write(f"/assets/{node}/components", {"kind": "psu", "label": "PSU 1"})["id"]
+    link = write("/links", {
+        "kind": "power_feed", "a": {"asset_id": sources["sentry4"], "component_id": selected},
+        "b": {"asset_id": node, "component_id": psu}, "confirmed": True, "evidence_note": "Synthetic verified feed",
+    })["id"]
+    node_view = hub.expect("GET", f"/api/v1/nodes/{node}", 200)["node"]
+    assigned, = [outlet for item in node_view["pdus"] for bank in item["banks"] for outlet in bank["outlets"]]
+    assert (assigned["id"], assigned["link"]["id"], assigned["energized"]["value"]) == (selected, link, True)
+    print(json.dumps({"sentry4": "fresh", "sentry3": "fresh", "other": "unsupported", "linked_outlet": "energized"}))
+
+
 def main() -> None:
     hub = Hub()
     hub.sign_in()
     if sys.argv[1] == "first":
         first(hub)
+    elif sys.argv[1] == "pdu":
+        pdu(hub)
     else:
         restart(hub, sys.argv[2])
 

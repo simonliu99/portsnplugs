@@ -10,4 +10,6 @@ The generic site (`generic/site.json`) is the empty default for new installs and
 
 The NUT device file (`nut/synthetic.dev`) gives Debian's `dummy-ups` driver invented values for the readers Docker case: serial `SYNTH-NUT-0001`, status `OL`, 87% charge, 31% load and 2,400 seconds of runtime. The reader maps the `ups.status` tokens `OL` (on line), `OB` (on battery) and `OFF` (offline) from the status list in NUT's `docs/new-drivers.txt`. The hub's NUT simulator (`hub/tests/sim/nut.py`) serves the same variable names with serial `SYNTH-UPS-0001`.
 
+The [synthetic SNMP walks](snmp/README.md) exercise Sentry3 and Sentry4 outlet discovery, generation selection, and an unsupported agent. They record the published MIB assignments used by the reader.
+
 The [compatibility fixtures](compat/README.md) preserve older SQLite schemas for upgrade and recovery tests.
