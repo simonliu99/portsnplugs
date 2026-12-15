@@ -44,13 +44,14 @@ docker run --rm --pull never --network none --entrypoint cat "$image" /etc/apt/s
 cmp "$artifact/snapshot.sources" deploy/debian/snapshot.sources ||
     fail 'staged image snapshot.sources differs from deploy/debian'
 read -r -a names <<< "$(cut -d= -f1 deploy/debian/packages | tr '\n' ' ')"
+# Each helper takes optional run options and then the image, so the entrypoint precedes them.
 installed() {
-    docker run --rm --pull never --network none "$@" --entrypoint dpkg-query \
+    docker run --rm --pull never --network none --entrypoint dpkg-query "$@" \
         --show --showformat '${Package}=${Version}\n' "${names[@]}" | sort
 }
 read -r -a pins <<< "$(grep -E -o '^[A-Za-z0-9][A-Za-z0-9._-]*==[^ ]+' hub/requirements.lock | tr '\n' ' ')"
 wheels() {
-    docker run --rm --pull never --network none "$@" --entrypoint python -- -c '
+    docker run --rm --pull never --network none --entrypoint python "$@" -c '
 import sys
 from importlib.metadata import version
 
