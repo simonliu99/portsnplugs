@@ -14,13 +14,24 @@ type Configuration = { sources: ReaderSource[]; assets: InventoryAsset[] };
 type Dialog =
   | { action: 'create'; opener: HTMLButtonElement }
   | { action: 'edit' | 'delete'; opener: HTMLButtonElement; source: ReaderSource }
+  | { action: 'pin'; opener: HTMLButtonElement; source: ReaderSource; fingerprint: string }
   | { action: 'enable'; opener: HTMLButtonElement; source: ReaderSource; identities: string[]; provenance: string };
 
 type Adapter = Schema['SourceCreate']['adapter'];
 const readerTypes = {
   nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493 },
   'snmp-sentry': { title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161 },
+  bmc: { title: 'Node BMC over Redfish', asset: 'node', kind: 'node', port: 443 },
 } as const;
+
+function adapterType(value: unknown): Adapter {
+  if (value === 'snmp-sentry' || value === 'bmc') return value;
+  return 'nut';
+}
+
+function redfishPin(source?: ReaderSource) {
+  return source && 'protocol' in source.options ? source.options.redfish_sha256 : undefined;
+}
 
 function target(source: ReaderSource) {
   const host = source.host.includes(':') ? '[' + source.host + ']' : source.host;
@@ -29,7 +40,7 @@ function target(source: ReaderSource) {
 
 function SettingsFields({ source, availableAssets }: { source?: ReaderSource; availableAssets: InventoryAsset[] }) {
   const [existing, setExisting] = useState(false);
-  const [adapter, setAdapter] = useState<Adapter>(source?.adapter === 'snmp-sentry' ? 'snmp-sentry' : 'nut');
+  const [adapter, setAdapter] = useState<Adapter>(adapterType(source?.adapter));
   const [clear, setClear] = useState(false);
   const type = readerTypes[adapter];
   const matching = availableAssets.filter((asset) => asset.kind === type.kind);
@@ -40,11 +51,13 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
         <>
           <Field as="select" label="Reader type" name="adapter" value={adapter}
             onChange={(event) => {
-              setAdapter(event.target.value === 'snmp-sentry' ? 'snmp-sentry' : 'nut');
+              setAdapter(adapterType(event.target.value));
               setExisting(false);
+              setClear(false);
             }}>
             <option value="nut">{readerTypes.nut.title}</option>
             <option value="snmp-sentry">{readerTypes['snmp-sentry'].title}</option>
+            <option value="bmc">{readerTypes.bmc.title}</option>
           </Field>
           <Field as="select" label="Inventory asset" value={existing ? 'existing' : 'new'}
             onChange={(event) => setExisting(event.target.value === 'existing')}>
@@ -63,13 +76,14 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
       )}
       <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
         <Field label="IP address" name="host" defaultValue={source?.host} maxLength={64} spellCheck={false} required mono />
-        <Field key={adapter} label="Port" name="port" defaultValue={source?.port ?? type.port}
+        <Field key={adapter} label={adapter === 'bmc' ? 'HTTPS port' : 'Port'} name="port"
+          defaultValue={source?.port ?? type.port}
           type="number" min={1} max={65535} required />
       </div>
       {adapter === 'nut' ? (
         <Field label="NUT UPS name" name="ups_name" defaultValue={ups}
           pattern="[A-Za-z0-9._\x2d]{1,64}" maxLength={64} spellCheck={false} required mono />
-      ) : (
+      ) : adapter === 'snmp-sentry' ? (
         <>
           <Field label="SNMP community" name="community" type="password" maxLength={64} autoComplete="new-password"
             spellCheck={false} disabled={clear} />
@@ -78,6 +92,25 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
               <input type="checkbox" name="clear_credential" checked={clear}
                 onChange={(event) => setClear(event.target.checked)} />
               Clear the stored community
+            </label>
+          )}
+        </>
+      ) : (
+        <>
+          <Field label="Certificate SHA-256 fingerprint" name="redfish_sha256" defaultValue={redfishPin(source) ?? ''}
+            maxLength={95} spellCheck={false} mono />
+          <p className="text-sm text-muted-foreground">
+            Enter the fingerprint from the BMC console, or leave it blank and compare it when you discover the device.
+          </p>
+          <Field label="Redfish username" name="redfish_username" maxLength={128} autoComplete="off"
+            spellCheck={false} disabled={clear} />
+          <Field label="Redfish password" name="redfish_password" type="password" maxLength={128}
+            autoComplete="new-password" disabled={clear} />
+          {source?.redfish_credential_set && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="clear_credential" checked={clear}
+                onChange={(event) => setClear(event.target.checked)} />
+              Clear the stored Redfish credentials
             </label>
           )}
         </>
@@ -178,7 +211,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
   }
 
   async function enable(source: ReaderSource, opener: HTMLButtonElement) {
-    if (source.identity !== null) {
+    if (source.identity !== null && (source.adapter !== 'bmc' || redfishPin(source))) {
       await finishEnable(source);
       return;
     }
@@ -186,8 +219,12 @@ export function ReaderSources({ observations, refresh, onChanged }: {
     setError('');
     try {
       const discovered = await discoverReader(source, session.csrf_token);
-      if (discovered.revision !== source.revision || discovered.bound_identity !== null) {
+      if (discovered.revision !== source.revision || discovered.bound_identity !== source.identity) {
         throw new ReaderError(412, 'Reader source changed during discovery. Review the latest settings and try again.');
+      }
+      if (source.adapter === 'bmc' && discovered.presented_certificate_sha256) {
+        open({ action: 'pin', opener, source, fingerprint: discovered.presented_certificate_sha256 });
+        return;
       }
       if (!discovered.identities.length) throw new ReaderError(502, 'The device did not report an identity.');
       open({ action: 'enable', opener, source, identities: discovered.identities, provenance: discovered.provenance });
@@ -218,20 +255,36 @@ export function ReaderSources({ observations, refresh, onChanged }: {
       }
     } else if (dialog.action === 'delete') {
       void run(() => writeReader({ action: 'delete', source: dialog.source }, session.csrf_token));
+    } else if (dialog.action === 'pin') {
+      const options = { protocol: 'redfish' as const, redfish_sha256: dialog.fingerprint };
+      void run(() => writeReader({ action: 'edit', source: dialog.source, body: { options } }, session.csrf_token));
     } else {
-      const adapter = (dialog.action === 'edit' ? dialog.source.adapter : fields.get('adapter')) === 'snmp-sentry'
-        ? 'snmp-sentry' : 'nut';
+      const adapter = adapterType(dialog.action === 'edit' ? dialog.source.adapter : fields.get('adapter'));
       const community = String(fields.get('community') ?? '');
-      const credential = fields.has('clear_credential') ? null : (community ? { community } : undefined);
+      const username = String(fields.get('redfish_username') ?? '');
+      const password = String(fields.get('redfish_password') ?? '');
+      const clear = fields.has('clear_credential');
+      if (adapter === 'bmc' && !clear && Boolean(username) !== Boolean(password)) {
+        setError('Enter both the Redfish username and password.');
+        return;
+      }
       const settings: ReaderSettings = {
         host: String(fields.get('host')).trim(),
         port: Number(fields.get('port')),
-        options: adapter === 'nut' ? { ups_name: String(fields.get('ups_name')).trim() } : {},
-        ...(adapter === 'snmp-sentry' && credential !== undefined ? { credential } : {}),
+        options: {},
         interval_seconds: Number(fields.get('interval')),
         timeout_seconds: Number(fields.get('timeout')),
         freshness_seconds: Number(fields.get('freshness')),
       };
+      if (adapter === 'nut') {
+        settings.options = { ups_name: String(fields.get('ups_name')).trim() };
+      } else if (adapter === 'bmc') {
+        settings.options = { protocol: 'redfish', redfish_sha256: String(fields.get('redfish_sha256')).trim() || null };
+        if (clear) settings.credential = null;
+        else if (username && password) settings.credential = { redfish: { username, password } };
+      } else if (clear || community) {
+        settings.credential = clear ? null : { community };
+      }
       if (dialog.action === 'edit') {
         void run(() => writeReader({ action: 'edit', source: dialog.source, body: settings }, session.csrf_token));
       } else {
@@ -252,7 +305,8 @@ export function ReaderSources({ observations, refresh, onChanged }: {
   const observationById = new Map(observations.map((observation) => [observation.id, observation]));
   const blocked = loading || busy || !!loadError;
   const title = dialog && {
-    create: 'Add reader source', edit: 'Edit reader source', enable: 'Confirm device identity', delete: 'Delete reader source',
+    create: 'Add reader source', edit: 'Edit reader source', enable: 'Confirm device identity',
+    pin: 'Verify the Redfish certificate', delete: 'Delete reader source',
   }[dialog.action];
 
   function toggleSource(event: MouseEvent<HTMLButtonElement>, source: ReaderSource) {
@@ -286,13 +340,14 @@ export function ReaderSources({ observations, refresh, onChanged }: {
               const asset = assetById.get(source.asset_id);
               const observation = observationById.get(source.id);
               const pdu = source.adapter === 'snmp-sentry';
+              const bmc = source.adapter === 'bmc';
               const discovery = discoveries[source.id];
               return (
                 <DataTable.Row key={source.id}>
                   <DataTable.Cell>
                     <strong>{asset?.name ?? source.asset_id}</strong>
                     <div className="link-proof">
-                      {pdu ? readerTypes['snmp-sentry'].title : readerTypes.nut.title} · {target(source)}
+                      {readerTypes[adapterType(source.adapter)].title} · {target(source)}
                       {'ups_name' in source.options && <> · {source.options.ups_name}</>}
                     </div>
                   </DataTable.Cell>
@@ -300,11 +355,17 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                     {source.enabled ? 'Enabled' : 'Disabled'}
                     {source.restore_inhibited && <div className="link-proof">Needs re-enable after restore</div>}
                     {pdu && <div className="link-proof">{source.credential_set ? 'Community set' : 'Community needed'}</div>}
+                    {bmc && (
+                      <div className="link-proof">
+                        {source.redfish_credential_set ? 'Credentials set' : 'Credentials needed'}
+                        {' · '}{redfishPin(source) ? 'Certificate pin set' : 'Certificate unconfirmed'}
+                      </div>
+                    )}
                   </DataTable.Cell>
                   <DataTable.Cell>{source.identity ?? 'Unconfirmed'}</DataTable.Cell>
                   <DataTable.Cell>
                     {observation?.quality ?? 'Unknown'}
-                    {pdu && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
+                    {(pdu || bmc) && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
                     {discovery && (
                       <div className="link-proof">
                         {discovery.created} added · {discovery.adopted} adopted · {discovery.missing} missing
@@ -317,7 +378,9 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                       <Button size="sm" variant="outline" disabled={blocked}
                         onClick={(event) => open({ action: 'edit', opener: event.currentTarget, source })}>Edit</Button>
                       <Button size="sm" variant="outline" disabled={blocked || (!source.enabled && !!asset?.retired_at)}
-                        onClick={(event) => toggleSource(event, source)}>{source.enabled ? 'Disable' : 'Enable'}</Button>
+                        onClick={(event) => toggleSource(event, source)}>
+                        {source.enabled ? 'Disable' : bmc && (!source.identity || !redfishPin(source)) ? 'Discover' : 'Enable'}
+                      </Button>
                       <Button size="sm" variant="outline" disabled={blocked}
                         onClick={(event) => open({ action: 'delete', opener: event.currentTarget, source })}>Delete</Button>
                     </div>
@@ -348,10 +411,20 @@ export function ReaderSources({ observations, refresh, onChanged }: {
               <SettingsFields source={dialog.action === 'edit' ? dialog.source : undefined}
                 availableAssets={availableAssets} />
             )}
+            {dialog.action === 'pin' && (
+              <>
+                <p>Compare the fingerprint with the SHA-256 leaf fingerprint from the BMC console or host local access.</p>
+                <code className="wrap-anywhere">{dialog.fingerprint}</code>
+                <p>Save only if the fingerprints match. Then select Discover again to verify the system identity.</p>
+              </>
+            )}
             {dialog.action === 'enable' && (
               <>
-                <p>Compare the identity reported by {target(dialog.source)} with the serial number on the device.</p>
-                {dialog.source.adapter === 'snmp-sentry' && <p>{dialog.provenance}</p>}
+                <p>
+                  Compare the identity reported by {target(dialog.source)} with
+                  {dialog.source.adapter === 'bmc' ? ' the system UUID at the BMC console.' : ' the serial number on the device.'}
+                </p>
+                {dialog.source.adapter !== 'nut' && <p>{dialog.provenance}</p>}
                 <Field as="select" label="Device identity" name="identity"
                   defaultValue={dialog.identities.length === 1 ? dialog.identities[0] : ''} required>
                   {dialog.identities.length > 1 && <option value="" disabled>Select a serial number</option>}

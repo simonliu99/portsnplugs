@@ -12,4 +12,6 @@ The NUT device file (`nut/synthetic.dev`) gives Debian's `dummy-ups` driver inve
 
 The [synthetic SNMP walks](snmp/README.md) exercise Sentry3 and Sentry4 outlet discovery, generation selection, and an unsupported agent. They record the published MIB assignments used by the reader.
 
+The synthetic Redfish peer in `hub/tests/sim/redfish.py` generates leaf certificates for test listeners and serves an invented service root, Systems collection and ComputerSystem. Its traces record read-only requests and certificate changes without storing authorization headers in packaged test logs.
+
 The [compatibility fixtures](compat/README.md) preserve older SQLite schemas for upgrade and recovery tests.

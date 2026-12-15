@@ -10,6 +10,8 @@ type FixtureInfo = {
   control: string;
   nutPort: number | null;
   snmpPort: number | null;
+  bmcPort: number | null;
+  bmcFingerprint: string | null;
   accounts: { viewer: Credentials; editor?: Credentials; otherEditor?: Credentials };
   exportFile: string | null;
 };
@@ -17,13 +19,17 @@ type FixtureInfo = {
 type FixtureServer = FixtureInfo & {
   restart: () => Promise<void>;
   setNutIdentity: (matches: boolean) => Promise<void>;
+  pollBmcCase: (state: 'poll' | 'bmc-mismatch' | 'bmc-timeout' | 'bmc-uncertain' | 'ups-mismatch' | 'ups-timeout') => Promise<void>;
 };
 
-export const test = base.extend<{ seeded: boolean; live: boolean; webExport: boolean; fixtureServer: FixtureServer }>({
+export const test = base.extend<{
+  seeded: boolean; live: boolean; webExport: boolean; manualBmc: boolean; fixtureServer: FixtureServer;
+}>({
   seeded: [true, { option: true }],
   live: [false, { option: true }],
   webExport: [false, { option: true }],
-  fixtureServer: async ({ seeded, live, webExport }, use) => {
+  manualBmc: [false, { option: true }],
+  fixtureServer: async ({ seeded, live, webExport, manualBmc }, use) => {
     const run = process.env.PORTSNPLUGS_BROWSER_RUN;
     const python = process.env.PORTSNPLUGS_BROWSER_PYTHON;
     if (!run || !python) throw new Error('Run the browser suite through hub.tests.browser');
@@ -33,6 +39,7 @@ export const test = base.extend<{ seeded: boolean; live: boolean; webExport: boo
     await mkdir(caseHome);
     const args = ['-m', 'hub.tests.browser', '--serve', directory, profile];
     if (webExport) args.push('--web-export');
+    if (manualBmc) args.push('--manual-bmc');
     const child = spawn(python, args, {
       cwd: resolve(import.meta.dirname, '../..'),
       env: { ...process.env, HOME: caseHome },
@@ -69,6 +76,7 @@ export const test = base.extend<{ seeded: boolean; live: boolean; webExport: boo
         ...info,
         restart: () => command('restart'),
         setNutIdentity: (matches) => command(matches ? 'restore-identity' : 'mismatch'),
+        pollBmcCase: command,
       });
     } finally {
       child.stdin.end();

@@ -38,6 +38,7 @@ export function SourceDetails({ source }: { source: Schema['SourceState'] | null
       <p>
         <strong>{source.quality}</strong> · {source.mode.replaceAll('_', ' ')}
         {source.provenance && <> · {source.provenance}</>}
+        {source.identity === 'mismatch' && source.quality !== 'mismatch' && <> · <strong>Identity mismatch</strong></>}
       </p>
       <p>Sample {timestamp(source.sample_at)} · Collected {timestamp(source.collected_at)}</p>
       <p>Last attempt {timestamp(source.last_attempt_at)}</p>

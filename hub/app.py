@@ -22,7 +22,7 @@ from hub.auth.store import Store
 from hub.db import connect, open_site, transaction
 from hub.demo import FixtureVolume, fixture_open
 from hub.live import LiveVolume, ReadSource, load_site, reconcile
-from hub.models import utc_now
+from hub.models import SourceKind, utc_now
 from hub.readers import store as reader_store
 from hub.readers.device import Reader
 from hub.readers.egress import Policy, production_policy
@@ -31,6 +31,14 @@ from hub.readers.refresh import Clock, Refresh, live_plan
 from hub.readiness import Readiness
 
 STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+
+def _reader_kind(adapter: str) -> SourceKind:
+    if adapter == "bmc":
+        return "bmc"
+    kind = reader_store.ADAPTER_KINDS[adapter]
+    assert kind != "node"
+    return kind
 
 
 def create_app(
@@ -78,7 +86,7 @@ def create_app(
                 ),
                 *(
                     ReadSource(
-                        row["id"], row["asset_id"], row["object_id"], reader_store.ADAPTER_KINDS[row["adapter"]],
+                        row["id"], row["asset_id"], row["object_id"], _reader_kind(row["adapter"]),
                         "live", "reader", row["freshness_seconds"],
                     )
                     for row in reader_store.bound_sources(conn)
