@@ -212,7 +212,8 @@ To replace a database in place, use the original project. Stop every process tha
 (
 set -eu
 serving_compose stop hub
-test -z "$(serving_compose ps -q --status running hub)"
+RUNNING_CONTAINER=$(serving_compose ps -q --status running hub)
+test -z "$RUNNING_CONTAINER"
 export PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/manual
 backup_compose run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json backup --directory /backups
 export PORTSNPLUGS_RESTORE_FILE=/srv/portsnplugs-backups/manual/portsnplugs-selected.db
