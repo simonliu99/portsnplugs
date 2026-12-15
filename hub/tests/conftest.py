@@ -6,9 +6,10 @@ import pytest
 
 from hub.auth.setup import CODE
 from hub.tests.readers import nut_servers, readers, simulator_log
+from hub.tests.sentry import snmp_records, snmp_server
 
 # Reader source fixtures, shared by the reader, backup, export and live cases.
-__all__ = ["nut_servers", "readers", "simulator_log"]
+__all__ = ["nut_servers", "readers", "simulator_log", "snmp_records", "snmp_server"]
 REDACTED = "[redacted]"
 
 

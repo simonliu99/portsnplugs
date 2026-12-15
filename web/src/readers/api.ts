@@ -2,7 +2,7 @@ import type { Schema } from '../api';
 
 export type ReaderSource = Schema['ReaderSourceView'];
 export type ReaderSettings = Pick<Schema['SourceCreate'],
-  'host' | 'port' | 'options' | 'interval_seconds' | 'timeout_seconds' | 'freshness_seconds'>;
+  'host' | 'port' | 'options' | 'interval_seconds' | 'timeout_seconds' | 'freshness_seconds' | 'credential'>;
 
 const readerPath = '/api/v1/reader-sources';
 
@@ -13,10 +13,12 @@ const details: Record<string, string> = {
   asset_unavailable: 'The asset is no longer active.',
   auth_failed: 'The device refused access to its readings.',
   clock_uncertain: 'The device reported an uncertain reading time.',
+  credential_missing: 'Set an SNMP community before enabling this reader.',
+  duplicate_label: 'Rename or retire the duplicate outlet labels, then enable the reader again.',
   identity_in_use: 'Another reader source is bound to this device identity.',
   identity_mismatch: 'The device did not report the expected identity.',
   identity_unconfirmed: 'Discover and confirm the device identity before enabling this reader.',
-  invalid_reply: 'The device returned an invalid reply. Check the UPS name.',
+  invalid_reply: 'The device returned an invalid reply.',
   not_enabled: 'This reader is already disabled.',
   read_in_flight: 'A read is already in progress for this source. Try again when it finishes.',
   reader_error: 'The device read failed.',
@@ -27,6 +29,7 @@ const details: Record<string, string> = {
   timeout: 'The device did not respond before the read timed out.',
   too_large: 'The device reply exceeded the reader limit.',
   unavailable: 'The device is unavailable. Check its address and port.',
+  unsupported: 'This device did not report either supported Sentry MIB.',
 };
 
 const statuses: Record<number, string> = {
@@ -108,4 +111,5 @@ export async function writeReader(mutation: ReaderMutation, csrf: string) {
   if (body) headers.set('Content-Type', 'application/json');
   const response = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
   await requireOk(response, 'Could not save the reader source.');
+  return mutation.action === 'enable' ? await response.json() as Schema['EnableResult'] : null;
 }

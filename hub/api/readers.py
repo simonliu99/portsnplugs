@@ -53,6 +53,10 @@ class EnableResult(BaseModel):
     revision: int
     generation: int
     identity: str
+    created: int
+    adopted: int
+    missing: int
+    skipped: int
 
 
 def etag(revision: int) -> str:
@@ -142,7 +146,7 @@ def reader_router(
             revision = expected_revision(request) if enable else None
             return store.load_probe(context, source_id, revision=revision, identity=identity, enable=enable)
 
-    def commit(request: Request, probe: store.Probe, found: Found) -> int:
+    def commit(request: Request, probe: store.Probe, found: Found) -> tuple[int, write.Discovery]:
         # The session, CSRF token and role are verified again: a session can end during the read.
         with opened(request, write_lock=True) as context:
             return store.enable(context, probe, found)
@@ -189,7 +193,7 @@ def reader_router(
             probe = await run_in_threadpool(check, request, source_id, identity, enable=True)
             async with claimed(source_id):
                 found = await read_device(probe, probe.identity)
-                generation = await run_in_threadpool(commit, request, probe, found)
+                generation, discovery = await run_in_threadpool(commit, request, probe, found)
         except HTTPException as exc:
             logger.info("Reader source %s enable: %s", source_id, exc.status_code)
             raise
@@ -197,7 +201,8 @@ def reader_router(
         response.headers["ETag"] = etag(probe.revision)
         return EnableResult(
             id=source_id, asset_id=probe.asset_id, revision=probe.revision, generation=generation,
-            identity=probe.identity,
+            identity=probe.identity, created=len(discovery.created), adopted=len(discovery.adopted),
+            missing=discovery.missing, skipped=found.skipped,
         )
 
     return router
