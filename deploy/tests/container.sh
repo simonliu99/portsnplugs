@@ -9,14 +9,15 @@ case_name=${4:-}
 generic_site=/app/fixtures/generic/site.json
 
 if [[ -z "$case_name" ]]; then
-    for case_name in start tls address mode setup; do
+    for case_name in start tls address mode setup readiness; do
         "$0" "$image" "$run" "$base_project" "$case_name"
     done
-    echo '5 cases passed: generic HTTPS start, sign-in and inventory export, verified and mounted certificates, address modes, packaged site mode, web setup'
+    echo '6 cases passed: generic HTTPS start, sign-in and inventory export, verified and mounted certificates, address modes, packaged site mode, web setup, active-volume readiness'
     exit
 fi
 [[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
-   "$case_name" == setup ]] || { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
+   "$case_name" == setup || "$case_name" == readiness ]] ||
+    { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
 
 source deploy/tests/support.sh
 configure_test container "$image" "$run/container-$case_name" "$base_project-container-$case_name"
@@ -415,6 +416,76 @@ PY
     # Bash 3.2 does not apply set -e to a false (( )) or [[ ]], so each check exits explicitly.
     (( failed == 0 )) || exit 1
     result='1 case passed: web setup with the newest log code, rotation, retry after a failure, closed after setup, redacted failure paths'
+elif [[ "$case_name" == readiness ]]; then
+    launcher=(python -m hub.serve ready)
+    docker image inspect --format '{{json .Config.Healthcheck}}' "$image" | python3 -c '
+import json
+import sys
+
+health = json.load(sys.stdin)
+expected = {
+    "Test": ["CMD", *sys.argv[1:]],
+    "Interval": 5_000_000_000,
+    "Timeout": 3_000_000_000,
+    "StartPeriod": 20_000_000_000,
+    "Retries": 5,
+}
+assert {key: health.get(key) for key in expected} == expected, health
+print("staged health check: expected launcher, interval, timeout, start period and retries")
+' "${launcher[@]}"
+    start_hub
+    hub_instance() {
+        local id
+        id=$("${compose[@]}" ps --quiet hub)
+        docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' "$id"
+    }
+    instance=$(hub_instance)
+    [[ "$(docker inspect --format '{{.State.Health.Status}}' "${instance%% *}")" == healthy ]] ||
+        { echo 'readiness: expected a healthy fresh container' >&2; exit 1; }
+    authority=${PORTSNPLUGS_ORIGIN#https://}
+
+    expect_readiness() {
+        local phase=$1 status=$2 state=$3 expected_exit=$4 actual rc=0
+        local launcher_log="$artifact/launcher-$phase.log"
+        actual=$("${probe[@]}" response "$PORTSNPLUGS_PORT" GET /readyz "Host=$authority")
+        [[ "$actual" == "$status {\"status\":\"$state\"}" ]] ||
+            { printf 'readiness: expected HTTP %s (%s), got %s\n' "$status" "$state" "$actual" >&2; return 1; }
+        "${compose[@]}" exec -T hub "${launcher[@]}" > "$launcher_log" 2>&1 || rc=$?
+        [[ "$rc" == "$expected_exit" ]] ||
+            { printf 'readiness: expected launcher exit %s for HTTP %s, got %s\n' "$expected_exit" "$status" "$rc" >&2; return 1; }
+        if [[ "$status" == 503 ]]; then
+            [[ "$(cat "$launcher_log")" == 'Readiness failed with HTTP 503' ]] ||
+                { echo 'readiness: the launcher failed before observing HTTP 503' >&2; return 1; }
+        fi
+        [[ "$(hub_instance)" == "$instance" ]] || { echo 'readiness: the hub restarted' >&2; return 1; }
+        printf 'readiness: HTTP %s (%s), launcher exit %s, same container start\n' "$status" "$state" "$rc"
+    }
+
+    change_schema() {
+        "${compose[@]}" exec -T hub python - "$1" <<'PY'
+import sys
+from contextlib import closing
+from pathlib import Path
+
+from hub.db import MIGRATIONS, connect
+
+database = Path("/data/inventory.db")
+current = len(MIGRATIONS)
+before, after = (current, 0) if sys.argv[1] == "invalidate" else (0, current)
+with closing(connect(database)) as conn:
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == before
+    conn.execute(f"PRAGMA user_version = {after}")
+with closing(connect(database, read_only=True)) as conn:
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == after
+PY
+    }
+
+    expect_readiness boot 200 ready 0
+    change_schema invalidate
+    expect_readiness invalidated 503 unavailable 1
+    change_schema repair
+    expect_readiness repaired 200 ready 0
+    result='1 case passed: staged HTTPS readiness and launcher fail on volume invalidation and recover without restart'
 else
     # A11: a restrictive source mode for the generic site still yields a readable 0644 file.
     revision=$(git rev-parse HEAD)
