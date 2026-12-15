@@ -151,5 +151,5 @@ async def document_error(request: Request, error: HTTPException) -> Response:
         response = HTMLResponse(_NOT_FOUND, status_code=404)
     else:
         response = await http_exception_handler(request, error)
-    response.headers["Cache-Control"] = "no-store"
+    response.headers.add_vary_header("Accept")
     return response
