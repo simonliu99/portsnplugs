@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from hub.tests.sim.snmp import Gauge, OID, Walk
+from hub.tests.sim.snmp import OID, Gauge, Walk
 
 # Numeric assignments from RFCs 2863, 4188 and 4363, independent of the reader.
 IF_TYPE = (1, 3, 6, 1, 2, 1, 2, 2, 1, 3)

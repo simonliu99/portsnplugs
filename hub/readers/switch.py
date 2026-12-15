@@ -80,7 +80,7 @@ def learned_macs(
 
 
 async def membership(client: snmp.Client, bridge: dict[int, int]) -> dict[int, set[int]]:
-    prefix = CURRENT_VLAN
+    prefix: OID = CURRENT_VLAN
     rows = await client.walk(prefix, VLAN_LIMIT)
     if not rows:
         prefix = STATIC_VLAN
