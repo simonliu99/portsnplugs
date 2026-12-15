@@ -1,22 +1,28 @@
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from secrets import token_hex
+from sqlite3 import Connection
 from threading import Event
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from hub import backup as recovery
 from hub.app import create_app
 from hub.auth import store
 from hub.auth.http import BOOTSTRAP_COOKIE, BOOTSTRAP_SECONDS, SESSION_COOKIE, canonical_origin
 from hub.db import connect
-from hub.demo import fixture_initialize
+from hub.demo import fixture_initialize, fixture_open
 from hub.readers.fixture import packaged_settings
 from hub.tests.support import (
     INVENTORY,
     ORIGIN,
+    Account,
     TestClock,
     cli,
     fixture_client,
@@ -26,6 +32,46 @@ from hub.tests.support import (
     seeded,
     write_headers,
 )
+
+DEVICE_COOKIE_NAME = "__Host-pp-device"
+
+
+def sign_in(client: TestClient, username: str, password: str, device: str | None = None) -> httpx.Response:
+    """Sign in from a browser holding no cookie but, when given, the device cookie."""
+    origin = str(client.base_url).rstrip("/")
+    client.cookies.clear()
+    csrf = client.get("/auth/bootstrap").json()["csrf_token"]
+    if device is not None:
+        client.cookies.set(DEVICE_COOKIE_NAME, device, domain=client.base_url.host, path="/")
+    response: httpx.Response = client.post(
+        "/auth/login", headers={"Origin": origin, "X-CSRF-Token": csrf},
+        json={"username": username, "password": password},
+    )
+    return response
+
+
+def effective_count(conn: Connection, bucket: str, now: datetime) -> int:
+    row = conn.execute("SELECT window_start, count FROM login_attempts WHERE bucket = ?", (bucket,)).fetchone()
+    if row is None or int(now.timestamp()) >= row["window_start"] + 60:
+        return 0
+    return int(row["count"])
+
+
+def cookie_lane(
+    client: TestClient, database: Path, now: datetime, account: Account, device: str | None,
+) -> str:
+    """Name the bucket one correct sign-in spends: its effective counts in the request's window."""
+    with closing(connect(database)) as conn:
+        account_id = conn.execute("SELECT id FROM accounts WHERE username = ?", (account.username,)).fetchone()[0]
+        buckets = (account_id, f"known:{account_id}")
+        before = [effective_count(conn, bucket, now) for bucket in buckets]
+    response = sign_in(client, account.username, account.password, device)
+    if response.status_code != 200:
+        return f"status {response.status_code}"
+    with closing(connect(database)) as conn:
+        after = [effective_count(conn, bucket, now) for bucket in buckets]
+    delta = (after[0] - before[0], after[1] - before[1])
+    return {(1, 0): "ordinary", (0, 1): "known", (0, 0): "neither"}.get(delta, "both")
 
 
 def test_exact_origin() -> None:
@@ -70,6 +116,7 @@ def test_every_api_read_requires_session(
         "/api/v1/reader-sources",
     } <= mounted
     account = provision(database)
+    editor = provision(database, "editor")
     paths = {path.replace("{node_id}", node_id) for path in mounted}
     with TestClient(app, base_url=origin) as client:
         assert client.get("/readyz").json() == {"status": "ready"}
@@ -81,8 +128,12 @@ def test_every_api_read_requires_session(
         if origin.startswith("https:"):
             login(client, account)
             assert {path: client.get(path).status_code for path in paths} == (
-                dict.fromkeys(paths, 200) | {"/api/v1/audit": 403, "/api/v1/reader-sources": 403}
+                dict.fromkeys(paths, 200)
+                | {"/api/v1/audit": 403, "/api/v1/reader-sources": 403, "/api/v1/inventory": 403}
             )
+            login(client, editor)
+            snapshot = client.get("/api/v1/inventory")
+            assert snapshot.status_code == 200 and snapshot.headers["etag"]
 
 
 def test_legacy_profile_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,7 +219,7 @@ def test_rate_limits_persist_and_share_unknown_bucket(tmp_path: Path, monkeypatc
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
     clock = TestClock()
-    known = [provision(database) for _ in range(8)]
+    known = provision(database)
     verifications = 0
 
     def deny(verifier: str, password: str) -> bool:
@@ -197,22 +248,253 @@ def test_rate_limits_persist_and_share_unknown_bucket(tmp_path: Path, monkeypatc
     with fixture_client(database, clock=clock) as client:
         csrf = client.get("/auth/bootstrap").json()["csrf_token"]
         assert attempt(client, unknowns[0], csrf) == 429
-        for account in known[:-1]:
-            assert [attempt(client, account.username, csrf) for _ in range(store.ACCOUNT_LIMIT)] == [401] * store.ACCOUNT_LIMIT
-        assert verifications == store.GLOBAL_LIMIT
-        assert attempt(client, known[-1].username, csrf) == 429
-        assert verifications == store.GLOBAL_LIMIT
+        attempts = [attempt(client, known.username, csrf) for _ in range(store.ACCOUNT_LIMIT + 1)]
+        assert attempts == [401] * store.ACCOUNT_LIMIT + [429]
+        assert verifications == 2 * store.ACCOUNT_LIMIT
         clock.advance(store.WINDOW_SECONDS)
-        assert attempt(client, known[-1].username, csrf) == 401
+        assert attempt(client, unknowns[0], csrf) == 401
+        assert attempt(client, known.username, csrf) == 401
     with closing(connect(database)) as conn:
+        account_id = conn.execute("SELECT id FROM accounts WHERE username = ?", (known.username,)).fetchone()[0]
         failures = list(conn.execute("SELECT * FROM audit_events WHERE action = 'login.failed'"))
-        assert len(failures) == store.GLOBAL_LIMIT + 4
+        assert len(failures) == 2 * (store.ACCOUNT_LIMIT + 2)
         assert {row["actor_kind"] for row in failures} == {"unauthenticated"}
         assert {row["actor_id"] for row in failures} == {None}
-        assert sum(row["subject_id"] == "unknown" for row in failures) == len(unknowns) + 1
-        assert sum(row["subject_id"] != "unknown" for row in failures) > 0
-        assert all(username not in repr([tuple(row) for row in failures]) for username in unknowns)
-        assert {row[0] for row in conn.execute("SELECT bucket FROM login_attempts")} >= {"unknown", "global"}
+        assert sum(row["subject_id"] == "unknown" for row in failures) == store.ACCOUNT_LIMIT + 2
+        assert sum(row["subject_id"] == account_id for row in failures) == store.ACCOUNT_LIMIT + 2
+        names = [*unknowns, known.username]
+        assert all(username not in repr([tuple(row) for row in failures]) for username in names)
+        assert {row[0] for row in conn.execute("SELECT bucket FROM login_attempts")} == {"unknown", account_id}
+
+
+def outcomes(database: Path, subject: str) -> list[str]:
+    with closing(connect(database)) as conn:
+        return [
+            row[0] for row in conn.execute(
+                "SELECT json_extract(after_json, '$.outcome') FROM audit_events"
+                " WHERE action = 'login.failed' AND subject_id = ? ORDER BY id",
+                (subject,),
+            )
+        ]
+
+
+def account_id(database: Path, username: str) -> str:
+    with closing(connect(database)) as conn:
+        return str(conn.execute("SELECT id FROM accounts WHERE username = ?", (username,)).fetchone()[0])
+
+
+def wrong(client: TestClient, username: str, count: int) -> list[int]:
+    """Send wrong passwords from a browser holding no device cookie."""
+    client.cookies.clear()
+    statuses = []
+    for _ in range(count):
+        csrf = client.get("/auth/bootstrap").json()["csrf_token"]
+        response = client.post(
+            "/auth/login", headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+            json={"username": username, "password": "wrong-" + token_hex(10)},
+        )
+        statuses.append(response.status_code)
+    return statuses
+
+
+def test_throttled_attempts_write_one_audit_event_per_bucket_per_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    clock = TestClock()
+    account = provision(database)
+    subject = account_id(database, account.username)
+    verifications = 0
+
+    def deny(verifier: str, password: str) -> bool:
+        nonlocal verifications
+        verifications += 1
+        return False
+
+    monkeypatch.setattr(store, "password_matches", deny)
+    LIMIT = store.ACCOUNT_LIMIT
+    with fixture_client(database, clock=clock) as client:
+        assert wrong(client, account.username, LIMIT + 20) == [401] * LIMIT + [429] * 20
+        assert verifications == LIMIT
+        assert wrong(client, "absent-" + token_hex(6), LIMIT + 3) == [401] * LIMIT + [429] * 3
+    assert outcomes(database, subject) == ["rejected"] * LIMIT + ["throttled"]
+    with fixture_client(database, clock=clock) as client:
+        assert wrong(client, account.username, 3) == [429] * 3
+    assert outcomes(database, subject) == ["rejected"] * LIMIT + ["throttled"]
+    assert outcomes(database, "unknown") == ["rejected"] * LIMIT + ["throttled"]
+    clock.advance(store.WINDOW_SECONDS)
+    with fixture_client(database, clock=clock) as client:
+        assert wrong(client, account.username, LIMIT + 4) == [401] * LIMIT + [429] * 4
+    assert outcomes(database, subject) == (["rejected"] * LIMIT + ["throttled"]) * 2
+    assert verifications == 3 * LIMIT
+
+
+def test_sign_in_survives_failures_on_every_other_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    clock = TestClock()
+    attacked = [provision(database) for _ in range(7)]
+    target = provision(database)
+    real = store.password_matches
+    monkeypatch.setattr(store, "password_matches", lambda h, p: p == target.password and real(h, p))
+    with fixture_client(database, clock=clock) as client:
+        names = [account.username for account in attacked] + ["absent-" + token_hex(6)]
+        assert [wrong(client, name, store.ACCOUNT_LIMIT) for name in names] == [[401] * store.ACCOUNT_LIMIT] * 8
+        assert sign_in(client, target.username, target.password).status_code == 200
+        assert [wrong(client, name, 1) for name in names] == [[429]] * 8
+
+
+def test_known_browser_signs_in_while_its_account_is_locked_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    clock = TestClock()
+    owner = provision(database, "editor")
+    real = store.password_matches
+    monkeypatch.setattr(store, "password_matches", lambda h, p: p == owner.password and real(h, p))
+    LIMIT = store.ACCOUNT_LIMIT
+    with fixture_client(database, clock=clock) as client:
+        first = sign_in(client, owner.username, owner.password)
+        assert first.status_code == 200
+        device = first.cookies.get("__Host-pp-device")
+        clock.advance(store.WINDOW_SECONDS)
+        for _ in range(3):
+            assert wrong(client, owner.username, LIMIT + 1) == [401] * LIMIT + [429]
+            assert sign_in(client, owner.username, owner.password).status_code == 429
+            response = sign_in(client, owner.username, owner.password, device)
+            assert response.status_code == 200
+            device = response.cookies.get("__Host-pp-device")
+            clock.advance(store.WINDOW_SECONDS)
+        # The known bucket holds five attempts of its own.
+        client.cookies.clear()
+        statuses = []
+        for _ in range(LIMIT):
+            csrf = client.get("/auth/bootstrap").json()["csrf_token"]
+            client.cookies.set("__Host-pp-device", device, domain=client.base_url.host, path="/")
+            statuses.append(client.post(
+                "/auth/login", headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+                json={"username": owner.username, "password": "wrong-" + token_hex(10)},
+            ).status_code)
+        assert statuses == [401] * LIMIT
+        assert sign_in(client, owner.username, owner.password, device).status_code == 429
+
+
+def set_cookie_attributes(response: httpx.Response, name: str) -> set[str]:
+    for header in response.headers.get_list("set-cookie"):
+        if header.startswith(f"{name}="):
+            return {part.strip() for part in header.split(";")[1:]}
+    return set()
+
+
+def test_device_cookie_is_bound_to_account_credential_and_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    clock = TestClock()
+    account = provision(database, "editor")
+    other = provision(database, "editor")
+    with fixture_client(database, clock=clock) as client:
+        response = sign_in(client, account.username, account.password)
+        assert response.status_code == 200
+        attributes = {item.lower() for item in set_cookie_attributes(response, "__Host-pp-device")}
+        assert {"secure", "httponly", "samesite=strict", "path=/", "max-age=7776000"} <= attributes
+        assert not any(item.startswith("domain") for item in attributes)
+        cookie = response.cookies["__Host-pp-device"]
+        expires, mac = cookie.split(".")
+        with closing(connect(database)) as conn:
+            stored = repr([
+                tuple(row) for (table,) in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
+                for row in conn.execute(f'SELECT * FROM "{table}"')
+            ])
+        assert mac not in stored and cookie not in stored
+
+        def lane(who: Account, value: str | None) -> str:
+            clock.advance(store.WINDOW_SECONDS)
+            return cookie_lane(client, database, clock(), who, value)
+
+        assert lane(account, cookie) == "known"
+        assert lane(account, None) == "ordinary"
+        assert lane(account, f"{expires}.{'0' * 64}") == "ordinary"
+        assert lane(other, cookie) == "ordinary"
+        # Kept at sign-out.
+        session = sign_in(client, account.username, account.password, cookie)
+        csrf = {"Origin": ORIGIN, "X-CSRF-Token": session.json()["csrf_token"]}
+        assert client.post("/auth/logout", headers=csrf).status_code == 204
+        assert client.cookies.get("__Host-pp-device") == session.cookies["__Host-pp-device"]
+        cookie = session.cookies["__Host-pp-device"]
+        expiry = int(cookie.split(".")[0])
+        clock.now = datetime.fromtimestamp(expiry - 1, UTC)
+        assert cookie_lane(client, database, clock(), account, cookie) == "known"
+        clock.now = datetime.fromtimestamp(expiry, UTC)
+        assert cookie_lane(client, database, clock(), account, cookie) == "ordinary"
+        clock.advance(store.WINDOW_SECONDS)
+        cookie = sign_in(client, account.username, account.password).cookies["__Host-pp-device"]
+        reset = Account(account.username, token_hex(24))
+        store.change_account(database, reset.username, "reset", "fixture-operator", clock(), password=reset.password)
+        assert cookie_lane(client, database, clock(), reset, cookie) == "ordinary"
+
+    # A disabled account has no known bucket: its cookie spends the ordinary one.
+    with fixture_client(database, clock=clock) as client:
+        clock.advance(store.WINDOW_SECONDS)
+        cookie = sign_in(client, other.username, other.password).cookies["__Host-pp-device"]
+        assert cli(database, "accounts", "disable", other.username, "--operator", "fixture-operator").returncode == 0
+        clock.advance(store.WINDOW_SECONDS)
+        assert wrong(client, other.username, store.ACCOUNT_LIMIT) == [401] * store.ACCOUNT_LIMIT
+        assert sign_in(client, other.username, other.password, cookie).status_code == 429
+
+    with closing(connect(database)) as conn:
+        conn.execute("DELETE FROM auth_restore_state")
+    with fixture_client(database, clock=clock) as client:
+        clock.advance(store.WINDOW_SECONDS)
+        third = provision(database)
+        assert sign_in(client, third.username, third.password).json() == {"detail": "Sign-in is unavailable"}
+
+
+def generation_of(database: Path) -> str | None:
+    with closing(connect(database)) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'auth_restore_state'").fetchone() is None:
+            return None
+        row = conn.execute("SELECT generation FROM auth_restore_state").fetchone()
+        return None if row is None else str(row[0])
+
+
+def test_known_browser_survives_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform != "linux":
+        monkeypatch.setattr(recovery, "require_local_directory", lambda _descriptor: None)
+    clock = TestClock()
+    volumes = {name: tmp_path / name for name in ("migrated", "restored", "backups")}
+    for folder in volumes.values():
+        folder.mkdir(mode=0o700)
+    migrated = volumes["migrated"] / "inventory.db"
+    fixture_initialize(migrated, "dual")
+    account = provision(migrated, "editor")
+    site = fixture_open(migrated, "dual").settings.site_id
+    artifact = recovery.backup(migrated, volumes["backups"], site, "demo:dual")
+    restored = volumes["restored"] / "inventory.db"
+    recovery.restore(restored, artifact, site, "demo:dual", "fixture-operator", clock())
+
+    results: dict[str, dict[str, object]] = {}
+    for name, database in (("migrated", migrated), ("restored", restored)):
+        with fixture_client(database, clock=clock) as client:
+            clock.advance(store.WINDOW_SECONDS)
+            device = sign_in(client, account.username, account.password).cookies.get(DEVICE_COOKIE_NAME)
+        before = generation_of(database)
+        with fixture_client(database, clock=clock) as client:
+            clock.advance(store.WINDOW_SECONDS)
+            after = generation_of(database)
+            print(name, "generation", before, after)
+            results[name] = {
+                "generation_kept_after_reopen": before is not None and after == before,
+                "reopen_cookie_lane": cookie_lane(client, database, clock(), account, device),
+                "cookieless_lane": cookie_lane(client, database, clock(), account, None),
+            }
+    expected = {"generation_kept_after_reopen": True, "reopen_cookie_lane": "known", "cookieless_lane": "ordinary"}
+    assert results == {"migrated": expected, "restored": expected}
 
 
 @pytest.mark.parametrize("action", ["disable", "role", "reset", "expiry"])

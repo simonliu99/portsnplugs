@@ -129,3 +129,4 @@ def cli(
         input=password + "\n" if password is not None else "",
         capture_output=True, text=True, timeout=30, check=False,
     )
+

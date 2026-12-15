@@ -124,6 +124,8 @@ def inventory_router(auth: AuthHTTP) -> APIRouter:
         response: Response, access: Annotated[ReadAccess | None, Depends(auth.api_read, scope="function")],
     ) -> InventorySnapshot:
         assert access is not None
+        if access.session.role != "editor":
+            raise HTTPException(403, "Editor access required")
         inventory = snapshot(access)
         response.headers["ETag"] = etag(inventory.revision)
         return inventory
