@@ -14,13 +14,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from hub.audit import write as audit
-from hub.auth.store import SESSION_SECONDS, Session, Store
+from hub.auth.store import DEVICE_SECONDS, SESSION_SECONDS, Session, Store
 from hub.db import connect, transaction
 from hub.demo import FixtureUnavailable
 from hub.models import Role, StrictModel
 
 SESSION_COOKIE = "__Host-pp-session"
 BOOTSTRAP_COOKIE = "__Host-pp-login"
+DEVICE_COOKIE = "__Host-pp-device"
 CSRF_HEADER = "x-csrf-token"
 BOOTSTRAP_SECONDS = 300
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -225,8 +226,10 @@ class AuthHTTP:
         def login(request: Request, response: Response, credentials: Credentials) -> SessionView:
             self.require_bootstrap_csrf(request)
             try:
+                cookies: dict[str, str] = request.state.browser_cookies
                 result = self.store.login(
                     credentials.username, credentials.password, self.session_token(request),
+                    cookies.get(DEVICE_COOKIE),
                 )
             except (FixtureUnavailable, sqlite3.Error) as exc:
                 raise HTTPException(503, "Sign-in is unavailable") from exc
@@ -236,6 +239,8 @@ class AuthHTTP:
                 raise HTTPException(401, "Invalid username or password")
             _set_cookie(response, SESSION_COOKIE, result.token, SESSION_SECONDS)
             _set_cookie(response, BOOTSTRAP_COOKIE, "", 0)
+            if result.device is not None:
+                _set_cookie(response, DEVICE_COOKIE, result.device, DEVICE_SECONDS)
             return SessionView.from_session(result.session)
 
         @router.get("/session")

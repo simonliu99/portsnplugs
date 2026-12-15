@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from hub.app import create_app
-from hub.auth.http import BOOTSTRAP_COOKIE, SESSION_COOKIE
+from hub.auth.http import BOOTSTRAP_COOKIE, DEVICE_COOKIE, SESSION_COOKIE
 from hub.demo import fixture_initialize
 from hub.tests.support import ORIGIN, login, provision
 
@@ -114,7 +114,7 @@ def test_security_headers_cover_response_paths(tmp_path: Path, static: Path) -> 
         assert_security(signed_in)
         assert signed_in.headers["cache-control"] == "no-store"
         assert [value.partition("=")[0] for value in signed_in.headers.get_list("set-cookie")] == [
-            SESSION_COOKIE, BOOTSTRAP_COOKIE,
+            SESSION_COOKIE, BOOTSTRAP_COOKIE, DEVICE_COOKIE,
         ]
 
 
