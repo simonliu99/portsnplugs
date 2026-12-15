@@ -147,8 +147,8 @@ def create_app(
     )
     app.state.setup = setup
     app.state.readiness = readiness
-    app.middleware("http")(auth.guard)
     app.add_middleware(BrowserSecurityHeaders)
+    app.middleware("http")(auth.guard)
     app.add_exception_handler(Exception, server_error)
     app.include_router(auth.router())
     app.include_router(setup_router(auth, setup))
