@@ -22,7 +22,7 @@ from hub.tests.readers import (
 )
 from hub.tests.sentry import poll
 from hub.tests.sim import switch_table as table
-from hub.tests.sim.snmp import ReplyRows, Request, Simulator, Walk
+from hub.tests.sim.snmp import FIXTURES, ReplyRows, Request, Simulator, Walk
 from hub.tests.support import INVENTORY, write_headers
 
 
@@ -380,21 +380,38 @@ def test_switch_peer_cannot_echo_community(readers: ReaderCase, snmp_server: Cal
     with readers.app() as client:
         security = readers.signed_in(client)
         source = add_switch(client, security, sim)
-        path = f"{READERS}/{source['id']}"
         assert enable(client, security, source["id"], 1, table.IDENTITY)["created"] == 1
         poll(readers)
         for url in (READERS, "/api/v1/sources", "/api/v1/networking", INVENTORY, "/api/v1/audit"):
             response = client.get(url)
             assert response.status_code == 200 and community not in response.text
-        assert client.post(path + "/disable", headers=security).status_code == 200
-        # Raw and rendered MACs can each contain a write-only community.
-        for collision in ("FAKE", "46:41:4b:45"):
-            sim.community = collision.encode("ascii")
-            updated = client.patch(path, headers={**security, "If-Match": f'"reader-{source["revision"]}"'},
-                                   json={"credential": {"community": collision}})
-            assert updated.status_code == 200 and collision not in updated.text
-            source["revision"] = updated.json()["revision"]
-            sim.walk[table.BRIDGE_ADDRESS] = b"FAKE\x00\x01"
-            reply = client.post(path + "/discover", headers=security)
-            assert (reply.status_code, reply.json()) == (409, {"detail": "identity_mismatch"})
-            assert collision not in reply.text
+
+
+@pytest.mark.parametrize("collision", ["rendered", "raw"])
+def test_mac_fields_keep_community(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], collision: str,
+) -> None:
+    walk = table.switch_walk()
+    expected: tuple[str, ...] = (table.MAC_M, table.MAC_N, table.MAC_LEGACY)
+    if collision == "rendered":
+        # "0" occurs in the rendered bridge address and in every rendered learned MAC.
+        community, identity = "0", table.IDENTITY
+    else:
+        # The ASCII bytes of "FAKE" are the first four octets of the bridge address and one learned MAC.
+        community, identity, colliding = "FAKE", "46:41:4b:45:00:01", "46:41:4b:45:01:10"
+        walk[table.BRIDGE_ADDRESS] = bytes(table.octets(identity))
+        table.fdb(walk, table.Q_COLUMNS, [((101, *table.octets(colliding)), 2, 3)])
+        expected = (*expected, colliding)
+    sim = snmp_server(walk, community=community)
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_switch(client, security, sim)
+        reply = client.post(f"{READERS}/{source['id']}/discover", headers=security)
+        assert reply.status_code == 200 and reply.json()["identities"] == [identity], reply.text
+        enable(client, security, source["id"], 1, identity)
+        poll(readers)
+    assert tuple(stored_ports(readers, source)[table.PORT_A]["macs"]) == expected
+
+
+def test_committed_walk_matches_generator() -> None:
+    assert (FIXTURES / "switch.walk").read_text() == table.numeric_walk(table.switch_walk())

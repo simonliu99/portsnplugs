@@ -28,7 +28,7 @@ def community_echo_walk() -> Walk:
 def snmp_records() -> Iterator[list[Simulator]]:
     simulators: list[Simulator] = []
     yield simulators
-    tags = [request.tag for simulator in simulators for request in simulator.requests]
+    tags = [request.tag for simulator in simulators for request in simulator.all_requests]
     assert tags, "The SNMP command guard has no wire evidence"
     assert set(tags) <= {0xA0, 0xA5}
 
