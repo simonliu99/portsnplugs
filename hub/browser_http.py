@@ -142,6 +142,7 @@ def _accepts_html(value: str) -> bool:
 async def document_error(request: Request, error: HTTPException) -> Response:
     if (
         error.status_code != 404 or request.method not in {"GET", "HEAD"}
+        or request.scope.get("route") is not None
         or request.url.path.removeprefix("/").partition("/")[0] in _RESERVED
     ):
         return await http_exception_handler(request, error)
@@ -150,6 +151,5 @@ async def document_error(request: Request, error: HTTPException) -> Response:
         response = HTMLResponse(_NOT_FOUND, status_code=404)
     else:
         response = await http_exception_handler(request, error)
-    response.headers.add_vary_header("Accept")
     response.headers["Cache-Control"] = "no-store"
     return response
