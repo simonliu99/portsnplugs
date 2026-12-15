@@ -84,7 +84,7 @@ async function populated(browser, page, policy) {
         ["/networking", "Networking", page.getByRole("heading", { name: "Demo switch" })],
         ["/power", "Power", page.getByRole("heading", { name: "Demo PDU A" })],
         ["/nodes", "Nodes", page.getByRole("link", { name: "Dual-fed node" })],
-        ["/nodes/compute", "Dual-fed node", page.getByText("power-compute-a", { exact: true }).first()],
+        ["/nodes/compute", "Dual-fed node", page.getByRole("link", { name: "Demo PDU A / o1", exact: true })],
         ["/sources", "Sources", page.getByText("source-switch", { exact: true })],
         ["/audit", "Audit", page.getByRole("cell", { name: "seed", exact: false }).first()],
         ["/settings", "Settings", page.getByLabel("Site name")],
