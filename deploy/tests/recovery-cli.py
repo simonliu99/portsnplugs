@@ -28,7 +28,8 @@ OPERATOR = "fixture-operator"
 def compose(project, *arguments, override=None, content=None, status=0):
     command = ["docker", "compose", "-p", project, "-f", "deploy/compose.yaml", "-f", "deploy/tests/compose.test.yaml"]
     if override:
-        command.extend(("-f", override))
+        for path in (override,) if isinstance(override, str) else override:
+            command.extend(("-f", path))
     result = subprocess.run(
         [*command, *arguments], input=content or "", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, timeout=55, check=False,
@@ -41,6 +42,26 @@ def compose(project, *arguments, override=None, content=None, status=0):
 
 def run(project, *arguments, **options):
     return compose(project, *ONE_OFF, *arguments, **options)
+
+
+def maintenance_network(project, overrides, mount, readonly):
+    name = f"{project}-isolation"
+    compose(project, *ONE_OFF[:-1], "--detach", "--name", name, "hub",
+            "python", "-c", "from threading import Event; Event().wait(120)", override=overrides)
+    try:
+        mode = subprocess.check_output(
+            ["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", name], text=True, timeout=15,
+        ).strip()
+        probe = Path(__file__).with_name("maintenance-network.py").read_text()
+        output = subprocess.check_output(
+            ["docker", "exec", name, "python", "-c", probe, mount, str(readonly)], text=True, timeout=15,
+        )
+        failures = json.loads(output)
+        if mode != "none":
+            failures["engine-network-mode"] = mode
+        return failures
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, check=True, timeout=15)
 
 
 def inspect_maintenance(project, override, expected_mount, readonly):
@@ -57,19 +78,19 @@ def inspect_maintenance(project, override, expected_mount, readonly):
     assert bind["bind"]["create_host_path"] is False
     assert hub["environment"]["PORTSNPLUGS_SITE"] == SITE
     assert hub["image"] == os.environ["PORTSNPLUGS_IMAGE"]
-    run(project, "python", "-c", """
-import os
-import socket
-import sys
-from pathlib import Path
+    failures = maintenance_network(project, override, expected_mount, readonly)
+    assert not failures, f"Maintenance isolation assertions failed for {override}: {failures}"
+    print(f"Maintenance isolation passed for {override}", flush=True)
 
-mount, readonly = sys.argv[1:]
-assert (os.geteuid(), os.getegid()) == (10001, 10001), "Wrong effective maintenance UID/GID"
-interfaces = {name for _, name in socket.if_nameindex()}
-assert interfaces == {"lo"}, f"Unexpected maintenance network interfaces: {interfaces}"
-assert bool(os.statvfs(mount).f_flag & os.ST_RDONLY) is (readonly == "True"), "Wrong maintenance bind mode"
-assert not list(Path("/data").iterdir()), "Maintenance help or preflight initialized the fresh data volume"
-""", expected_mount, str(readonly), override=override)
+
+def verify_network_control():
+    control = Path(ARTIFACT) / "network-control.yaml"
+    control.write_text("services:\n  hub:\n    network_mode: bridge\n")
+    failures = maintenance_network(PROJECT, (BACKUP, str(control)), "/backups", False)
+    assert failures.get("engine-network-mode") == "bridge", failures
+    expected = {"interface-down", "interface-addresses", "IPv4-routes", "IPv4-UDP-connect"}
+    assert expected <= failures.keys(), f"Networked control missed its expected isolation failures: {failures}"
+    print(f"Networked control failed isolation checks: {', '.join(sorted(failures))}", flush=True)
 
 
 def save(project, name):
@@ -161,6 +182,7 @@ def assert_recovered(old_session, username, password):
 def main():
     assert "--directory" in run(PROJECT, *CLI, "backup", "--help", override=BACKUP).stdout
     inspect_maintenance(PROJECT, BACKUP, "/backups", False)
+    verify_network_control()
     run(PROJECT, *CLI, "init")
     username, password = "editor" + token_hex(6), token_hex(24)
     run(PROJECT, *CLI, "accounts", "create", username, "--role", "editor", "--operator", OPERATOR,
