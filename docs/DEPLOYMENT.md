@@ -14,7 +14,7 @@ If an existing package with the same name denies the workflow token, the owner c
 
 Each publish from `master` pushes a full commit SHA tag. A publish advances `edge` when its commit matches the upstream `master` tip at the channel check. A stable version publish pushes its literal `vX.Y.Z` tag and advances `latest` when that tag is the highest stable upstream tag in Git version order. To run a specific build, change `image` in your copy of the Compose file to its published reference, such as `ghcr.io/simonliu99/portsnplugs:v1.2.3`.
 
-Start with a new, empty data folder: the named volume Compose creates. The hub does not check a folder that already holds a database it did not create.
+Start with a new, empty data folder in the named volume Compose creates. For an existing volume, follow [Upgrade](#upgrade) or [Restore](#restore). Use Docker Compose 2.24.4 or later for the maintenance overrides.
 
 Run these commands from a checkout, or change `deploy/compose.yaml` to the path of your copy of that file.
 
@@ -97,7 +97,7 @@ Saving a change to the source or changing the UPS asset's management address dis
 3. In **Sources**, select **Add reader source**, then **Server Technology PDU over SNMP**. Enter the device IP address, port (161 by default), and the read-only community. Name a new PDU or select an existing PDU from inventory. Save the source. Add one source per unit when an address serves multiple units.
 4. Select **Enable**. Compare the reported serial with the one on the unit, then select it and confirm. The hub checks the serial and adds its outlets. The confirmation and the Sources page identify the answering MIB. The hub tries **Sentry4-MIB** first and reads **Sentry3-MIB** when the Sentry4 serial table is empty.
 5. In **Nodes**, add each system and its PSU inlets. Use **Add link** to assign each inlet to the correct outlet and record how you verified the connection.
-6. Check **Sources** for `fresh` quality and `verified` identity, and confirm the outlet readings in **Power**. If the device answers SNMP but serves neither Sentry serial table, the source reports `unsupported`. If the confirmed serial is absent, it reports `identity_mismatch`. After restoring a backup, enter the community again before enabling the source.
+6. Check **Sources** for `fresh` quality and `verified` identity, and confirm the outlet readings in **Power**. If the device answers SNMP but serves neither Sentry serial table, the source reports `unsupported`. If the confirmed serial is absent, it reports `identity_mismatch`.
 
 Saving a source or changing the PDU's management address disables it. Enable it again to check the bound serial and discover newly reported outlets. To rediscover while the source is enabled, select **Disable**, then **Enable**. An outlet the unit stops reporting stays in inventory with its assignment and reads **Not observed**. Renaming an outlet in inventory preserves its device ID and assignment.
 
@@ -117,22 +117,138 @@ On first start the hub generates a self-signed server certificate and key in `/d
 
 Accept the exception in each browser for this site only. Do not import the generated certificate into a browser or system trust store as a certificate authority. For a page browsers open without an exception, use a certificate issued for the name or address the browser uses.
 
-To regenerate the pair, remove `/data/tls` and restart. To use a certificate issued for the access name, place `cert.pem` and `key.pem` in `/data/tls`, or mount both files read-only at `/data/tls/cert.pem` and `/data/tls/key.pem`. UID 10001 must be able to read the key. When `/data/tls` exists, the hub never changes it and refuses to start if either file is missing or the two do not load as a pair.
+To regenerate the pair, remove `/data/tls` and restart. To use a certificate issued for the access name, place `cert.pem` and `key.pem` in `/data/tls`, or set the two absolute host file paths and enable the serving override. It mounts the files read-only at `/data/tls/cert.pem` and `/data/tls/key.pem`. UID 10001 must be able to read both files. When `/data/tls` exists, the hub uses that pair and refuses to start if it cannot load it.
+
+```sh
+export PORTSNPLUGS_TLS_CERT=/srv/portsnplugs/tls/cert.pem
+export PORTSNPLUGS_TLS_KEY=/srv/portsnplugs/tls/key.pem
+PORTSNPLUGS_SERVING_OVERRIDE=deploy/compose.tls.yaml
+hub_compose -f "$PORTSNPLUGS_SERVING_OVERRIDE" up -d --wait --pull never hub
+```
+
+## Back up
+
+A backup is a full, unencrypted SQLite file. It contains inventory, audit records, password hashes, stored sessions, and reader credentials when configured. It covers the database alone. Keep the site configuration and any custom TLS files in protected storage separately. Keep every copy out of source control. The [Settings inventory export](#move-inventory-to-an-empty-site) carries inventory and link evidence without reader credentials.
+
+Create separate directories on local storage. The files are mode `0600`, and the directories are mode `0700` and owned by UID 10001. A root-only parent prevents other host accounts, including accounts using UID 10001, from reaching the files. Run the Compose examples under the account that operates the service.
+
+```sh
+sudo install -d -m 0700 -o root -g root /srv/portsnplugs-backups
+sudo install -d -m 0700 -o 10001 -g 10001 /srv/portsnplugs-backups/manual /srv/portsnplugs-backups/nightly
+export PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/manual
+backup_compose() { hub_compose -f deploy/compose.backup.yaml "$@"; }
+backup_compose run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json backup --directory /backups
+```
+
+Use the project name, database volume, and site settings of the deployment. If you use a separate shared image or site override, include it in `hub_compose` before the maintenance overrides. Adjust the site path in these commands if yours differs. The serving-only TLS override is used by `serving_compose` in the upgrade and restore steps.
+
+The one-off runs without networking and prints the container path after the backup is durable. Find the file of the same name in the selected host directory. It snapshots the running or stopped hub and preserves the source schema.
+
+### Nightly backup
+
+To opt in, run this in a nightly job under the same Compose account, from the same checkout, with the same project name and shared settings. Include the `hub_compose` and `backup_compose` definitions above. Use the nightly folder for rotation and the manual folder for on-demand, pre-upgrade, and pre-restore copies. A successful nightly backup keeps the seven newest managed copies, including the new one.
+
+```sh
+export PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/nightly
+backup_compose run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json backup --directory /backups --keep 7
+```
+
+## Upgrade
+
+Use this procedure on the running project before every upgrade, including moves between published and locally built images. Pulling the deployed tag first can move it to a different image. The upgrade keeps a local rollback tag for the running image and backs up the volume before replacing the service or building or pulling the deployed image. Starting a newer hub can migrate the volume.
+
+For rollback to a plain-capable version, restore the pre-upgrade backup to a fresh project and volume as in [Restore](#restore), with the retained image selected for both the restore and the recovered hub. Do not use the in-place replacement for rollback. Its backup of the stopped volume refuses a schema newer than the retained image. The restore command uses the migrations in the selected image. An older image without the plain restore command needs a separate operator-managed volume rollback.
+
+For the first upgrade from an image that lacks the plain backup command, obtain a plain-capable image published under its own immutable digest. Set `PORTSNPLUGS_FIRST_BACKUP_IMAGE` to that full repository and digest reference. The procedure pulls that separate reference and selects it through a temporary Compose file containing only the hub image setting. The backup command uses it on the original project and volume. Keep the deployed reference and service in place through the backup. On later upgrades, leave `PORTSNPLUGS_FIRST_BACKUP_IMAGE` unset to back up with the image that is actually running.
+
+Set `UPGRADE_FROM` to `local` for a local build or `registry` to pull the image configured in Compose. Use the serving override from [Certificate](#certificate) if configured.
+
+```sh
+serving_compose() {
+    if [ -n "${PORTSNPLUGS_SERVING_OVERRIDE:-}" ]; then
+        hub_compose -f "$PORTSNPLUGS_SERVING_OVERRIDE" "$@"
+    else
+        hub_compose "$@"
+    fi
+}
+UPGRADE_FROM=registry
+(
+set -eu
+RUNNING_CONTAINER=$(serving_compose ps -q hub)
+test -n "$RUNNING_CONTAINER"
+RUNNING_IMAGE=$(docker inspect --format '{{.Image}}' "$RUNNING_CONTAINER")
+ROLLBACK_IMAGE="portsnplugs:rollback-${RUNNING_IMAGE#sha256:}"
+docker image tag "$RUNNING_IMAGE" "$ROLLBACK_IMAGE"
+test "$(docker image inspect --format '{{.Id}}' "$ROLLBACK_IMAGE")" = "$RUNNING_IMAGE"
+printf 'Rollback image %s (%s)\n' "$ROLLBACK_IMAGE" "$RUNNING_IMAGE"
+BACKUP_IMAGE="$ROLLBACK_IMAGE"
+if [ -n "${PORTSNPLUGS_FIRST_BACKUP_IMAGE:-}" ]; then
+    printf '%s\n' "$PORTSNPLUGS_FIRST_BACKUP_IMAGE" | grep -Eq '^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$'
+    docker pull "$PORTSNPLUGS_FIRST_BACKUP_IMAGE"
+    BACKUP_IMAGE="$PORTSNPLUGS_FIRST_BACKUP_IMAGE"
+fi
+BACKUP_OVERRIDE=$(mktemp)
+trap 'rm -f "$BACKUP_OVERRIDE"' EXIT
+printf 'services:\n  hub:\n    image: "%s"\n' "$BACKUP_IMAGE" > "$BACKUP_OVERRIDE"
+export PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/manual
+backup_compose -f "$BACKUP_OVERRIDE" run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json backup --directory /backups
+case "$UPGRADE_FROM" in
+    registry) serving_compose pull hub ;;
+    local) docker build --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile --tag "$(hub_compose config --images)" . ;;
+    *) exit 2 ;;
+esac
+serving_compose up -d --wait --pull never hub
+)
+```
+
+## Restore
+
+Select the backup file by its absolute host path. Generic installs share the same site ID and profile, so confirm the path identifies the intended source. Restore to a fresh Compose project and volume by default. Use the same site settings as the source. If the source still runs on this machine, configure a different host port and update the HTTPS origin for the recovered service before starting it.
+
+Use the image and site configuration selected by `hub_compose`. Define `serving_compose` as shown under [Upgrade](#upgrade) for the final start. If you use a custom certificate, set its serving override before starting the recovered hub.
+
+```sh
+(
+set -eu
+PROJECT=portsnplugs-restored
+export PORTSNPLUGS_RESTORE_FILE=/srv/portsnplugs-backups/manual/portsnplugs-selected.db
+hub_compose -f deploy/compose.restore.yaml run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json restore --artifact /restore/backup.db --operator recovery
+serving_compose up -d --wait --pull never hub
+)
+```
+
+To replace a database in place, use the original project. Stop every process that can write to that volume, including other maintenance processes and older hub images. Verify they have stopped. The following sequence verifies that the hub is stopped, makes a backup of that same stopped volume in the manual folder, and proceeds only if it succeeds. Keep the recovery file you selected separate from this new backup.
+
+```sh
+(
+set -eu
+serving_compose stop hub
+RUNNING_CONTAINER=$(serving_compose ps -q --status running hub)
+test -z "$RUNNING_CONTAINER"
+export PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/manual
+backup_compose run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json backup --directory /backups
+export PORTSNPLUGS_RESTORE_FILE=/srv/portsnplugs-backups/manual/portsnplugs-selected.db
+hub_compose -f deploy/compose.restore.yaml run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json restore --artifact /restore/backup.db --operator recovery --replace
+serving_compose up -d --wait --pull never hub
+)
+```
+
+Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, and enabled state, along with stored reader settings and credentials. Restore clears sessions. Sign in again with your existing password. Restore keeps the target's own TLS files and records the operation in Audit.
 
 ## Local build
 
-Build the image from a checkout under the published name, then start it without pulling.
+For an empty volume, build the configured image from a checkout and start it without pulling.
 
 ```sh
-docker build --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile --tag ghcr.io/simonliu99/portsnplugs:edge .
+docker build --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile --tag "$(hub_compose config --images)" .
 hub_compose up -d --wait --pull never
 ```
 
-Running the pull and start commands in [Start](#start) again returns to the published image.
+For an existing volume, use [Upgrade](#upgrade) to switch in either direction between local and published images.
 
 ## Not yet documented
 
-Seed from a file, backup, restore, account recovery and live-site snapshot import commands are not yet documented for this install.
+Seed from a file, account recovery, and live-site snapshot import commands are not yet documented for this install.
 
 ## Packaged sites
 

@@ -1,0 +1,15 @@
+services:
+  hub:
+    volumes:
+      - type: bind
+        source: ${PORTSNPLUGS_TLS_CERT:?Set the host TLS certificate file}
+        target: /data/tls/cert.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PORTSNPLUGS_TLS_KEY:?Set the host TLS key file}
+        target: /data/tls/key.pem
+        read_only: true
+        bind:
+          create_host_path: false

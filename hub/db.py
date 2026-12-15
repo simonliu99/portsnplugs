@@ -16,6 +16,25 @@ VOLUME_LOCK = ".initialize.lock"
 SIDECARS = ("-wal", "-shm", "-journal")
 
 
+@contextmanager
+def open_directory(directory: Path) -> Iterator[int]:
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def data_volume_lock(directory: Path, *, restore: bool = False) -> Iterator[int]:
+    with open_directory(directory) as descriptor:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB if restore else fcntl.LOCK_SH)
+        except BlockingIOError as exc:
+            raise ValueError("Restore volume is in use") from exc
+        yield descriptor
+
+
 def connect(database: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
     uri = database.resolve().as_uri() + "?mode=rw"
     conn = sqlite3.connect(
@@ -66,7 +85,7 @@ def initialize(database: Path, site_id: str, name: str, profile: str, *, if_miss
     directory = database.parent
     directory.mkdir(parents=True, exist_ok=True)
     prefix = f".{database.name}.init-"
-    with volume_lock(directory):
+    with data_volume_lock(directory), volume_lock(directory):
         # Only this function creates these names, and the published name is never one of them.
         for entry in directory.iterdir():
             if entry.name.startswith(prefix):

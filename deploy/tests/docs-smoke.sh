@@ -7,6 +7,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 python3 - <<'PY'
 import re
 import shlex
+from collections import Counter
 from pathlib import Path
 
 guide = Path("docs/DEPLOYMENT.md").read_text()
@@ -19,7 +20,7 @@ site, = re.findall(r"^      PORTSNPLUGS_SITE: (\S+)$", compose, re.M)
 def section(text, heading, level="##"):
     marker = f"\n{level} {heading}\n"
     assert marker in text, f"Missing {heading} guide section"
-    return text.split(marker, 1)[1].split(f"\n{level} ", 1)[0]
+    return re.split(rf"\n#{{1,{len(level)}}} ", text.split(marker, 1)[1], maxsplit=1)[0]
 
 
 def tokens(command):
@@ -36,9 +37,9 @@ RUN = re.compile(r"`{3,}|~{3,}")
 OPEN, CLOSE = "```sh", "```"
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
 COMMANDS = {
-    "age", "bash", "cat", "cd", "chmod", "chown", "cp", "curl", "docker", "env", "export", "gh", "git", "hub_cli",
+    "backup_compose", "bash", "cat", "cd", "chmod", "chown", "cp", "curl", "docker", "env", "export", "gh", "git", "hub_cli",
     "hub_compose", "mkdir", "mv", "node", "npm", "npx", "openssl", "pip", "podman", "python", "python3", "rm", "scp",
-    "sh", "source", "sqlite3", "ssh", "sudo", "tar", "wget", "zsh",
+    "serving_compose", "sh", "source", "sqlite3", "ssh", "sudo", "tar", "wget", "zsh",
 }
 
 
@@ -133,6 +134,90 @@ assert web_commands == [
     ["printf", r"%s\n", "$WEB_EXPORT_DIR/inventory.json"],
     [")"],
 ], "Documented web export staging, export, copy and cleanup must match the staged container case"
+run = ["run", "--rm", "--no-deps", "-T", "--pull", "never", "hub", *helper[3:]]
+manual = ["backup_compose", *run, "backup", "--directory", "/backups"]
+nightly = [*manual, "--keep", "7"]
+pinned = ["backup_compose", "-f", "$BACKUP_OVERRIDE", *manual[1:]]
+recover = ["hub_compose", "-f", "deploy/compose.restore.yaml", *run,
+           "restore", "--artifact", "/restore/backup.db", "--operator", "recovery"]
+replace = [*recover, "--replace"]
+maintenance = Counter(map(tuple, (manual, manual, nightly, pinned, recover, replace)))
+manual_dir = ["export", "PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/manual"]
+nightly_dir = ["export", "PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/nightly"]
+restore_file = ["export", "PORTSNPLUGS_RESTORE_FILE=/srv/portsnplugs-backups/manual/portsnplugs-selected.db"]
+tls_cert = ["export", "PORTSNPLUGS_TLS_CERT=/srv/portsnplugs/tls/cert.pem"]
+tls_key = ["export", "PORTSNPLUGS_TLS_KEY=/srv/portsnplugs/tls/key.pem"]
+stop = ["serving_compose", "stop", "hub"]
+running = ["RUNNING_CONTAINER=$(serving_compose", "ps", "-q", "--status", "running", "hub)"]
+stopped = ["test", "-z", "$RUNNING_CONTAINER"]
+
+
+def verify_backup_guide(document):
+    def commands(heading, level="##"):
+        return [tokens(line) for line in examples((section(document, heading, level),))]
+
+    backup = [tokens(line) for line in examples((section(document, "Back up").split("\n### ", 1)[0],))]
+    assert backup[-2:] == [
+        ["backup_compose()", "{", "hub_compose", "-f", "deploy/compose.backup.yaml", "$@;", "}"], manual,
+    ], "backup command must use the maintenance override only"
+    assert manual_dir in backup, "manual copy destination"
+    assert commands("Nightly backup", "###") == [nightly_dir, nightly], "scheduled keep"
+
+    upgrade = commands("Upgrade")
+    deployed_pull = ["registry)", "serving_compose", "pull", "hub", ";;"]
+    assert pinned in upgrade and deployed_pull in upgrade, "backup before pull"
+    gate = upgrade.index(pinned)
+    assert upgrade.index(["set", "-eu"]) < gate < upgrade.index(deployed_pull), "backup before pull"
+    assert manual_dir in upgrade[:gate], "upgrade backup outside rotation"
+    assert all(
+        "up" not in command and "build" not in command and
+        ("pull" not in command or command == ["docker", "pull", "$PORTSNPLUGS_FIRST_BACKUP_IMAGE"])
+        for command in upgrade[:gate]
+    ), "backup before pull"
+
+    image_file = ["printf", r'services:\n  hub:\n    image: "%s"\n', "$BACKUP_IMAGE", ">", "$BACKUP_OVERRIDE"]
+    image_steps = [
+        ["RUNNING_CONTAINER=$(serving_compose", "ps", "-q", "hub)"],
+        ["RUNNING_IMAGE=$(docker", "inspect", "--format", "{{.Image}}", "$RUNNING_CONTAINER)"],
+        ["docker", "image", "tag", "$RUNNING_IMAGE", "$ROLLBACK_IMAGE"],
+        ["BACKUP_IMAGE=$ROLLBACK_IMAGE"],
+        ["docker", "pull", "$PORTSNPLUGS_FIRST_BACKUP_IMAGE"],
+        ["BACKUP_IMAGE=$PORTSNPLUGS_FIRST_BACKUP_IMAGE"],
+        image_file,
+        pinned,
+    ]
+    assert all(step in upgrade for step in image_steps), "first upgrade backup image"
+    positions = [upgrade.index(step) for step in image_steps]
+    assert positions == sorted(set(positions)), "first upgrade backup image"
+    assert sum("$BACKUP_OVERRIDE" in command and ("run" in command or "up" in command) for command in upgrade) == 1, (
+        "first upgrade backup image"
+    )
+    assert ["serving_compose", "up", "-d", "--wait", "--pull", "never", "hub"] in upgrade[gate + 1:], "backup before up"
+
+    fresh, occupied = (
+        [tokens(line) for line in body.splitlines() if line.strip()]
+        for body in fences(section(document, "Restore"))[0]
+    )
+    for flow in (fresh, occupied):
+        actual, = [command for command in flow if "restore" in command]
+        assert actual[:3] == recover[:3] and "deploy/compose.tls.yaml" not in actual, (
+            "serving override excluded from restore"
+        )
+        assert flow[-2] == ["serving_compose", "up", "-d", "--wait", "--pull", "never", "hub"], (
+            "restored hub starts with serving settings"
+        )
+        assert flow[-3] == actual
+    assert fresh[-3] == recover and "--replace" not in fresh[-3], "fresh restore must omit --replace"
+    assert occupied[:5] == [["("], ["set", "-eu"], stop, running, stopped], "failed stop verification aborts restore"
+    assert occupied[5:7] == [manual_dir, manual], "backup before replace"
+    assert occupied[-3] == replace, "backup before replace requires --replace"
+    local = section(document, "Local build")
+    assert "For an empty volume" in local and "[Upgrade](#upgrade)" in local and "[Start](#start)" not in local, (
+        "local build upgrade path"
+    )
+
+
+verify_backup_guide(guide)
 FORBIDDEN = {"export", "seed", "backup", "restore", "re-enable", "commission", "import-snapshot"}
 
 
@@ -140,9 +225,16 @@ def scan(documents):
     """Check every command example; return how many were inspected and which hub CLI forms appeared."""
     inspected = 0
     seen = set()
+    remaining = maintenance.copy()
     for example in examples(documents):
         inspected += 1
         words = tokens(example)
+        qualified = tuple(words)
+        if remaining[qualified] > 0:
+            remaining[qualified] -= 1
+            continue
+        if words in (manual_dir, nightly_dir, restore_file, tls_cert, tls_key):
+            continue
         if words == web_export:
             seen.add("web export")
             continue
@@ -159,6 +251,7 @@ def scan(documents):
                 seen.add("account")
             else:
                 raise SystemExit(f"guide documents an unqualified maintenance command: {words[0]}")
+    assert not any(remaining.values()), "Missing qualified backup or restore example"
     return inspected, seen
 
 
@@ -220,12 +313,43 @@ if failed:
     raise SystemExit(f"{len(failed)} of {len(CONTROLS)} controls failed: {', '.join(failed)}")
 print(f"{len(CONTROLS)} controls passed")
 
+upgrade_text = section(guide, "Upgrade")
+replace_text = section(guide, "Restore")
+before_backup, _, backup_line = upgrade_text.partition("\nbackup_compose -f ")
+assert before_backup and backup_line
+pinned_backup = "backup_compose -f " + backup_line.splitlines()[0]
+stopped_backup = next(line for line in replace_text.splitlines() if line.startswith("backup_compose run "))
+guide_controls = (
+    ("backup before pull", upgrade_text, upgrade_text.replace(pinned_backup, "serving_compose pull hub\n" + pinned_backup)),
+    ("scheduled keep", " --keep 7", ""),
+    ("serving override excluded from restore", "-f deploy/compose.restore.yaml",
+     "-f deploy/compose.restore.yaml -f deploy/compose.tls.yaml"),
+    ("failed stop verification aborts restore",
+     'RUNNING_CONTAINER=$(serving_compose ps -q --status running hub)\ntest -z "$RUNNING_CONTAINER"',
+     'test -z "$(serving_compose ps -q --status running hub)"'),
+    ("backup before replace", replace_text, replace_text.replace(stopped_backup, stopped_backup + " || :", 1)),
+    ("backup before replace requires --replace", "--operator recovery --replace", "--operator recovery"),
+    ("first upgrade backup image", 'BACKUP_IMAGE="$PORTSNPLUGS_FIRST_BACKUP_IMAGE"', 'BACKUP_IMAGE="$ROLLBACK_IMAGE"'),
+    ("local build upgrade path", "For an existing volume, use [Upgrade](#upgrade)",
+     "For an existing volume, use [Start](#start)"),
+)
+for name, before, after in guide_controls:
+    assert before in guide, f"control {name} did not select a guide command"
+    try:
+        verify_backup_guide(guide.replace(before, after, 1))
+    except AssertionError as error:
+        assert str(error) == name, (name, str(error))
+        print(f"control {name}: caught")
+    else:
+        raise AssertionError(f"control {name}: accepted the changed guide")
+print(f"{len(guide_controls)} backup and restore guide controls passed")
+
 for heading in (
     "Loopback demo", "Staff Unix socket on Linux", "Trusted HTTPS fallback", "Export inventory",
-    "Seed and edit inventory", "Live site and snapshot import", "Back up and restore", "Recover access and readers",
+    "Seed and edit inventory", "Live site and snapshot import", "Recover access and readers",
 ):
     assert f"\n## {heading}\n" not in guide, f"Removed guide section {heading} is present"
-assert ("Seed from a file, backup, restore, account recovery and live-site snapshot import commands "
+assert ("Seed from a file, account recovery, and live-site snapshot import commands "
         "are not yet documented for this install.") in guide
 assert ("The staff Unix socket and SSH-forward profile is removed. "
         "It has no upgrade path; start a new install with this guide.") in guide

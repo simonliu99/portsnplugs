@@ -9,7 +9,7 @@ RUN npm run build
 FROM python:3.13-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 COPY hub/requirements.lock /app/requirements.lock
 RUN pip install --no-cache-dir --no-deps -r requirements.lock && pip check
 COPY hub /app/hub
