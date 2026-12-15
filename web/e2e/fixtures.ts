@@ -8,23 +8,29 @@ type Credentials = { username: string; password: string };
 type FixtureInfo = {
   origin: string;
   control: string;
+  nutPort: number | null;
   accounts: { viewer: Credentials; editor?: Credentials; otherEditor?: Credentials };
   exportFile: string | null;
 };
 
-type FixtureServer = FixtureInfo & { restart: () => Promise<void> };
+type FixtureServer = FixtureInfo & {
+  restart: () => Promise<void>;
+  setNutIdentity: (matches: boolean) => Promise<void>;
+};
 
-export const test = base.extend<{ seeded: boolean; webExport: boolean; fixtureServer: FixtureServer }>({
+export const test = base.extend<{ seeded: boolean; live: boolean; webExport: boolean; fixtureServer: FixtureServer }>({
   seeded: [true, { option: true }],
+  live: [false, { option: true }],
   webExport: [false, { option: true }],
-  fixtureServer: async ({ seeded, webExport }, use) => {
+  fixtureServer: async ({ seeded, live, webExport }, use) => {
     const run = process.env.PORTSNPLUGS_BROWSER_RUN;
     const python = process.env.PORTSNPLUGS_BROWSER_PYTHON;
     if (!run || !python) throw new Error('Run the browser suite through hub.tests.browser');
-    const directory = await mkdtemp(join(run, seeded ? 'seeded-' : 'empty-'));
+    const profile = live ? 'live' : seeded ? 'seeded' : 'empty';
+    const directory = await mkdtemp(join(run, profile + '-'));
     const caseHome = join(directory, 'home');
     await mkdir(caseHome);
-    const args = ['-m', 'hub.tests.browser', '--serve', directory, seeded ? 'seeded' : 'empty'];
+    const args = ['-m', 'hub.tests.browser', '--serve', directory, profile];
     if (webExport) args.push('--web-export');
     const child = spawn(python, args, {
       cwd: resolve(import.meta.dirname, '../..'),
@@ -50,15 +56,18 @@ export const test = base.extend<{ seeded: boolean; webExport: boolean; fixtureSe
       return line.value;
     }
 
+    async function command(name: string) {
+      child.stdin.write(name + '\n');
+      if (await receive() !== 'ready') throw new Error('Browser fixture did not confirm ' + name);
+    }
+
     let result;
     try {
       const info = JSON.parse(await receive()) as FixtureInfo;
       await use({
         ...info,
-        restart: async () => {
-          child.stdin.write('restart\n');
-          if (await receive() !== 'ready') throw new Error('Browser fixture did not confirm restart');
-        },
+        restart: () => command('restart'),
+        setNutIdentity: (matches) => command(matches ? 'restore-identity' : 'mismatch'),
       });
     } finally {
       child.stdin.end();
