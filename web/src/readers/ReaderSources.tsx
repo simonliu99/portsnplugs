@@ -20,7 +20,12 @@ type Adapter = Schema['SourceCreate']['adapter'];
 const readerTypes = {
   nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493 },
   'snmp-sentry': { title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161 },
-} as const;
+  'snmp-switch': { title: 'Dell OS9 switch over SNMP', asset: 'Switch', kind: 'switch', port: 161 },
+} as const satisfies Record<Adapter, { title: string; asset: string; kind: string; port: number }>;
+
+function isAdapter(value: unknown): value is Adapter {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(readerTypes, value);
+}
 
 function target(source: ReaderSource) {
   const host = source.host.includes(':') ? '[' + source.host + ']' : source.host;
@@ -29,7 +34,7 @@ function target(source: ReaderSource) {
 
 function SettingsFields({ source, availableAssets }: { source?: ReaderSource; availableAssets: InventoryAsset[] }) {
   const [existing, setExisting] = useState(false);
-  const [adapter, setAdapter] = useState<Adapter>(source?.adapter === 'snmp-sentry' ? 'snmp-sentry' : 'nut');
+  const [adapter, setAdapter] = useState<Adapter>(source?.adapter ?? 'nut');
   const [clear, setClear] = useState(false);
   const type = readerTypes[adapter];
   const matching = availableAssets.filter((asset) => asset.kind === type.kind);
@@ -40,11 +45,10 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
         <>
           <Field as="select" label="Reader type" name="adapter" value={adapter}
             onChange={(event) => {
-              setAdapter(event.target.value === 'snmp-sentry' ? 'snmp-sentry' : 'nut');
+              if (isAdapter(event.target.value)) setAdapter(event.target.value);
               setExisting(false);
             }}>
-            <option value="nut">{readerTypes.nut.title}</option>
-            <option value="snmp-sentry">{readerTypes['snmp-sentry'].title}</option>
+            {Object.entries(readerTypes).map(([value, type]) => <option key={value} value={value}>{type.title}</option>)}
           </Field>
           <Field as="select" label="Inventory asset" value={existing ? 'existing' : 'new'}
             onChange={(event) => setExisting(event.target.value === 'existing')}>
@@ -201,7 +205,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
   async function finishEnable(source: ReaderSource, identity?: string) {
     await run(async () => {
       const result = await writeReader({ action: 'enable', source, identity }, session.csrf_token);
-      if (result && source.adapter === 'snmp-sentry') {
+      if (result && source.adapter !== 'nut') {
         setDiscoveries((previous) => ({ ...previous, [source.id]: result }));
       }
     });
@@ -219,15 +223,15 @@ export function ReaderSources({ observations, refresh, onChanged }: {
     } else if (dialog.action === 'delete') {
       void run(() => writeReader({ action: 'delete', source: dialog.source }, session.csrf_token));
     } else {
-      const adapter = (dialog.action === 'edit' ? dialog.source.adapter : fields.get('adapter')) === 'snmp-sentry'
-        ? 'snmp-sentry' : 'nut';
+      const adapter = dialog.action === 'edit' ? dialog.source.adapter : fields.get('adapter');
+      if (!isAdapter(adapter)) return;
       const community = String(fields.get('community') ?? '');
       const credential = fields.has('clear_credential') ? null : (community ? { community } : undefined);
       const settings: ReaderSettings = {
         host: String(fields.get('host')).trim(),
         port: Number(fields.get('port')),
         options: adapter === 'nut' ? { ups_name: String(fields.get('ups_name')).trim() } : {},
-        ...(adapter === 'snmp-sentry' && credential !== undefined ? { credential } : {}),
+        ...(adapter !== 'nut' && credential !== undefined ? { credential } : {}),
         interval_seconds: Number(fields.get('interval')),
         timeout_seconds: Number(fields.get('timeout')),
         freshness_seconds: Number(fields.get('freshness')),
@@ -285,26 +289,26 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             {sources.map((source) => {
               const asset = assetById.get(source.asset_id);
               const observation = observationById.get(source.id);
-              const pdu = source.adapter === 'snmp-sentry';
+              const snmp = source.adapter !== 'nut';
               const discovery = discoveries[source.id];
               return (
                 <DataTable.Row key={source.id}>
                   <DataTable.Cell>
                     <strong>{asset?.name ?? source.asset_id}</strong>
                     <div className="link-proof">
-                      {pdu ? readerTypes['snmp-sentry'].title : readerTypes.nut.title} · {target(source)}
+                      {readerTypes[source.adapter].title} · {target(source)}
                       {'ups_name' in source.options && <> · {source.options.ups_name}</>}
                     </div>
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {source.enabled ? 'Enabled' : 'Disabled'}
                     {source.restore_inhibited && <div className="link-proof">Needs re-enable after restore</div>}
-                    {pdu && <div className="link-proof">{source.credential_set ? 'Community set' : 'Community needed'}</div>}
+                    {snmp && <div className="link-proof">{source.credential_set ? 'Community set' : 'Community needed'}</div>}
                   </DataTable.Cell>
                   <DataTable.Cell>{source.identity ?? 'Unconfirmed'}</DataTable.Cell>
                   <DataTable.Cell>
                     {observation?.quality ?? 'Unknown'}
-                    {pdu && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
+                    {snmp && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
                     {discovery && (
                       <div className="link-proof">
                         {discovery.created} added · {discovery.adopted} adopted · {discovery.missing} missing
@@ -350,8 +354,9 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             )}
             {dialog.action === 'enable' && (
               <>
-                <p>Compare the identity reported by {target(dialog.source)} with the serial number on the device.</p>
-                {dialog.source.adapter === 'snmp-sentry' && <p>{dialog.provenance}</p>}
+                <p>Compare the identity reported by {target(dialog.source)} with the
+                  {dialog.source.adapter === 'snmp-switch' ? ' bridge MAC address' : ' serial number'} on the device.</p>
+                {dialog.source.adapter !== 'nut' && <p>{dialog.provenance}</p>}
                 <Field as="select" label="Device identity" name="identity"
                   defaultValue={dialog.identities.length === 1 ? dialog.identities[0] : ''} required>
                   {dialog.identities.length > 1 && <option value="" disabled>Select a serial number</option>}
