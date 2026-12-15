@@ -41,11 +41,15 @@ def test_redfish_pins_the_socket_that_sends_basic(
     for number in (1, 2, 3, 4):
         changed = peer_at()
         changed.certificate_at[number] = leaves[1]
-        with pytest.raises(ReaderFailure, match="^certificate_mismatch$"):
+        failure = None
+        try:
             run(bmc.read(target(changed), IDENTITY))
+        except ReaderFailure as exc:
+            failure = exc.code
         trace = changed.trace(number)
-        assert trace[-1].fingerprint == leaves[1].fingerprint
-        assert trace[-1].application_bytes == 0, "HTTP reached a peer with the wrong leaf"
+        wrong, = [item for item in trace if item.fingerprint == leaves[1].fingerprint]
+        assert wrong.application_bytes == 0, "HTTP reached a peer with the wrong leaf"
+        assert failure == "certificate_mismatch"
         assert changed.connections == number
 
 
@@ -65,9 +69,13 @@ def test_redfish_send_requires_verified_pin(
             request = h11.Request(method=method, target=path, headers=[(b"host", b"device.example.test")])
             await redfish._send_get(connection, h11.Connection(h11.CLIENT), request)
 
-    with pytest.raises(ReaderFailure, match=f"^{failure}$"):
+    observed = None
+    try:
         run(send())
-    assert peer.trace(1)[0].application_bytes == 0
+    except ReaderFailure as exc:
+        observed = exc.code
+    assert peer.trace(1)[0].application_bytes == 0, "HTTP reached the peer despite the send guard"
+    assert observed == failure
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1"])

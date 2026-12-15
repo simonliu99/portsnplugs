@@ -706,7 +706,7 @@ export interface components {
              * Adapter
              * @enum {string}
              */
-            adapter: "nut" | "snmp-sentry" | "snmp-switch";
+            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
             /** Changed */
             changed: string[];
             /** Target Changed */
