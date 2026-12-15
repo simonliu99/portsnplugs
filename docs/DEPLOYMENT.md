@@ -79,6 +79,17 @@ Review the exported source name, site ID, revision, and counts next to the desti
 
 The legacy version 1 CLI seed assigns the seed file's site name when it first populates a volume. It can replace a name already saved in Settings. Its seed audit event records the digest and inventory revision. The Settings import keeps the destination name and records the source name in the import audit event.
 
+## Live readers
+
+Complete any [Settings inventory import](#move-inventory-to-an-empty-site) or legacy CLI seed before adding reader sources. Adding a reader source by name populates the destination inventory. Both import methods require an empty, unpopulated inventory. To use a UPS from the imported inventory, select it as an existing asset when adding the reader.
+
+1. Configure the NUT server's `upsd` to listen on an IP address the hub can reach. Note the UPS name configured in NUT and the serial number on the UPS label or its management page.
+2. As an editor, open **Sources**, select **Add reader source**, and choose **UPS over NUT**. Enter the NUT server's IP address, port (3493 by default), and NUT UPS name. Enter a display name for a new UPS or select an existing UPS without a reader. Save the source.
+3. Select **Enable**. Compare the reported device identity with the UPS serial number. Select **Confirm** if it matches, or **Cancel** to leave the source disabled. The hub checks the identity again before enabling the reader.
+4. Refresh **Sources** to check for `fresh` quality and `verified` identity. **Power** shows the UPS state, charge, load, and runtime as the reader collects them. If Sources shows an identity mismatch, check that NUT is serving the intended UPS.
+
+Saving a change to the source or changing the UPS asset's management address disables the reader. Return to **Sources** and select **Enable** to resume reads. The hub checks the previously confirmed identity when you re-enable it.
+
 ## Address
 
 With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page, or the Setup page before the first account exists. Setup needs the newest code from the container log.
@@ -132,7 +143,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 | --- | --- | --- | --- |
 | Switch | Synthetic switch response | Manual switch snapshot import exercised with synthetic data | Pending separate commissioning |
 | PDU | Synthetic responses for two PDUs | No device capture | Pending separate commissioning |
-| UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning |
+| UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |
 | BMC | No packaged response | No device capture | Pending identity and separate commissioning |
 
