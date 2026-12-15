@@ -36,7 +36,7 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-links|recovery-hub|backup-plain|backup-credentials|backup-schema|backup-rotation|backup-lock|backup-sync|restore-occupancy|recovery-reset|restore-schema|restore-wal|restore-volume-lock|restore-backup-lock|restore-plain)
         steps=(checkout python-env python-deps hub-tests) ;;
-    inventory-export|site-settings|site-import|readiness-hub) steps=(checkout python-env python-deps hub-tests) ;;
+    inventory-export|site-settings|site-import|readiness-hub|browser-http-hub) steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
         steps=(checkout python-env python-deps hub-tests) ;;
     setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
@@ -202,6 +202,7 @@ for phase in "${steps[@]}"; do
                 site-settings) tests=(hub/tests/test_site_settings.py) ;;
                 site-import) tests=(hub/tests/test_site_import.py) ;;
                 readiness-hub) tests=(hub/tests/test_readiness.py) ;;
+                browser-http-hub) tests=(hub/tests/test_browser_http.py) ;;
                 origin-any) tests=(hub/tests/test_auth.py::test_unset_origin_accepts_any_host_and_requires_matching_origin) ;;
                 origin-exact) tests=(hub/tests/test_auth.py::test_set_origin_refuses_other_hosts) ;;
                 origin-mutation) tests=(hub/tests/test_auth.py::test_unset_origin_mutation_binds_to_connected_origin) ;;
