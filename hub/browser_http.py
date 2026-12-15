@@ -66,7 +66,7 @@ class Shell:
         self.etag = f'"{sha256(self.body).hexdigest()}"'
 
     def respond(self, request: Request) -> Response:
-        headers = {"Cache-Control": "no-cache", "ETag": self.etag}
+        headers = {"Cache-Control": "public, max-age=31536000", "ETag": self.etag}
         validators = ",".join(request.headers.getlist("if-none-match"))
         if validators.strip() == "*" or any(
             match[1] == self.etag for match in _ENTITY_TAG.finditer(validators)
@@ -105,9 +105,6 @@ class BrowserAssets(StaticFiles):
             # FileResponse decides the status of range requests when it sends the response.
             if message["type"] == "http.response.start" and message["status"] in {200, 206, 304}:
                 path = self.get_path(scope)
-                if f"assets/{path}" not in self.hashed:
-                    await send(message)
-                    return
                 MutableHeaders(scope=message)["Cache-Control"] = (
                     "public, max-age=31536000, immutable" if f"assets/{path}" in self.hashed else "no-cache"
                 )
