@@ -27,6 +27,20 @@ hub_compose up -d --wait
 
 The hub publishes port 8443 on every host interface. On first start it creates the database and a self-signed certificate in the data volume.
 
+The Compose file runs the hub with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The hub writes only to the data volume and to a 64 MiB `/tmp` that lives in memory. Keep these settings in your copy of the Compose file.
+
+### Verify an image
+
+Each published build carries a signed GitHub build provenance attestation for its manifest digest. To check a published tag before you run it, read the tag's digest from the registry and verify the attestation with the GitHub CLI signed in to an account that can read the package.
+
+```sh
+IMAGE=ghcr.io/simonliu99/portsnplugs:edge
+IMAGE_DIGEST=$(docker buildx imagetools inspect --raw "$IMAGE" | python3 -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
+gh attestation verify "oci://ghcr.io/simonliu99/portsnplugs@$IMAGE_DIGEST" --bundle-from-oci --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/image.yml --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+```
+
+The attestation names the commit and the branch or tag the workflow built. To run exactly the verified build, set `image` in your copy of the Compose file to `ghcr.io/simonliu99/portsnplugs@` followed by the printed digest.
+
 Docker marks the hub unhealthy when its HTTPS readiness check keeps failing. If the hub process is running, review its logs with the `hub_compose` helper and check whether it can read the data volume and whether the reader scheduler is still running. The Compose restart policy acts on process exit. After resolving any storage problem, restart the hub. A stalled volume read can keep the hub process alive during shutdown. Docker may send its final kill signal after the stop grace period.
 
 ## Open the page
@@ -68,7 +82,7 @@ set -e
 WEB_EXPORT_STAGE=$(hub_compose exec -T hub mktemp -d /tmp/portsnplugs-web-export.XXXXXXXX)
 WEB_EXPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/portsnplugs-web-export.XXXXXXXX")
 hub_compose exec -T hub python -m hub.cli --site /app/fixtures/generic/site.json export --for-web --operator migration --file "$WEB_EXPORT_STAGE/inventory.json"
-hub_compose cp "hub:$WEB_EXPORT_STAGE/inventory.json" "$WEB_EXPORT_DIR/inventory.json"
+hub_compose exec -T hub cat -- "$WEB_EXPORT_STAGE/inventory.json" > "$WEB_EXPORT_DIR/inventory.json"
 hub_compose exec -T hub rm -- "$WEB_EXPORT_STAGE/inventory.json"
 hub_compose exec -T hub rmdir -- "$WEB_EXPORT_STAGE"
 printf '%s\n' "$WEB_EXPORT_DIR/inventory.json"
