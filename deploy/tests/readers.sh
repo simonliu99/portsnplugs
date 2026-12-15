@@ -8,14 +8,18 @@ umask 077
 
 source deploy/tests/support.sh
 kind=${4:-nut}
-configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind"
+if [[ "$kind" == pdu ]]; then
+    configure_test readers "$1" "$2/readers-pdu" "$3-readers-pdu"
+else
+    configure_test readers "$1" "$2/readers" "$3-readers"
+fi
 operator=readers-operator
 site=/app/fixtures/generic/site.json
 export PORTSNPLUGS_NUT_IMAGE="portsnplugs-nut:$project"
 export PORTSNPLUGS_READERS_SIM="$PWD/hub/tests/sim/nut.py" PORTSNPLUGS_READERS_DRIVER="$PWD/deploy/tests/readers-driver.py"
 test_images=()
 if [[ "$kind" == pdu ]]; then
-    export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project"
+    export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
 fi
 

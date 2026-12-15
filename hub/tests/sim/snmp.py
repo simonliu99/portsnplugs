@@ -13,8 +13,9 @@ from typing import TypeAlias
 OID: TypeAlias = tuple[int, ...]
 Value: TypeAlias = str | int
 Walk: TypeAlias = dict[OID, Value]
+Peer: TypeAlias = tuple[str, int] | tuple[str, int, int, int]
 COMMUNITY = "SYNTH-RO-COMMUNITY-42"
-FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "snmp"
+FIXTURES = Path("fixtures/snmp")
 
 
 def load_walk(path: Path) -> Walk:
@@ -78,10 +79,10 @@ class Request:
     identity: int
     names: tuple[OID, ...]
     repetitions: int
-    peer: tuple[str, int]
+    peer: Peer
 
 
-def parse(packet: bytes, peer: tuple[str, int]) -> Request:
+def parse(packet: bytes, peer: Peer) -> Request:
     _, message, _ = unpack(packet)
     _, version, message = unpack(message)
     assert int.from_bytes(version, "big") == 1
@@ -128,7 +129,8 @@ class Simulator:
         self.error: BaseException | None = None
 
     def start(self, host: str = "127.0.0.1", port: int = 0) -> "Simulator":
-        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        self.socket = socket.socket(family, socket.SOCK_DGRAM)
         self.socket.bind((host, port))
         self.socket.settimeout(0.1)
         self.port = int(self.socket.getsockname()[1])
@@ -203,7 +205,7 @@ class Simulator:
             rows, status=5 if mode == "error-status" else 0,
         )
         if mode == "forged":
-            with closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as other:
+            with closing(socket.socket(self.socket.family, socket.SOCK_DGRAM)) as other:
                 other.sendto(response(request.identity, request.community, [], status=5), request.peer)
         self.socket.sendto(payload[:-1] if mode == "truncated" else payload, request.peer)
 
