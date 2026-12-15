@@ -23,7 +23,7 @@ _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-_SECURITY_HEADERS.pop('Content-Security-Policy')
+_SECURITY_HEADERS.pop('X-Frame-Options')
 _HASHED_ASSET = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[^/.]+")
 _ENTITY_TAG = re.compile(r'(?:^|,)[ \t]*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")[ \t]*(?=,|$)')
 _ACCEPT_PART = re.compile(r'"(?:[^"\\]|\\.)*"|[,;]')
