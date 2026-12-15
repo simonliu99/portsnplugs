@@ -56,7 +56,7 @@ Enter the password twice at the prompts. `--operator` names the person running t
 
 Each account accepts five sign-in attempts a minute. Usernames that match no account share one allowance of five attempts a minute. Once an allowance is spent, sign-in is refused until the minute ends, and the Audit page records one refusal for that allowance in that minute.
 
-A browser that has signed in to an account successfully gets a separate allowance of five attempts a minute for that account, so it can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. A browser needs another successful sign-in within the ordinary allowance after the account's password changes, after a restore, on a new browser or profile, or after its cookies are cleared. A browser remembers one account at a time.
+Browsers that have signed in to an account successfully share a separate allowance of five attempts a minute for that account, so they can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. A browser needs another successful sign-in within the ordinary allowance after the account's password changes, after a restore, on a new browser or profile, or after its cookies are cleared. A browser remembers one account at a time.
 
 ## Fill the inventory
 
