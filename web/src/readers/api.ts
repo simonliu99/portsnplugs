@@ -16,7 +16,7 @@ const details: Record<string, string> = {
   certificate_mismatch: 'The Redfish certificate differs from the saved fingerprint.',
   certificate_unconfirmed: 'Verify and save the Redfish certificate fingerprint first.',
   clock_uncertain: 'The device reported an uncertain reading time.',
-  credential_missing: 'Enter the credentials required by this reader.',
+  credential_missing: 'Set an SNMP community before enabling this reader.',
   duplicate_label: 'Rename or retire the duplicate outlet labels, then enable the reader again.',
   identity_in_use: 'Another reader source is bound to this device identity.',
   identity_mismatch: 'The device did not report the expected identity.',
@@ -32,7 +32,12 @@ const details: Record<string, string> = {
   timeout: 'The device did not respond before the read timed out.',
   too_large: 'The device reply exceeded the reader limit.',
   unavailable: 'The device is unavailable. Check its address and port.',
-  unsupported: 'This device did not report a supported configuration.',
+  unsupported: 'This device did not report either supported Sentry MIB.',
+};
+
+const bmcDetails: Record<string, string> = {
+  credential_missing: 'Set a Redfish username and password before enabling this reader.',
+  unsupported: 'This BMC did not report a supported Redfish system.',
 };
 
 const statuses: Record<number, string> = {
@@ -50,10 +55,11 @@ export class ReaderError extends Error {
   }
 }
 
-async function requireOk(response: Response, fallback: string) {
+async function requireOk(response: Response, fallback: string, adapter?: string) {
   if (response.ok) return;
   const detail = await response.json().then((body: { detail?: unknown }) => body.detail, () => undefined);
-  const message = typeof detail === 'string' && Object.hasOwn(details, detail) ? details[detail] : undefined;
+  const table = adapter === 'bmc' ? { ...details, ...bmcDetails } : details;
+  const message = typeof detail === 'string' && Object.hasOwn(table, detail) ? table[detail] : undefined;
   throw new ReaderError(response.status, message ?? statuses[response.status] ?? fallback);
 }
 
@@ -80,7 +86,7 @@ export async function discoverReader(source: ReaderSource, csrf: string): Promis
     method: 'POST',
     headers: { 'X-CSRF-Token': csrf },
   });
-  await requireOk(response, 'Could not discover the device.');
+  await requireOk(response, 'Could not discover the device.', source.adapter);
   return await response.json() as Schema['DiscoverResult'];
 }
 
@@ -113,6 +119,7 @@ export async function writeReader(mutation: ReaderMutation, csrf: string) {
   }
   if (body) headers.set('Content-Type', 'application/json');
   const response = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
-  await requireOk(response, 'Could not save the reader source.');
+  const adapter = mutation.action === 'create' ? mutation.body.adapter : mutation.source.adapter;
+  await requireOk(response, 'Could not save the reader source.', adapter);
   return mutation.action === 'enable' ? await response.json() as Schema['EnableResult'] : null;
 }
