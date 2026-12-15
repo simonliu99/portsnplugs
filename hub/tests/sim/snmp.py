@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Condition, Event, Thread
 from typing import TypeAlias
 
+
 @dataclass(frozen=True)
 class Gauge:
     value: int

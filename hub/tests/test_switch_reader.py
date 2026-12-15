@@ -10,7 +10,16 @@ from hub import live
 from hub.inventory.seed import import_seed
 from hub.readers import snmp
 from hub.readers.ber import OID
-from hub.tests.readers import READERS, SITE_ID, ReaderCase, dump, enable, observation, query, reader_site
+from hub.tests.readers import (
+    READERS,
+    SITE_ID,
+    ReaderCase,
+    dump,
+    enable,
+    observation,
+    query,
+    reader_site,
+)
 from hub.tests.sentry import poll
 from hub.tests.sim import switch_table as table
 from hub.tests.sim.snmp import ReplyRows, Request, Simulator, Walk
