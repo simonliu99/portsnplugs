@@ -133,7 +133,7 @@ def _accepts_html(value: str) -> bool:
             if key.strip().lower() == "q":
                 quality.append(val.strip())
         if not quality or (
-            len(quality) == 1
+            len(quality) == 1 and _QUALITY.fullmatch(quality[0]) and float(quality[0]) > 0
         ):
             return True
     return False
@@ -143,7 +143,6 @@ async def document_error(request: Request, error: HTTPException) -> Response:
     if (
         error.status_code != 404 or request.method not in {"GET", "HEAD"}
         or request.scope.get("route") is not None
-        or request.url.path.removeprefix("/").partition("/")[0] in _RESERVED
     ):
         return await http_exception_handler(request, error)
 
