@@ -6,9 +6,11 @@ dispatched before a change can never store its result after it (`hub/readers/ref
 """
 
 import sqlite3
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from secrets import token_hex
+from types import MappingProxyType
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
@@ -16,14 +18,14 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError, model
 from hub.audit import write as audit
 from hub.inventory import write
 from hub.models import ID, Label
-from hub.readers import nut
+from hub.readers import nut, sentry, snmp
 from hub.readers.device import Found, Reader, Target
 from hub.readers.egress import Policy, TargetRefused, checked_target
 
 Adapter = Literal["nut", "snmp-sentry", "snmp-switch"]
 DeviceKind = Literal["switch", "pdu", "ups"]
 ADAPTER_KINDS: dict[str, DeviceKind] = {"nut": "ups", "snmp-sentry": "pdu", "snmp-switch": "switch"}
-READERS: dict[str, Reader] = {"nut": nut.read}
+READERS: dict[str, Reader] = {"nut": nut.read, "snmp-sentry": sentry.read}
 SOURCE_LIMIT = 64
 PREFIX = "rs-"
 DeviceText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[\x20-\x7e]{1,64}$")]
@@ -32,22 +34,37 @@ Port = Annotated[int, Field(ge=1, le=65535)]
 Interval = Annotated[int, Field(ge=30, le=600)]
 Timeout = Annotated[int, Field(ge=1, le=60)]
 Freshness = Annotated[int, Field(ge=60, le=86400)]
-_SOURCE = """
+Options = nut.NutOptions | sentry.SentryOptions
+Community = Annotated[str, StringConstraints(pattern=r'^[\x21\x23-\x5b\x5d-\x7e]{1,64}$')]
+_COLUMNS = """
     SELECT r.*, a.kind AS asset_kind, a.retired_at, b.id AS binding_id, b.object_id, b.generation,
         b.suspended, b.restore_inhibited
+"""
+_TABLES = """
     FROM reader_sources r JOIN assets a ON a.id = r.asset_id
     LEFT JOIN source_bindings b ON b.id = r.id
 """
+_SOURCE = _COLUMNS + _TABLES
+_VIEW = _COLUMNS + ", EXISTS (SELECT 1 FROM reader_credentials c WHERE c.source_id = r.id) AS credential_set" + _TABLES
 
 
 class Stale(write.MutationError):
     status = 412
 
 
+class Credential(write.EditInput):
+    community: Community = Field(repr=False)
+
+
+def options_check(adapter: str, options: Options) -> None:
+    if (adapter == "nut") != isinstance(options, nut.NutOptions):
+        raise ValueError("Options do not match the reader adapter")
+
+
 class SourceSettings(write.EditInput):
     host: Host
     port: Port = nut.PORT
-    options: nut.NutOptions
+    options: Options = sentry.SentryOptions()
     interval_seconds: Interval = 60
     timeout_seconds: Timeout = 10
     freshness_seconds: Freshness = 300
@@ -60,28 +77,34 @@ class SourceSettings(write.EditInput):
 
 
 class SourceCreate(SourceSettings):
-    adapter: Literal["nut"]
+    adapter: Literal["nut", "snmp-sentry"]
     name: Label | None = None
     asset_id: ID | None = None
+    credential: Credential | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def one_asset(self) -> "SourceCreate":
         if (self.name is None) == (self.asset_id is None):
             raise ValueError("Supply exactly one of name and asset_id")
+        options_check(self.adapter, self.options)
+        if self.adapter == "nut" and self.credential is not None:
+            raise ValueError("NUT does not use a credential")
         return self
 
 
 class SourceUpdate(write.EditInput):
     host: Host | None = None
     port: Port | None = None
-    options: nut.NutOptions | None = None
+    options: Options | None = None
     interval_seconds: Interval | None = None
     timeout_seconds: Timeout | None = None
     freshness_seconds: Freshness | None = None
+    credential: Credential | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def some_change(self) -> "SourceUpdate":
-        if not self.model_fields_set or any(getattr(self, name) is None for name in self.model_fields_set):
+        fields = self.model_fields_set
+        if not fields or any(getattr(self, name) is None for name in fields - {"credential"}):
             raise ValueError("Supply at least one setting")
         return self
 
@@ -93,13 +116,14 @@ class ReaderSourceView(BaseModel):
     host: str
     port: int
     identity: str | None
-    options: nut.NutOptions
+    options: Options
     interval_seconds: int
     timeout_seconds: int
     freshness_seconds: int
     revision: int
     enabled: bool
     restore_inhibited: bool
+    credential_set: bool
 
 
 @dataclass(frozen=True)
@@ -120,10 +144,11 @@ class Dispatch:
     asset_id: str
     adapter: str
     target: Target
-    identity: str
-    generation: int
+    identity: str | None
+    generation: int | None
     timeout_seconds: int
     interval_seconds: int
+    component_ids: Mapping[str, str] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -160,8 +185,9 @@ def scheduled(conn: sqlite3.Connection) -> list[tuple[str, int, int]]:
     ]
 
 
-def target_of(row: sqlite3.Row) -> Target:
-    return Target(row["host"], row["port"], nut.NutOptions.model_validate_json(row["options_json"]))
+def options_of(row: sqlite3.Row) -> Options:
+    model = nut.NutOptions if row["adapter"] == "nut" else sentry.SentryOptions
+    return model.model_validate_json(row["options_json"])
 
 
 def source_row(conn: sqlite3.Connection, source_id: str) -> sqlite3.Row:
@@ -171,13 +197,30 @@ def source_row(conn: sqlite3.Connection, source_id: str) -> sqlite3.Row:
     return row
 
 
-def load_dispatch(conn: sqlite3.Connection, source_id: str) -> Dispatch | None:
+def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool = False) -> Dispatch | None:
     row = conn.execute(_SOURCE + " WHERE r.id = ?", (source_id,)).fetchone()
-    if row is None or not eligible(row):
+    if row is None or (not for_probe and not eligible(row)):
         return None
+    community = None
+    component_ids: dict[str, str] = {}
+    if row["adapter"] == "snmp-sentry":
+        secret = conn.execute("SELECT secret_json FROM reader_credentials WHERE source_id = ?", (source_id,)).fetchone()
+        if secret is not None:
+            community = Credential.model_validate_json(secret["secret_json"]).community
+        if not for_probe:
+            component_ids = {
+                part["device_key"]: part["id"] for part in conn.execute(
+                    """
+                    SELECT id, device_key FROM components
+                    WHERE asset_id = ? AND kind = 'outlet' AND retired_at IS NULL AND device_key IS NOT NULL
+                    """,
+                    (row["asset_id"],),
+                )
+            }
     return Dispatch(
-        row["id"], row["asset_id"], row["adapter"], target_of(row), row["object_id"], row["generation"],
-        row["timeout_seconds"], row["interval_seconds"],
+        row["id"], row["asset_id"], row["adapter"], Target(row["host"], row["port"], options_of(row), community),
+        row["object_id"], row["generation"], row["timeout_seconds"], row["interval_seconds"],
+        MappingProxyType(component_ids),
     )
 
 
@@ -217,12 +260,12 @@ def views(conn: sqlite3.Connection) -> list[ReaderSourceView]:
     return [
         ReaderSourceView(
             id=row["id"], asset_id=row["asset_id"], adapter=row["adapter"], host=row["host"], port=row["port"],
-            identity=row["object_id"], options=nut.NutOptions.model_validate_json(row["options_json"]),
+            identity=row["object_id"], options=options_of(row),
             interval_seconds=row["interval_seconds"], timeout_seconds=row["timeout_seconds"],
             freshness_seconds=row["freshness_seconds"], revision=row["revision"], enabled=eligible(row),
-            restore_inhibited=bool(row["restore_inhibited"]),
+            restore_inhibited=bool(row["restore_inhibited"]), credential_set=bool(row["credential_set"]),
         )
-        for row in conn.execute(_SOURCE + " ORDER BY r.id")
+        for row in conn.execute(_VIEW + " ORDER BY r.id")
     ]
 
 
@@ -234,6 +277,19 @@ def bound_sources(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         FROM reader_sources r JOIN source_bindings b ON b.id = r.id ORDER BY r.id
         """
     ).fetchall()
+
+
+def write_credential(conn: sqlite3.Connection, source_id: str, credential: Credential | None) -> None:
+    if credential is None:
+        conn.execute("DELETE FROM reader_credentials WHERE source_id = ?", (source_id,))
+    else:
+        conn.execute(
+            """
+            INSERT INTO reader_credentials (source_id, secret_json) VALUES (?, ?)
+            ON CONFLICT (source_id) DO UPDATE SET secret_json = excluded.secret_json
+            """,
+            (source_id, credential.model_dump_json()),
+        )
 
 
 def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
@@ -251,6 +307,7 @@ def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
         if conn.execute("SELECT 1 FROM reader_sources WHERE asset_id = ?", (asset_id,)).fetchone() is not None:
             raise write.Conflict("asset_has_source")
     source_id = PREFIX + token_hex(6)
+    port = snmp.PORT if draft.adapter == "snmp-sentry" and "port" not in draft.model_fields_set else draft.port
     conn.execute(
         """
         INSERT INTO reader_sources (
@@ -258,12 +315,14 @@ def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            source_id, asset_id, draft.adapter, host, draft.port, draft.options.model_dump_json(),
+            source_id, asset_id, draft.adapter, host, port, draft.options.model_dump_json(),
             draft.interval_seconds, draft.timeout_seconds, draft.freshness_seconds,
         ),
     )
+    if draft.credential is not None:
+        write_credential(conn, source_id, draft.credential)
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
-        "reader_source.create", source_id, asset_id, draft.adapter,
+        "reader_source.create", source_id, asset_id, draft.adapter, credential_changed=draft.credential is not None,
     ))
     return source_id, asset_id
 
@@ -274,15 +333,20 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
     if row["revision"] != revision:
         raise Stale("Reader source changed")
     current = {
-        "host": row["host"], "port": row["port"], "options": nut.NutOptions.model_validate_json(row["options_json"]),
+        "host": row["host"], "port": row["port"], "options": options_of(row),
         "interval_seconds": row["interval_seconds"], "timeout_seconds": row["timeout_seconds"],
         "freshness_seconds": row["freshness_seconds"],
     }
-    changes = {name: getattr(draft, name) for name in draft.model_fields_set}
+    credential_changed = "credential" in draft.model_fields_set
+    if credential_changed and row["adapter"] != "snmp-sentry":
+        raise write.MutationError("NUT does not use a credential")
+    changes = {name: getattr(draft, name) for name in draft.model_fields_set - {"credential"}}
     try:
         settings = SourceSettings.model_validate({**current, **changes}, strict=False)
     except ValidationError:
         raise write.MutationError("Freshness must cover at least two intervals") from None
+    if (row["adapter"] == "nut") != isinstance(settings.options, nut.NutOptions):
+        raise write.MutationError("Options do not match the reader adapter")
     host = checked_host(settings.host, context.policy)
     changed = tuple(sorted(name for name, value in changes.items() if current[name] != value))
     conn.execute(
@@ -297,9 +361,12 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
         ),
     )
     generation = advance(conn, source_id, enable=False)
+    if credential_changed:
+        write_credential(conn, source_id, draft.credential)
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.update", source_id, row["asset_id"], row["adapter"], changed=changed,
-        target_changed=bool({"host", "port"} & set(changed)), generation=generation,
+        target_changed=bool({"host", "port"} & set(changed)), credential_changed=credential_changed,
+        generation=generation,
     ))
     return int(row["revision"]) + 1
 
@@ -321,6 +388,7 @@ def delete(context: Context, source_id: str) -> None:
     row = source_row(conn, source_id)
     conn.execute("DELETE FROM observations WHERE source_id = ?", (source_id,))
     conn.execute("DELETE FROM source_bindings WHERE id = ?", (source_id,))
+    write_credential(conn, source_id, None)
     conn.execute("DELETE FROM reader_sources WHERE id = ?", (source_id,))
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.delete", source_id, row["asset_id"], row["adapter"],
@@ -343,7 +411,11 @@ def load_probe(
         raise write.Conflict("asset_unavailable")
     if row["asset_id"] in context.site_assets:
         raise write.Conflict("site_file_asset")
-    host = checked_host(row["host"], context.policy)
+    checked_host(row["host"], context.policy)
+    dispatch = load_dispatch(context.conn, source_id, for_probe=True)
+    assert dispatch is not None
+    if dispatch.adapter == "snmp-sentry" and dispatch.target.community is None:
+        raise write.Conflict("credential_missing")
     required = row["object_id"]
     if enable:
         bound = row["object_id"]
@@ -353,12 +425,12 @@ def load_probe(
             raise write.Conflict("identity_mismatch")
         required = bound if bound is not None else identity
     return Probe(
-        source_id, row["asset_id"], row["adapter"], Target(host, row["port"], target_of(row).options),
+        source_id, row["asset_id"], row["adapter"], dispatch.target,
         row["revision"], row["generation"], required, row["timeout_seconds"],
     )
 
 
-def enable(context: Context, probe: Probe, found: Found) -> int:
+def enable(context: Context, probe: Probe, found: Found) -> tuple[int, write.Discovery]:
     """The write step of enable. It lands only what the check saw, or nothing."""
     conn = context.conn
     row = source_row(conn, probe.source_id)
@@ -381,6 +453,10 @@ def enable(context: Context, probe: Probe, found: Found) -> int:
         (row["adapter"], identity, probe.source_id),
     ).fetchone() is not None:
         raise write.Conflict("identity_in_use")
+    discovery = write.Discovery()
+    if probe.adapter == "snmp-sentry":
+        edit = write.Edit(conn, context.actor, context.now, context.site["revision"] + 1)
+        discovery = write.discover_components(edit, probe.asset_id, found.components, ("outlet",))
     pinned = row["binding_id"] is None
     if pinned:
         conn.execute(
@@ -394,6 +470,7 @@ def enable(context: Context, probe: Probe, found: Found) -> int:
         generation = advanced
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.enable", probe.source_id, row["asset_id"], row["adapter"], generation=generation,
-        identity_pinned=pinned, missing=0,
+        identity_pinned=pinned, created_components=discovery.created, adopted_components=discovery.adopted,
+        missing=discovery.missing, inventory_revision=discovery.revision,
     ))
-    return generation
+    return generation, discovery

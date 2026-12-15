@@ -4,21 +4,33 @@ Each case drives the application under `TestClient`, whose event loop runs on it
 simulators serve from their own threads and a second request is made from a worker thread.
 """
 
+import asyncio
+import json
+import sqlite3
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
+from hub.audit import write as reader_audit
 from hub.readers.egress import production_policy
+from hub.readers.sentry import st4OutletID, st4OutletState
 from hub.tests.readers import (
     READERS,
     ReaderCase,
     allow_any,
+    change,
     create,
     dump,
     enable,
     query,
 )
+from hub.tests.readers import write as write_sql
+from hub.tests.sentry import add_pdu, outlets, poll, remove_outlet
 from hub.tests.sim.nut import DEFAULT_SERIAL
+from hub.tests.sim.snmp import COMMUNITY, FIXTURES, Simulator, load_walk
 from hub.tests.support import INVENTORY, provision, write_headers
 
 
@@ -152,3 +164,249 @@ def test_enable_cannot_cross_a_change(readers: ReaderCase, change: str, status: 
     assert dump(readers.database) == changed
     assert query(readers.database, "SELECT * FROM source_bindings") == []
     assert moved.peer_count() == 0
+
+
+def inventory_write(
+    client: TestClient, security: dict[str, str], path: str, body: dict[str, Any], method: str = "POST",
+) -> str:
+    result = client.request(method, INVENTORY + path, headers=write_headers(client, security), json=body)
+    assert result.status_code == (201 if method == "POST" else 200), result.text
+    return str(result.json()["id"])
+
+
+def disable_pdu(client: TestClient, security: dict[str, str], source: dict[str, Any]) -> None:
+    assert client.post(f"{READERS}/{source['id']}/disable", headers=security).status_code == 200
+
+
+def inventory_rows(readers: ReaderCase) -> dict[str, list[tuple[object, ...]]]:
+    result = dump(readers.database)
+    return {name: result[name] for name in ("site", "assets", "components", "links")}
+
+
+def assign(
+    client: TestClient, security: dict[str, str], asset_id: str, outlet_id: str,
+) -> tuple[str, str]:
+    node = inventory_write(client, security, "/assets", {"kind": "node", "name": "Synthetic node"})
+    psu = inventory_write(client, security, f"/assets/{node}/components", {"kind": "psu", "label": "Synthetic PSU"})
+    link = inventory_write(client, security, "/links", {
+        "kind": "power_feed", "a": {"asset_id": asset_id, "component_id": outlet_id},
+        "b": {"asset_id": node, "component_id": psu}, "confirmed": True, "evidence_note": "Synthetic assignment",
+    })
+    return node, link
+
+
+@pytest.mark.parametrize("generation", [3, 4])
+def test_first_enable_creates_components(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], generation: int,
+) -> None:
+    sim = snmp_server(load_walk(FIXTURES / f"sentry{generation}.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        revision = client.get(INVENTORY).json()["revision"]
+        result = enable(client, security, source["id"], 1, f"SYNTH-S{generation}-0001")
+        inv = client.get(INVENTORY).json()
+        assert inv["revision"] == revision + 1
+        components = inv["assets"][0]["components"]
+        assert result["created"] == len(components) == 10
+        banks = {row["id"]: row for row in components if row["kind"] == "bank"}
+        assert {row["device_key"] for row in banks.values()} == {"1", "2"}
+        expected = {"AA1", "AA2", "AA3", "AA4", "AB1", "AB2", "AB3", "AB4"}
+        assert {part["label"] for part in components if part["kind"] == "outlet"} == expected
+        for part in components:
+            if part["kind"] == "outlet":
+                assert part["label"] == part["device_key"]
+                assert banks[part["bank_id"]]["device_key"] == ("1" if part["label"][1] == "A" else "2")
+        event, = query(readers.database, "SELECT revision, after_json FROM audit_events WHERE action = 'reader_source.enable'")
+        assert event["revision"] == inv["revision"]
+        assert set(json.loads(event["after_json"])["created_components"]) == {item["id"] for item in components}
+        poll(readers)
+        assert outlets(client, source["asset_id"])["AA1"]["energized"]["value"] is True
+
+
+@pytest.mark.parametrize("scenario", ["same", "extra", "missing"])
+def test_rediscovery_adds_and_never_retires(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], scenario: str,
+) -> None:
+    sim = snmp_server(load_walk(FIXTURES / "sentry4.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        enable(client, security, source["id"], 1, "SYNTH-S4-0001")
+        outlet = outlets(client, source["asset_id"])["AA2"]["id"]
+        assign(client, security, source["asset_id"], outlet)
+        disable_pdu(client, security, source)
+        before = inventory_rows(readers)
+        if scenario == "extra":
+            sim.walk[(*st4OutletID, 1, 1, 5)] = "AA5"
+            sim.walk[(*st4OutletState, 1, 1, 5)] = 1
+        if scenario == "missing":
+            remove_outlet(sim)
+        result = enable(client, security, source["id"], 1, None)
+        after = inventory_rows(readers)
+        if scenario == "extra":
+            assert [row for row in after["components"] if row not in before["components"]][0][-1] == "AA5"
+            assert len(after["components"]) == len(before["components"]) + 1
+            assert after["assets"] == before["assets"] and after["links"] == before["links"]
+        else:
+            assert after == before
+        assert (result["created"], result["missing"]) == (int(scenario == "extra"), int(scenario == "missing"))
+        event, = query(readers.database, "SELECT after_json FROM audit_events WHERE action = 'reader_source.enable' ORDER BY id DESC LIMIT 1")
+        assert len(json.loads(event["after_json"])["created_components"]) == int(scenario == "extra")
+        poll(readers)
+        if scenario == "missing":
+            assert outlets(client, source["asset_id"])["AA2"]["energized"]["reason"] == "Not observed"
+
+
+def test_assignment_survives_rediscovery(readers: ReaderCase, snmp_server: Callable[..., Simulator]) -> None:
+    sim = snmp_server(load_walk(FIXTURES / "sentry4.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        asset_id = source["asset_id"]
+        enable(client, security, source["id"], 1, "SYNTH-S4-0001")
+        outlet_id = outlets(client, asset_id)["AA2"]["id"]
+        node, link = assign(client, security, asset_id, outlet_id)
+        change(client, security, source["id"], 1, freshness_seconds=150)
+        enable(client, security, source["id"], 2, None)
+        inventory_write(client, security, f"/assets/{asset_id}/components/{outlet_id}", {"label": "Renamed outlet"}, "PATCH")
+        disable_pdu(client, security, source)
+        remove_outlet(sim)
+        enable(client, security, source["id"], 2, None)
+        poll(readers)
+        drive = client.get(f"/api/v1/nodes/{node}").json()["node"]
+        assigned, = [part for pdu in drive["pdus"] for bank in pdu["banks"] for part in bank["outlets"]]
+        assert (assigned["id"], assigned["label"], assigned["link"]["id"]) == (outlet_id, "Renamed outlet", link)
+        assert assigned["energized"]["reason"] == "Not observed"
+
+
+@pytest.mark.parametrize("scenario", ["all", "some", "ambiguous"])
+def test_attach_adopts_by_label(readers: ReaderCase, snmp_server: Callable[..., Simulator], scenario: str) -> None:
+    sim = snmp_server(load_walk(FIXTURES / "sentry-both.walk" if scenario != "some" else FIXTURES / "sentry4.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        asset = inventory_write(client, security, "/assets", {"kind": "pdu", "name": "Imported PDU"})
+        path = f"/assets/{asset}/components"
+        bank = inventory_write(client, security, path, {"kind": "bank", "label": "Existing bank"})
+        component = {"kind": "outlet", "label": "AA1", "bank_id": bank}
+        outlet = inventory_write(client, security, path, component)
+        assign(client, security, asset, outlet)
+        if scenario == "ambiguous":
+            inventory_write(client, security, path, component)
+        source = add_pdu(client, security, sim, asset_id=asset)
+        before = dump(readers.database)
+        result = enable(client, security, source["id"], 1, "SYNTH-S4-0001" if scenario == "some" else "SYNTH-DUAL-S4",
+                        expected=409 if scenario == "ambiguous" else 200)
+        if scenario == "ambiguous":
+            assert result == {"detail": "duplicate_label"}
+            assert dump(readers.database) == before
+        else:
+            assert result["adopted"] == 1
+            assert (result["created"] > 0) == (scenario == "some")
+            assert dump(readers.database)["links"] == before["links"]
+            saved, = query(readers.database, "SELECT bank_id, device_key FROM components WHERE id = ?", outlet)
+            assert tuple(saved) == (bank, "AA1")
+            if scenario == "all":
+                assert len(dump(readers.database)["components"]) == len(before["components"])
+
+
+def test_retired_key_returns(readers: ReaderCase, snmp_server: Callable[..., Simulator]) -> None:
+    sim = snmp_server(load_walk(FIXTURES / "sentry-both.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+        asset = source["asset_id"]
+        original = outlets(client, asset)["AA1"]["id"]
+        inventory_write(client, security, f"/assets/{asset}/components/{original}", {"retire": True}, "PATCH")
+        retired, = query(readers.database, "SELECT * FROM components WHERE id = ?", original)
+        disable_pdu(client, security, source)
+        enable(client, security, source["id"], 1, None)
+        replacement = outlets(client, asset)["AA1"]["id"]
+        assert replacement != original
+        assert tuple(query(readers.database, "SELECT * FROM components WHERE id = ?", original)[0]) == tuple(retired)
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+            write_sql(readers.database, """
+                INSERT INTO components (asset_id, id, kind, label, bank_id, device_key)
+                VALUES (?, 'duplicate', 'outlet', 'Duplicate outlet', ?, 'AA1')
+            """, asset, retired["bank_id"])
+
+
+@pytest.mark.parametrize("bad", ["", "X" * 65, "AA\xff", None])
+def test_device_text_bounds(readers: ReaderCase, snmp_server: Callable[..., Simulator], bad: str | None) -> None:
+    sim = snmp_server(load_walk(FIXTURES / "sentry-both.walk"))
+    if bad is None:
+        sim.walk.update({
+            (*st4OutletID, 1, cord, outlet): f"X{cord}-{outlet}"
+            for cord in range(1, 5) for outlet in range(1, 129)
+        })
+        sim.walk[(*st4OutletID, 1, 5, 1)] = "Overflow"
+    else:
+        sim.walk[(*st4OutletID, 1, 1, 1)] = bad
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        before = dump(readers.database)
+        result = enable(client, security, source["id"], 1, "SYNTH-DUAL-S4", expected=502 if bad is None else 200)
+        if bad is None:
+            assert result == {"detail": "too_large"}
+            assert dump(readers.database) == before
+        else:
+            assert (result["created"], result["skipped"]) == (0, 1)
+            assert dump(readers.database)["components"] == before["components"]
+
+
+def test_enable_is_one_audited_revision(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sim = snmp_server(load_walk(FIXTURES / "sentry-both.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        before = dump(readers.database)
+
+        def refuse(*_args: object) -> None:
+            raise sqlite3.OperationalError("Synthetic audit failure")
+
+        with monkeypatch.context() as control:
+            control.setattr(reader_audit, "append", refuse)
+            enable(client, security, source["id"], 1, "SYNTH-DUAL-S4", expected=503)
+        assert dump(readers.database) == before
+        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+        events = client.get("/api/v1/audit", params={"asset_id": source["asset_id"]}).json()["events"]
+        event, = [item for item in events if item["action"] == "reader_source.enable"]
+        assert event["revision"] == client.get(INVENTORY).json()["revision"]
+        assert tuple(len(event["after"][key]) for key in ("created_components", "adopted_components")) == (2, 0)
+        assert event["after"]["missing"] == 0
+        assert all(value not in json.dumps(event) for value in ("SYNTH-DUAL-S4", "127.0.0.1", COMMUNITY))
+
+
+def test_late_reply_cannot_cross_component_retirement(readers: ReaderCase, snmp_server: Callable[..., Simulator]) -> None:
+    sim = snmp_server(load_walk(FIXTURES / "sentry-both.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+        outlet = outlets(client, source["asset_id"])["AA1"]["id"]
+        count = len(sim.requests)
+        sim.hold.set()
+
+        async def run() -> None:
+            async with asyncio.timeout(20):
+                refresh = readers.refresh()
+                refresh.tick()
+                try:
+                    await asyncio.to_thread(sim.wait_for, count + 1)
+                    await asyncio.to_thread(
+                        inventory_write, client, security,
+                        f"/assets/{source['asset_id']}/components/{outlet}", {"retire": True}, "PATCH",
+                    )
+                finally:
+                    sim.hold.clear()
+                await refresh.drain()
+
+        asyncio.run(run())
+        assert not query(readers.database, "SELECT 1 FROM observations")
+        listed, = client.get(READERS).json()["sources"]
+        assert listed["enabled"] is True
+        assert query(readers.database, "SELECT generation FROM source_bindings")[0][0] == 2

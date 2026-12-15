@@ -127,5 +127,23 @@
       "Initialize and seed Dual Feed Demo with the schema v4 fixture helpers.",
       "Collect one fixture refresh tick at the recorded clock."
     ]
+  },
+  "v6-reader": {
+    "generated_at": "2026-12-14T16:49:58-08:00",
+    "inputs": {
+      "profile": "live:fixture-v6",
+      "adapter": "nut"
+    },
+    "journal_mode": "wal",
+    "python_version": "3.13.18",
+    "schema_version": 6,
+    "sha256": "013ab41b0b82fe017961023f2132c2de06c45e9b6a9f790a6223dde619f914bf",
+    "sqlite_sequence": false,
+    "sqlite_version": "3.55.0",
+    "steps": [
+      "Apply the shipped migrations through 006.",
+      "Insert a synthetic live site, UPS, NUT reader source, and confirmed binding.",
+      "Dump the SQLite database with iterdump and record PRAGMA user_version."
+    ]
   }
 }

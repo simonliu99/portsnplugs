@@ -49,6 +49,7 @@ function AssetTools({ asset, open }: { asset: InventoryAsset; open: OpenDraft })
             <li key={component.id} className="inventory-item">
               <div>
                 <strong>{component.label}</strong> · {componentLabels[kind]}
+                {component.device_key && component.device_key !== component.label && <> · Device ID {component.device_key}</>}
                 {bank && <> · Bank {bank.label}</>}
               </div>
               {kind !== 'lag' && <div className="inventory-actions">

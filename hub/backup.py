@@ -109,6 +109,7 @@ def require_staged_schema(conn: sqlite3.Connection) -> None:
 
 
 def lockdown(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM reader_credentials")
     conn.execute("DELETE FROM sessions")
     conn.execute("DELETE FROM login_attempts")
     conn.execute(
