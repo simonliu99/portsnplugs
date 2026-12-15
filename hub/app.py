@@ -7,8 +7,9 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp
 
 from hub.api.audit import audit_router
 from hub.api.inventory import inventory_router
@@ -19,6 +20,7 @@ from hub.audit.write import host_actor
 from hub.auth.http import AuthHTTP, canonical_origin
 from hub.auth.setup import Announce, Setup, print_line, setup_router
 from hub.auth.store import Store
+from hub.browser_http import BrowserAssets, BrowserSecurityHeaders, Shell, document_error
 from hub.db import connect, open_site, transaction
 from hub.demo import FixtureVolume, fixture_open
 from hub.live import LiveVolume, ReadSource, load_site, reconcile
@@ -31,6 +33,12 @@ from hub.readers.refresh import Clock, Refresh, live_plan
 from hub.readiness import Readiness
 
 STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+
+class _BrowserApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        # FastAPI can generate error responses before its user middleware runs.
+        return BrowserSecurityHeaders(super().build_middleware_stack())
 
 
 def create_app(
@@ -139,7 +147,7 @@ def create_app(
                 with suppress(asyncio.CancelledError):
                     await task
 
-    app = FastAPI(
+    app = _BrowserApp(
         title="Ports and Plugs", version="1", lifespan=lifespan,
         docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False,
         max_body_size=16_384,
@@ -176,15 +184,14 @@ def create_app(
         )
 
     if (static / "index.html").is_file():
-        app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+        shell = Shell(static / "index.html")
+        app.mount("/assets", BrowserAssets(static), name="assets")
+        app.exception_handler(HTTPException)(document_error)
 
-        def page() -> FileResponse:
-            return FileResponse(static / "index.html")
-
-        def node_page(node_id: str) -> FileResponse:
-            return page()
+        def node_page(request: Request, node_id: str) -> Response:
+            return shell.respond(request)
 
         for route in ("/", "/networking", "/power", "/nodes", "/sources", "/audit", "/settings"):
-            app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
+            app.add_api_route(route, shell.respond, methods=["GET"], include_in_schema=False)
         app.add_api_route("/nodes/{node_id}", node_page, methods=["GET"], include_in_schema=False)
     return app
