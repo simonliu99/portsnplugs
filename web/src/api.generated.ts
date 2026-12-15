@@ -1264,7 +1264,7 @@ export interface components {
              * Adapter
              * @enum {string}
              */
-            adapter: "nut" | "snmp-sentry" | "bmc";
+            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
             /** Name */
             name?: string | null;
             /** Asset Id */
@@ -2032,6 +2032,7 @@ export interface operations {
                 actor_kind?: ("host" | "account" | "unauthenticated") | null;
                 actor_id?: string | null;
                 asset_id?: string | null;
+                action?: ("seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import") | null;
                 cursor?: number | null;
                 limit?: number;
             };

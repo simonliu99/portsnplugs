@@ -31,6 +31,14 @@ class Target:
 
 
 @dataclass(frozen=True)
+class PortReading:
+    key: str
+    speed_mbps: int | None
+    vlans: tuple[int, ...]
+    macs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Found:
     identities: tuple[str, ...]
     provenance: str
@@ -39,6 +47,7 @@ class Found:
     outlet_states: tuple[tuple[str, bool | None], ...] = ()
     skipped: int = 0
     presented_certificate_sha256: str | None = None
+    ports: tuple[PortReading, ...] = ()
 
 
 # A reader sends only its own fixed requests. With an identity it returns that device's values,

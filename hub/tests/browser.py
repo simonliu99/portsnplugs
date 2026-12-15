@@ -137,6 +137,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
         if simulator is not None:
             await stack.enter_async_context(await simulator.serve("127.0.0.1", 0))
         pdu = None
+        switch = None
         bmc = None
         other_leaf = None
         if site is not None:
@@ -144,6 +145,8 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             walk[(*st4UnitProductSN, 3)] = COLLIDING_SERIAL
             pdu = Simulator(walk).start()
             stack.callback(pdu.close)
+            switch = Simulator(load_walk(SNMP_FIXTURES / "switch.walk")).start()
+            stack.callback(switch.close)
             if manual_bmc:
                 bmc = Peer(Certificate.make(run_dir / "bmc-leaf"), authorization=AUTHORIZATION)
                 stack.callback(bmc.close)
@@ -162,6 +165,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                 "origin": origin, "control": str(control), "accounts": accounts,
                 "nutPort": simulator.port if simulator else None,
                 "snmpPort": pdu.port if pdu else None,
+                "switchPort": switch.port if switch else None,
                 "bmcPort": bmc.port if bmc else None,
                 "bmcFingerprint": bmc.leaf.fingerprint if bmc else None,
                 "exportFile": str(export_file) if export_file else None,

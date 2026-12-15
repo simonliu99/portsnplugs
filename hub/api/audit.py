@@ -237,6 +237,7 @@ def select_events(
     asset_id: str | None,
     cursor: int | None,
     limit: int,
+    action: AuditAction | None = None,
 ) -> list[sqlite3.Row]:
     table = "audit_events AS e"
     predicates = ["1 = 1"]
@@ -251,6 +252,10 @@ def select_events(
     if actor_kind is not None:
         predicates.append("e.actor_kind = ?")
         params.append(actor_kind)
+    # Before the legacy seed lookup, so that lookup also honors the filter.
+    if action is not None:
+        predicates.append("e.action = ?")
+        params.append(action)
 
     legacy_seed = None
     if actor_kind == "host" and actor_id is not None:
@@ -294,12 +299,13 @@ def audit_router(auth: AuthHTTP) -> APIRouter:
         actor_kind: ActorKind | None = None,
         actor_id: ActorID | None = None,
         asset_id: ID | None = None,
+        action: AuditAction | None = None,
         cursor: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 25,
     ) -> AuditPage:
         if actor_id is not None and actor_kind not in {"account", "host"}:
             raise HTTPException(422, "An actor ID requires an account or host actor kind")
-        rows = select_events(access.conn, actor_kind, actor_id, asset_id, cursor, limit + 1)
+        rows = select_events(access.conn, actor_kind, actor_id, asset_id, cursor, limit + 1, action)
         try:
             events = [project(row, access.site["id"]) for row in rows[:limit]]
         except (KeyError, ValidationError) as exc:
