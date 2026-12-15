@@ -3,6 +3,7 @@ import os
 import sqlite3
 import stat
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
@@ -20,6 +21,9 @@ from hub.db import MIGRATIONS, connect, data_volume_lock, migrate, open_director
 from hub.demo import fixture_open
 from hub.models import utc_now
 from hub.tests.compat import materialize, provision_v2
+from hub.tests.readers import SITE_ID, ReaderCase, enable, observation, query
+from hub.tests.sentry import add_pdu, community_echo_walk, poll
+from hub.tests.sim.snmp import COMMUNITY, Simulator
 from hub.tests.support import Account, cli, cli_argv, fixture_client, login, provision, seeded
 
 PROFILE = "demo:dual"
@@ -132,6 +136,42 @@ def test_plain_backup_allows_commit_during_copy(
 
     assert calls >= 3, "SQLite backup did not copy multiple batches"
     assert rows(published, "SELECT name FROM site") == [(marker,)], "Backup missed the during-copy commit"
+
+
+def test_plain_backup_and_restore_preserve_reader_credential(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], tmp_path: Path,
+) -> None:
+    simulator = snmp_server(community_echo_walk())
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, simulator)
+        source_id: str = source["id"]
+        enable(client, security, source_id, 1, "SYNTH-DUAL-S4")
+
+    credential = """
+        SELECT count(*) AS matching FROM reader_credentials
+        WHERE source_id = ? AND json_extract(secret_json, '$.community') = ?
+    """
+    assert query(readers.database, credential, source_id, COMMUNITY)[0]["matching"] == 1, "Missing source credential"
+    profile = f"live:{SITE_ID}"
+    artifact = recovery.backup(readers.database, directory(tmp_path, "backups"), SITE_ID, profile)
+    assert query(artifact, credential, source_id, COMMUNITY)[0]["matching"] == 1, "Backup lost the reader credential"
+    outlets = rows(artifact, "SELECT device_key, label FROM components WHERE kind = 'outlet'")
+    assert ("AA1", "AA1") in outlets
+    assert not query(artifact, """
+        SELECT 1 FROM components
+        WHERE kind = 'outlet' AND (instr(device_key, ?) > 0 OR instr(label, ?) > 0)
+    """, COMMUNITY, COMMUNITY), "The backup contains the reader credential in outlet identifiers"
+
+    target = directory(tmp_path, "restored") / readers.database.name
+    recovery.restore(target, artifact, SITE_ID, profile, OPERATOR, readers.clock())
+    assert query(target, credential, source_id, COMMUNITY)[0]["matching"] == 1, "Restore lost the reader credential"
+    restored = ReaderCase(target, readers.site, readers.clock, readers.editor, readers.nut)
+    assert restored.scheduled() == [source_id]
+    before = len(simulator.requests)
+    poll(restored)
+    assert len(simulator.requests) > before
+    assert observation(target, source_id) is not None
 
 
 def test_plain_backup_keeps_source_schema(source: tuple[Path, str, Path], tmp_path: Path) -> None:

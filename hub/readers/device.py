@@ -4,11 +4,12 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from hub.inventory.write import DiscoveredComponent
 from hub.readers.fixture import Sample
 
 FailureCode = Literal[
     "timeout", "unavailable", "invalid_reply", "identity_mismatch", "clock_uncertain",
-    "too_large", "auth_failed", "refused", "reader_error",
+    "too_large", "auth_failed", "refused", "unsupported", "reader_error",
 ]
 DEVICE_TEXT_LIMIT = 64
 
@@ -24,6 +25,7 @@ class Target:
     host: str
     port: int
     options: BaseModel = field(repr=False)
+    community: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,9 @@ class Found:
     identities: tuple[str, ...]
     provenance: str
     sample: Sample | None = None
+    components: tuple[DiscoveredComponent, ...] = ()
+    outlet_states: tuple[tuple[str, bool | None], ...] = ()
+    skipped: int = 0
 
 
 # A reader sends only its own fixed requests. With an identity it returns that device's values,

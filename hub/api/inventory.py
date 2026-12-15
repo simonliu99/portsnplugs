@@ -21,6 +21,7 @@ class EditComponent(BaseModel):
     id: str
     kind: write.ComponentKind
     label: str
+    device_key: str | None
     bank_id: str | None
     retired_at: datetime | None
 
@@ -95,7 +96,7 @@ def mutate(
 def snapshot(access: ReadAccess) -> InventorySnapshot:
     conn = access.conn
     parts: dict[str, list[EditComponent]] = {}
-    for row in conn.execute("SELECT * FROM components ORDER BY asset_id, label, id"):
+    for row in sorted(conn.execute("SELECT * FROM components"), key=write.component_order):
         parts.setdefault(row["asset_id"], []).append(EditComponent.model_validate(dict(row)))
     assets = [
         EditAsset.model_validate({**dict(row), "components": parts.get(row["id"], [])})

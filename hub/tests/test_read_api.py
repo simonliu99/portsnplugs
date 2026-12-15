@@ -82,3 +82,23 @@ def test_active_fixture_rejects_replaced_volume(tmp_path: Path) -> None:
             response = client.get(f"/api/v1/{route}")
             assert response.status_code == 503
             assert response.json() == {"detail": "Inventory is unavailable"}
+
+
+def test_components_in_natural_order(tmp_path: Path) -> None:
+    database = tmp_path / "sort.db"
+    initialize(database, "demo-dual", "Dual Feed Demo", "demo:dual")
+    raw = demo_seed("dual").replace(
+        b"outlets: [{id: o1, bank: b1}, {id: o2, bank: b1}]",
+        b"outlets: [{id: o-c, bank: b1, label: AA1}, {id: o-b, bank: b1, label: AA2}, {id: o-a, bank: b1, label: AA10}]",
+        1,
+    ).replace(b"strip-a/o1", b"strip-a/o-c")
+    import_seed(database, raw, "synthetic operator", CAPTURED)
+    editor = provision(database, "editor")
+    with fixture_client(database) as client:
+        login(client, editor)
+        power = client.get("/api/v1/power").json()["pdus"]
+        pdu, = [row for row in power if row["asset"]["id"] == "strip-a"]
+        assert [row["label"] for row in pdu["banks"][0]["outlets"]] == ["AA1", "AA2", "AA10"]
+        inventory = client.get("/api/v1/inventory").json()["assets"]
+        pdu, = [row for row in inventory if row["id"] == "strip-a"]
+        assert [row["label"] for row in pdu["components"] if row["kind"] == "outlet"] == ["AA1", "AA2", "AA10"]
