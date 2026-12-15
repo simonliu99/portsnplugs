@@ -639,13 +639,17 @@ def test_restore_revokes_known_browser(
     artifact = recovery.backup(db, folder, site, PROFILE)
     archived = generation_of(artifact)
     accounts = rows(artifact, "SELECT * FROM accounts ORDER BY id")
+    original = saved
     if credential == "older":
-        # The saved cookie comes from a password set after the backup.
+        # The saved cookie comes from a password set after the backup; the original cookie,
+        # issued under the backed-up password, is kept to check after the reset and restores.
         newer = Account(editor.username, token_hex(24))
         store.change_account(db, editor.username, "reset", OPERATOR, clock(), password=newer.password)
         clock.advance(store.WINDOW_SECONDS)
         with fixture_client(db, clock=clock) as client:
             saved = sign_in(client, newer.username, newer.password).cookies.get(DEVICE)
+            clock.advance(store.WINDOW_SECONDS)
+            observed["original_cookie_after_reset_lane"] = cookie_lane(client, db, clock(), newer, original)
 
     if mode == "fresh":
         target, previous = directory(tmp_path, "target") / db.name, None
@@ -663,6 +667,9 @@ def test_restore_revokes_known_browser(
     clock.advance(store.WINDOW_SECONDS)
     with fixture_client(target, clock=clock) as client:
         observed["pre_restore_cookie_lane"] = cookie_lane(client, target, clock(), editor, saved)
+        if credential == "older":
+            clock.advance(store.WINDOW_SECONDS)
+            observed["original_cookie_after_restore_lane"] = cookie_lane(client, target, clock(), editor, original)
         clock.advance(store.WINDOW_SECONDS)
         minted = sign_in(client, editor.username, editor.password).cookies.get(DEVICE)
     with fixture_client(target, clock=clock) as client:
@@ -678,6 +685,11 @@ def test_restore_revokes_known_browser(
     clock.advance(store.WINDOW_SECONDS)
     with fixture_client(target, clock=clock) as client:
         observed["pre_restore_cookie_lane_2"] = cookie_lane(client, target, clock(), editor, saved)
+        if credential == "older":
+            clock.advance(store.WINDOW_SECONDS)
+            observed["original_cookie_after_restore_lane_2"] = cookie_lane(
+                client, target, clock(), editor, original,
+            )
         clock.advance(store.WINDOW_SECONDS)
         observed["post_restore_cookie_lane_2"] = cookie_lane(client, target, clock(), editor, minted)
 
@@ -696,6 +708,10 @@ def test_restore_revokes_known_browser(
     }
     if mode == "replace":
         expected["restore1_differs_from_target"] = True
+    if credential == "older":
+        expected["original_cookie_after_reset_lane"] = "ordinary"
+        expected["original_cookie_after_restore_lane"] = "ordinary"
+        expected["original_cookie_after_restore_lane_2"] = "ordinary"
     assert observed == expected
 
 
@@ -713,6 +729,11 @@ def test_known_browser_cookie_is_stale_after_reupgrade(
         copy = directory(tmp_path, name) / "inventory.db"
         copy.write_bytes(snapshot)
         copies.append(copy)
+    # A supported rollback restores the v7 backup, and the v7 restore clears sessions.
+    for copy in copies:
+        with closing(connect(copy)) as conn, transaction(conn, write=True):
+            conn.execute("DELETE FROM sessions")
+    assert [rows(copy, "SELECT * FROM sessions") for copy in copies] == [[], []]
     with fixture_client(copies[0], clock=clock) as client:
         saved = sign_in(client, account.username, account.password).cookies.get(DEVICE)
     with fixture_client(copies[0], clock=clock) as client:
