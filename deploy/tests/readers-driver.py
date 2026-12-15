@@ -200,6 +200,61 @@ def pdu(hub: Hub) -> None:
     print(json.dumps({"sentry4": "fresh", "sentry3": "fresh", "other": "unsupported", "linked_outlet": "energized"}))
 
 
+def switch(hub: Hub) -> None:
+    assert hub.expect("GET", INVENTORY, 200)["assets"] == []
+    identity = "02:15:00:00:00:01"
+    name = "Synthetic switch"
+    source = hub.expect("POST", READERS, 201, {
+        "adapter": "snmp-switch", "name": name, "host": socket.gethostbyname("switch"), "port": 1161,
+        "credential": {"community": COMMUNITY},
+    })
+    asset = source["asset_id"]
+    created, = hub.expect("GET", INVENTORY, 200)["assets"]
+    assert created["id"] == asset and created["components"] == []
+    path = f"{READERS}/{source['id']}"
+    found = hub.expect("POST", path + "/discover", 200)
+    assert found["identities"] == [identity] and found["provenance"] == "Dell OS9 SNMP"
+    revision = hub.expect("GET", INVENTORY, 200)["revision"]
+    enabled = hub.expect("POST", path + "/enable", 200, {"identity": found["identities"][0]},
+                         **{"If-Match": '"reader-1"'})
+    assert (enabled["created"], enabled["adopted"], enabled["skipped"]) == (2, 0, 2), enabled
+    inventory = hub.expect("GET", INVENTORY, 200)
+    assert inventory["revision"] == revision + 1
+    components = inventory["assets"][0]["components"]
+    assert {(part["kind"], part["label"]) for part in components} == {("port", "Ethernet 1/1"), ("port", "Ethernet 1/2")}
+    port_id, = [part["id"] for part in components if part["label"] == "Ethernet 1/1"]
+
+    def write(path: str, body: object) -> Any:
+        current = hub.expect("GET", INVENTORY, 200)["revision"]
+        return hub.expect("POST", INVENTORY + path, 201, body, **{"If-Match": f'"inventory-{current}"'})
+
+    node = write("/assets", {"kind": "node", "name": "Synthetic node"})["id"]
+    interface = write(f"/assets/{node}/components", {"kind": "interface", "label": "Test NIC"})["id"]
+    link = write("/links", {
+        "kind": "ethernet", "a": {"asset_id": asset, "component_id": port_id},
+        "b": {"asset_id": node, "component_id": interface}, "confirmed": True, "evidence_note": "Synthetic verified link",
+    })["id"]
+
+    deadline = time.monotonic() + 60
+    while True:
+        node_view = hub.expect("GET", f"/api/v1/nodes/{node}", 200)["node"]
+        item, = node_view["switches"]
+        reading = item["observation"] or {}
+        if reading.get("quality") == "fresh":
+            break
+        assert time.monotonic() < deadline, reading
+        time.sleep(0.2)
+    assert (reading["identity"], reading["provenance"]) == ("verified", "Dell OS9 SNMP")
+    assigned, = item["ports"]
+    assert (assigned["id"], assigned["link"]["id"]) == (port_id, link)
+    assert assigned["speed"]["value"] == 10000 and assigned["vlans"]["value"] == [10]
+    assert assigned["macs"]["value"] == ["02:15:00:00:01:10", "02:15:00:00:01:11", "02:15:00:00:01:12"]
+    networking, = hub.expect("GET", "/api/v1/networking", 200)["switches"]
+    other, = [port for port in networking["ports"] if port["id"] != port_id]
+    assert other["vlans"]["value"] == [] and other["macs"]["value"] == ["02:15:00:00:01:10"]
+    print(json.dumps({"identity": identity, "ethernet_ports": len(components), "linked_switch_port": assigned["label"]}))
+
+
 def main() -> None:
     hub = Hub()
     hub.sign_in()
@@ -207,6 +262,8 @@ def main() -> None:
         first(hub)
     elif sys.argv[1] == "pdu":
         pdu(hub)
+    elif sys.argv[1] == "switch":
+        switch(hub)
     else:
         restart(hub, sys.argv[2])
 

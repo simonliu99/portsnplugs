@@ -103,6 +103,18 @@ Saving a change to the source or changing the UPS asset's management address dis
 
 Saving a source or changing the PDU's management address disables it. Enable it again to check the bound serial and discover newly reported outlets. To rediscover while the source is enabled, select **Disable**, then **Enable**. An outlet the unit stops reporting stays in inventory with its assignment and reads **Not observed**. Renaming an outlet in inventory preserves its device ID and assignment.
 
+### Dell OS9 switches
+
+1. Configure a read-only SNMP v2c community restricted to the hub's IP address. Confirm that the community can read the required tables and that the site's approved authorization check refuses a write. SNMP v2c sends the community in clear text. Choose a community that does not occur in the switch's interface names or MAC addresses.
+2. Record the bridge MAC address from the switch. Check the port and status columns in both forwarding tables with the read-only community. Verify a known learned address on the default VLAN in `dot1dTpFdbPort` and `dot1dTpFdbStatus` and another on a nondefault VLAN in `dot1qTpFdbPort` and `dot1qTpFdbStatus`. Where [Dell KB 000140453](https://www.dell.com/support/kbdoc/en-sg/000140453/force10-how-to-view-mac-address-table-entries-via-snmp-from-dell-force10-switches) applies, enable and save `enable-dot1d-mibwalk` on the switch, then check the default-VLAN read again.
+3. In **Sources**, select **Add reader source** and choose **Dell OS9 switch over SNMP**. Enter the device IP address, port (161 by default), and community. Name a new switch or choose an existing switch without a source. Save it, select **Enable**, and compare the reported bridge MAC address with the one you recorded before confirming.
+4. Verify that the switch reports the intended physical ports as Ethernet, with stable interface names and explicit `dot1dBasePortIfIndex` mappings. In **Networking**, check the discovered ports, speeds, memberships by VLAN ID, and learned MACs against known connections. The hub reads current VLAN egress membership at time mark 0. When that subtree is empty, it reads static egress membership. Each membership requires a VLAN ID from 1 to 4094 and an explicit mapping to the Ethernet port. MAC addresses learned on a link aggregation group are outside member-port attribution.
+5. In **Nodes**, add each system and its network interfaces. Use **Add link** to assign each interface to the corresponding switch port and record how you verified it. Check **Sources** for `fresh` quality and `verified` identity.
+
+A switch can report VLAN membership using a local index instead of the VLAN ID. The live reader skips those rows and logs `vlan_local_index_unsupported`. If every reported VLAN has a local index, live VLAN lists are empty even when port speeds and MAC addresses are available. To record those memberships, configure a `switch-snapshot` source in the site file for that switch. The site file takes precedence for the asset, and each imported snapshot supplies its speed, VLANs, and MAC addresses.
+
+Saving a source or changing the switch's management address disables it. Enable it again to check the bound bridge MAC address and discover newly reported ports. A port the switch stops reporting stays in inventory with its assignment. Renaming a port in inventory preserves its device key and assignment.
+
 ## Address
 
 With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page, or the Setup page before the first account exists. Setup needs the newest code from the container log.
@@ -270,7 +282,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 
 | Source | Synthetic fixture | Captured snapshot | Live qualification |
 | --- | --- | --- | --- |
-| Switch | Synthetic switch response | Manual switch snapshot import exercised with synthetic data | Pending separate commissioning |
+| Switch | Synthetic Dell OS9 tables served by an isolated net-snmp agent | Manual switch snapshot import exercised with synthetic data | Pending commissioning on the operator's switch, including bridge identity, read-only permissions, forwarding tables, and VLAN port attribution |
 | PDU | Synthetic Sentry3 and Sentry4 SNMP walks | No device capture | Pending commissioning on the operator's PDU. The packaged suite uses isolated net-snmp agents. |
 | UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |

@@ -1,4 +1,4 @@
-# Independent net-snmp server and client for the synthetic Sentry qualification.
+# Independent net-snmp server and client for synthetic SNMP qualification.
 FROM debian:bookworm-slim
 ENV MIBS=""
 RUN apt-get update && apt-get install -y --no-install-recommends snmpd snmp python3 \

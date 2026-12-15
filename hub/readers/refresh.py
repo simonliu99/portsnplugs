@@ -17,9 +17,11 @@ from hub.readers.fixture import (
     IdentityMismatch,
     OutletSample,
     PduSample,
+    PortSample,
     Sample,
     Settings,
     Source,
+    SwitchSample,
     Transport,
     encode_sample,
     normalize,
@@ -133,6 +135,13 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
                 for key, value in found.outlet_states if key in dispatch.component_ids
             )
             return PduSample(kind="pdu", outlets=outlets), None, found.provenance
+        if dispatch.adapter == "snmp-switch":
+            ports = [
+                PortSample(id=dispatch.component_ids[port.key], speed_mbps=port.speed_mbps,
+                           vlans=port.vlans, macs=port.macs)
+                for port in found.ports if port.key in dispatch.component_ids
+            ]
+            return SwitchSample(kind="switch", ports=tuple(sorted(ports, key=lambda port: port.id))), None, found.provenance
         if found.sample is None:
             raise ReaderFailure("identity_mismatch")
         return found.sample, None, found.provenance
