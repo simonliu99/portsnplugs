@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -8,11 +9,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from hub.readers import redfish
+from hub.readers import bmc, redfish, store
+from hub.readers.device import Found, Target
 from hub.tests.bmc import IDENTITY, create, draft, leaves, peer_at
 from hub.tests.readers import READERS, ReaderCase, change, enable, observation, query
 from hub.tests.sentry import poll
-from hub.tests.sim.redfish import OTHER_UUID, ROOT, Certificate, Peer, Request
+from hub.tests.sim.redfish import MEMBER, OTHER_UUID, ROOT, Certificate, Peer, Request
 from hub.tests.support import INVENTORY, fixture_client, login, provision, seeded
 
 __all__ = ["leaves", "peer_at"]
@@ -211,6 +213,46 @@ def test_redfish_identity_mismatch_retains_marked_sample(
             assert current["observation"]["collected_at"] == original["observation"]["collected_at"]
 
 
+def test_redfish_late_reply_keeps_the_prior_sample(
+    readers: ReaderCase, peer_at: Callable[..., Peer], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    peer = peer_at()
+    order: list[str] = []
+    fired = Event()
+
+    def hold(request: Request) -> None:
+        if request.path == MEMBER:
+            order.append("held")
+            # Hang guard only: the read's bound releases the reply.
+            order.append("released" if fired.wait(10) else "guard")
+
+    async def bounded(target: Target, identity: str | None) -> Found:
+        try:
+            return await bmc.read(target, identity)
+        except asyncio.CancelledError:
+            order.append("fired")
+            fired.set()
+            raise
+
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = create(client, security, peer, timeout_seconds=1)
+        enable(client, security, source["id"], 1, IDENTITY)
+        poll(readers)
+        original = node(client, source)["bmc"]
+        assert original["power"]["value"] == "on"
+        peer.power = "Off"
+        peer.hook = hold
+        monkeypatch.setitem(store.READERS, "bmc", bounded)
+        readers.clock.advance(60)
+        poll(readers)
+        late = node(client, source)["bmc"]
+        assert late["power"] == original["power"], "A reply after the read's bound produced a new sample"
+        assert late["observation"]["collected_at"] == original["observation"]["collected_at"]
+        assert (late["observation"]["failure"], late["observation"]["quality"]) == ("timeout", "stale")
+        assert order[:2] == ["held", "fired"], order
+
+
 def test_redfish_certificate_mismatch_retains_marked_sample(
     readers: ReaderCase, peer_at: Callable[..., Peer], leaves: tuple[Certificate, Certificate],
     monkeypatch: pytest.MonkeyPatch,
@@ -288,10 +330,13 @@ def test_bmc_node_projection(readers: ReaderCase, peer_at: Callable[..., Peer]) 
         assert discover(client, security, source)["identities"] == [IDENTITY]
         assert node(private_view, source)["bmc"] is None
         enable(client, security, source["id"], 1, IDENTITY)
-        assert node(private_view, source)["bmc"]["power"]["value"] is None
+        pending = node(private_view, source)["bmc"]
+        assert pending is not None, "The BMC panel is missing before the first sample"
+        assert pending["power"]["value"] is None
         poll(readers)
         visible = node(private_view, source)
-        assert visible["bmc"]["power"]["value"] == "on"
+        assert visible["bmc"] is not None, "The BMC panel is missing after the first sample"
+        assert visible["bmc"]["power"]["value"] == "on", "The BMC reading was lost"
         assert visible["bmc"]["health"]["value"] == "ok"
         assert visible["cpu"]["value"] is None and visible["pdus"] == []
         assert visible["bmc"]["observation"]["identity"] == "verified"

@@ -95,9 +95,13 @@ def test_redfish_send_allows_only_same_peer_read_requests(peer_at: Callable[...,
         "Name": "Systems", "Members": [{"@odata.id": link}],
     })):
         peer.replies[COLLECTION] = reply
-        with pytest.raises(ReaderFailure, match="^refused$"):
+        failure = None
+        try:
             run(bmc.read(target(peer), IDENTITY))
-        assert other.connections == 0
+        except ReaderFailure as exc:
+            failure = exc.code
+        assert other.connections == 0, "The read followed a link to another listener"
+        assert failure == "refused"
 
 
 def test_redfish_application_writes_use_guarded_entry() -> None:
