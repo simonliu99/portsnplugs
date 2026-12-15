@@ -1,5 +1,6 @@
 import fcntl
 import os
+import re
 import sqlite3
 import stat
 import sys
@@ -8,23 +9,44 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
+from secrets import token_hex
 from threading import Event
 from time import monotonic
 
 import pytest
+from fastapi.testclient import TestClient
 
 from hub import backup as recovery
 from hub import cli as cli_module
+from hub.auth import store
 from hub.auth.http import SESSION_COOKIE
 from hub.auth.store import reenable_login, review_recovery
-from hub.db import MIGRATIONS, connect, data_volume_lock, migrate, open_directory
+from hub.db import (
+    MIGRATIONS,
+    connect,
+    data_volume_lock,
+    migrate,
+    migrate_site,
+    open_directory,
+    transaction,
+)
 from hub.demo import fixture_open
 from hub.models import utc_now
 from hub.tests.compat import materialize, provision_v2
 from hub.tests.readers import SITE_ID, ReaderCase, enable, observation, query
 from hub.tests.sentry import add_pdu, community_echo_walk, poll
 from hub.tests.sim.snmp import COMMUNITY, Simulator
-from hub.tests.support import Account, cli, cli_argv, fixture_client, login, provision, seeded
+from hub.tests.support import (
+    ORIGIN,
+    Account,
+    TestClock,
+    cli,
+    cli_argv,
+    fixture_client,
+    login,
+    provision,
+    seeded,
+)
 
 PROFILE = "demo:dual"
 OPERATOR = "fixture-operator"
@@ -469,3 +491,268 @@ def test_restore_preserves_pending_recovery(source: tuple[Path, str, Path], tmp_
     with fixture_client(target) as client:
         login(client, Account(editor.username, password))
     assert rows(target, "SELECT action FROM audit_events WHERE action = 'login.reenable'") == [("login.reenable",)]
+
+
+DEVICE = "__Host-pp-device"
+HEX32 = re.compile(r"[0-9a-f]{32}")
+
+
+def generation_of(database: Path) -> str | None:
+    """Read the restore generation, recording None where the schema has no such table."""
+    with closing(connect(database)) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'auth_restore_state'").fetchone() is None:
+            return None
+        row = conn.execute("SELECT generation FROM auth_restore_state").fetchone()
+        return None if row is None else str(row[0])
+
+
+def attempt_rows(database: Path) -> list[tuple[object, ...]]:
+    return rows(database, "SELECT bucket, window_start, count FROM login_attempts ORDER BY bucket")
+
+
+def v7_volume(tmp_path: Path) -> tuple[Path, Account]:
+    """Back up a legacy volume migrated through schema 7 by the shipped migrations."""
+    database = materialize("v2-session", directory(tmp_path, "v7"))
+    username, password, _, _ = provision_v2(database, "v2-session")
+    with closing(connect(database)) as conn, transaction(conn, write=True):
+        migrate(conn, conn.execute("PRAGMA user_version").fetchone()[0], target=7)
+    return database, Account(username, password)
+
+
+def refusals(client: TestClient, database: Path, username: str) -> tuple[list[int], int]:
+    statuses = []
+    for _ in range(2):
+        client.cookies.clear()
+        csrf = client.get("/auth/bootstrap").json()["csrf_token"]
+        statuses.append(client.post(
+            "/auth/login", headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+            json={"username": username, "password": "wrong-" + token_hex(8)},
+        ).status_code)
+    [(account_id,)] = rows(database, f"SELECT id FROM accounts WHERE username = '{username}'")
+    throttled = rows(
+        database,
+        "SELECT count(*) FROM audit_events WHERE action = 'login.failed'"
+        f" AND subject_id = '{account_id}' AND json_extract(after_json, '$.outcome') = 'throttled'",
+    )
+    return statuses, int(throttled[0][0])  # type: ignore[call-overload]
+
+
+def test_v7_login_attempts_migrate_on_open_and_restore(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, site, folder = source
+    clock = TestClock()
+    legacy, account = v7_volume(tmp_path)
+    second = int(clock().timestamp())
+    [(account_id,)] = rows(legacy, f"SELECT id FROM accounts WHERE username = '{account.username}'")
+    with closing(connect(legacy)) as conn:
+        conn.execute("DELETE FROM login_attempts")
+        conn.executemany(
+            "INSERT INTO login_attempts VALUES (?, ?, ?)",
+            [("global", second, 40), (account_id, second, 5), ("unknown", second, 2)],
+        )
+    artifact = recovery.backup(legacy, folder, site, PROFILE)
+    original = artifact.read_bytes()
+    surviving = sorted([(account_id, second, 5), ("unknown", second, 2)])
+    marker = "5" * 32
+    results: dict[str, dict[str, object]] = {}
+
+    startup = directory(tmp_path, "startup") / "inventory.db"
+    startup.write_bytes(original)
+    with fixture_client(startup, clock=clock):
+        pass
+    first = generation_of(startup)
+    observed: dict[str, object] = {
+        "attempt_rows": attempt_rows(startup),
+        "schema_version": rows(startup, "PRAGMA user_version")[0][0],
+        "generation_is_hex32": first is not None and HEX32.fullmatch(first) is not None,
+    }
+    with fixture_client(startup, clock=clock) as client:
+        observed["generation_kept_across_two_starts"] = first is not None and generation_of(startup) == first
+        observed["exhausted_bucket_first_refusal"] = refusals(client, startup, account.username)
+    results["startup"] = observed
+
+    for mode in ("fresh", "replace"):
+        staged: dict[str, str | None] = {}
+        real = migrate_site
+
+        def observe(conn: sqlite3.Connection, site_id: str, profile: str) -> None:
+            real(conn, site_id, profile)
+            present = conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'auth_restore_state'").fetchone()
+            value = conn.execute("SELECT generation FROM auth_restore_state").fetchone() if present else None
+            staged["generation"] = None if value is None else str(value[0])
+
+        target = (
+            directory(tmp_path, mode) / "inventory.db" if mode == "fresh" else seeded(directory(tmp_path, mode))
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(recovery, "migrate_site", observe)
+            patch.setattr(recovery, "token_hex", lambda _size: marker)
+            restore(target, artifact, site, replace=mode == "replace")
+        captured = staged.get("generation")
+        print(mode, "staged", captured, "published", generation_of(target))
+        observed = {
+            "attempt_rows": attempt_rows(target),
+            "schema_version": rows(target, "PRAGMA user_version")[0][0],
+            "staged_generation_is_hex32": captured is not None and HEX32.fullmatch(captured) is not None,
+            "published_generation_is_marker": generation_of(target) == marker,
+            "marker_differs_from_staged": captured is not None and captured != marker,
+            "artifact_bytes_unchanged": artifact.read_bytes() == original,
+        }
+        with fixture_client(target, clock=clock) as client:
+            observed["exhausted_bucket_first_refusal"] = refusals(client, target, account.username)
+        results[mode] = observed
+
+    common = {"attempt_rows": surviving, "schema_version": 8, "exhausted_bucket_first_refusal": ([429, 429], 1)}
+    restored = common | {
+        "staged_generation_is_hex32": True, "published_generation_is_marker": True,
+        "marker_differs_from_staged": True, "artifact_bytes_unchanged": True,
+    }
+    assert results == {
+        "startup": common | {"generation_is_hex32": True, "generation_kept_across_two_starts": True},
+        "fresh": restored,
+        "replace": restored,
+    }
+
+
+@pytest.mark.parametrize("credential", ["same", "older"])
+@pytest.mark.parametrize("mode", ["fresh", "replace"])
+def test_restore_revokes_known_browser(
+    source: tuple[Path, str, Path], tmp_path: Path, mode: str, credential: str,
+) -> None:
+    from hub.tests.test_auth import cookie_lane, sign_in
+
+    db, site, folder = source
+    clock = TestClock()
+    editor = provision(db, "editor")
+    observed: dict[str, object] = {}
+    with fixture_client(db, clock=clock) as client:
+        saved = sign_in(client, editor.username, editor.password).cookies.get(DEVICE)
+        clock.advance(store.WINDOW_SECONDS)
+        observed["source_cookie_lane"] = cookie_lane(client, db, clock(), editor, saved)
+    [(account_id,)] = rows(db, f"SELECT id FROM accounts WHERE username = '{editor.username}'")
+    second = int(clock().timestamp())
+    buckets = sorted([(account_id, second, 2), (f"known:{account_id}", second, 6), ("unknown", second, 3)])
+    with closing(connect(db)) as conn:
+        conn.execute("DELETE FROM login_attempts")
+        conn.executemany("INSERT INTO login_attempts VALUES (?, ?, ?)", buckets)
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    archived = generation_of(artifact)
+    accounts = rows(artifact, "SELECT * FROM accounts ORDER BY id")
+    original = saved
+    if credential == "older":
+        # The saved cookie comes from a password set after the backup; the original cookie,
+        # issued under the backed-up password, is kept to check after the reset and restores.
+        newer = Account(editor.username, token_hex(24))
+        store.change_account(db, editor.username, "reset", OPERATOR, clock(), password=newer.password)
+        clock.advance(store.WINDOW_SECONDS)
+        with fixture_client(db, clock=clock) as client:
+            saved = sign_in(client, newer.username, newer.password).cookies.get(DEVICE)
+            clock.advance(store.WINDOW_SECONDS)
+            observed["original_cookie_after_reset_lane"] = cookie_lane(client, db, clock(), newer, original)
+
+    if mode == "fresh":
+        target, previous = directory(tmp_path, "target") / db.name, None
+    else:
+        target = seeded(directory(tmp_path, "target"))
+        previous = generation_of(target)
+    restore(target, artifact, site, replace=mode == "replace")
+    first = generation_of(target)
+    observed["restore1_differs_from_archive"] = first is not None and first != archived
+    if mode == "replace":
+        observed["restore1_differs_from_target"] = first is not None and first != previous
+    observed["attempt_rows"] = attempt_rows(target)
+    observed["accounts"] = rows(target, "SELECT * FROM accounts ORDER BY id")
+    observed["sessions"] = rows(target, "SELECT * FROM sessions")
+    clock.advance(store.WINDOW_SECONDS)
+    with fixture_client(target, clock=clock) as client:
+        observed["pre_restore_cookie_lane"] = cookie_lane(client, target, clock(), editor, saved)
+        if credential == "older":
+            clock.advance(store.WINDOW_SECONDS)
+            observed["original_cookie_after_restore_lane"] = cookie_lane(client, target, clock(), editor, original)
+        clock.advance(store.WINDOW_SECONDS)
+        minted = sign_in(client, editor.username, editor.password).cookies.get(DEVICE)
+    with fixture_client(target, clock=clock) as client:
+        clock.advance(store.WINDOW_SECONDS)
+        observed["post_restore_cookie_kept_after_reopen_lane"] = cookie_lane(client, target, clock(), editor, minted)
+
+    before = generation_of(target)
+    restore(target, artifact, site, replace=True)
+    again = generation_of(target)
+    print(mode, credential, "archived", archived, "previous", previous, "first", first, "second", again)
+    observed["restore2_differs_from_archive"] = again is not None and again != archived
+    observed["restore2_differs_from_previous_target"] = again is not None and again != before
+    clock.advance(store.WINDOW_SECONDS)
+    with fixture_client(target, clock=clock) as client:
+        observed["pre_restore_cookie_lane_2"] = cookie_lane(client, target, clock(), editor, saved)
+        if credential == "older":
+            clock.advance(store.WINDOW_SECONDS)
+            observed["original_cookie_after_restore_lane_2"] = cookie_lane(
+                client, target, clock(), editor, original,
+            )
+        clock.advance(store.WINDOW_SECONDS)
+        observed["post_restore_cookie_lane_2"] = cookie_lane(client, target, clock(), editor, minted)
+
+    expected: dict[str, object] = {
+        "source_cookie_lane": "known",
+        "restore1_differs_from_archive": True,
+        "attempt_rows": buckets,
+        "accounts": accounts,
+        "sessions": [],
+        "pre_restore_cookie_lane": "ordinary",
+        "post_restore_cookie_kept_after_reopen_lane": "known",
+        "restore2_differs_from_archive": True,
+        "restore2_differs_from_previous_target": True,
+        "pre_restore_cookie_lane_2": "ordinary",
+        "post_restore_cookie_lane_2": "ordinary",
+    }
+    if mode == "replace":
+        expected["restore1_differs_from_target"] = True
+    if credential == "older":
+        expected["original_cookie_after_reset_lane"] = "ordinary"
+        expected["original_cookie_after_restore_lane"] = "ordinary"
+        expected["original_cookie_after_restore_lane_2"] = "ordinary"
+    assert observed == expected
+
+
+def test_known_browser_cookie_is_stale_after_reupgrade(
+    source: tuple[Path, str, Path], tmp_path: Path,
+) -> None:
+    from hub.tests.test_auth import cookie_lane, sign_in
+
+    _, site, folder = source
+    clock = TestClock()
+    legacy, account = v7_volume(tmp_path)
+    snapshot = recovery.backup(legacy, folder, site, PROFILE).read_bytes()
+    copies = []
+    for name in ("upgrade", "reupgrade"):
+        copy = directory(tmp_path, name) / "inventory.db"
+        copy.write_bytes(snapshot)
+        copies.append(copy)
+    # A supported rollback restores the v7 backup, and the v7 restore clears sessions.
+    for copy in copies:
+        with closing(connect(copy)) as conn, transaction(conn, write=True):
+            conn.execute("DELETE FROM sessions")
+    assert [rows(copy, "SELECT * FROM sessions") for copy in copies] == [[], []]
+    with fixture_client(copies[0], clock=clock) as client:
+        saved = sign_in(client, account.username, account.password).cookies.get(DEVICE)
+    with fixture_client(copies[0], clock=clock) as client:
+        clock.advance(store.WINDOW_SECONDS)
+        first_lane = cookie_lane(client, copies[0], clock(), account, saved)
+    with fixture_client(copies[1], clock=clock) as client:
+        clock.advance(store.WINDOW_SECONDS)
+        second_lane = cookie_lane(client, copies[1], clock(), account, saved)
+    generations = [generation_of(copy) for copy in copies]
+    print("generations", generations)
+    observed = {
+        "initial_generations_differ": None not in generations and generations[0] != generations[1],
+        "first_upgrade_cookie_lane": first_lane,
+        "reupgrade_cookie_lane": second_lane,
+        "account_kept": rows(copies[1], f"SELECT count(*) FROM accounts WHERE username = '{account.username}'"),
+    }
+    assert observed == {
+        "initial_generations_differ": True,
+        "first_upgrade_cookie_lane": "known",
+        "reupgrade_cookie_lane": "ordinary",
+        "account_kept": [(1,)],
+    }

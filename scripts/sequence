@@ -32,9 +32,9 @@ case "$focus" in
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
     image-metadata) steps=(checkout image) ;;
-    seed-atomic|read-navigation|refresh-attribution|refresh-metric-identity|refresh-identity-history|refresh-age|refresh-clock-rollback|refresh-generation|refresh-loss|refresh-storage|demo-guard|demo-settings|demo-volume-switch|p2-hub|auth-reads|auth-boundary|auth-limit|auth-epochs|auth-reset-race|edit-permissions|read-thread|edit-demotion|edit-revision|edit-audit|edit-retirement|edit-seed|binding-suspension|schema-upgrade)
+    seed-atomic|read-navigation|refresh-attribution|refresh-metric-identity|refresh-identity-history|refresh-age|refresh-clock-rollback|refresh-generation|refresh-loss|refresh-storage|demo-guard|demo-settings|demo-volume-switch|p2-hub|auth-reads|auth-boundary|auth-limit|auth-audit-bound|auth-availability|auth-known-browser|auth-known-browser-restart|auth-epochs|auth-reset-race|edit-permissions|read-thread|edit-demotion|edit-revision|edit-audit|edit-retirement|edit-seed|binding-suspension|schema-upgrade)
         steps=(checkout python-env python-deps hub-tests) ;;
-    schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-links|recovery-hub|backup-plain|backup-credentials|backup-schema|backup-rotation|backup-lock|backup-sync|restore-occupancy|recovery-reset|restore-schema|restore-wal|restore-volume-lock|restore-backup-lock|restore-plain)
+    schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-action|audit-links|recovery-hub|auth-known-browser-restore|auth-attempt-migration|backup-plain|backup-credentials|backup-schema|backup-rotation|backup-lock|backup-sync|restore-occupancy|recovery-reset|restore-schema|restore-wal|restore-volume-lock|restore-backup-lock|restore-plain)
         steps=(checkout python-env python-deps hub-tests) ;;
     inventory-export|site-settings|site-import|readiness-hub|browser-http-hub) steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
@@ -49,7 +49,7 @@ case "$focus" in
     readers-nut) steps=(checkout image readers) ;;
     readers-pdu) steps=(checkout image readers-pdu) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
-    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-settings|browser-focus|browser-narrow|browser-readers)
+    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     container-start|container-setup|container-browser-http|container-browser-upgrade)
@@ -239,6 +239,14 @@ for phase in "${steps[@]}"; do
                 auth-reads) tests=(hub/tests/test_auth.py::test_every_api_read_requires_session) ;;
                 auth-boundary) tests=(hub/tests/test_auth.py::test_login_logout_boundary) ;;
                 auth-limit) tests=(hub/tests/test_auth.py::test_rate_limits_persist_and_share_unknown_bucket) ;;
+                auth-audit-bound) tests=(hub/tests/test_auth.py::test_throttled_attempts_write_one_audit_event_per_bucket_per_window) ;;
+                auth-availability) tests=(hub/tests/test_auth.py::test_sign_in_survives_failures_on_every_other_account) ;;
+                auth-known-browser)
+                    tests=(
+                        hub/tests/test_auth.py::test_known_browser_signs_in_while_its_account_is_locked_out
+                        hub/tests/test_auth.py::test_device_cookie_is_bound_to_account_credential_and_time
+                    ) ;;
+                auth-known-browser-restart) tests=(hub/tests/test_auth.py::test_known_browser_survives_restart) ;;
                 auth-epochs) tests=(hub/tests/test_auth.py::test_sessions_revoke_or_expire) ;;
                 auth-reset-race) tests=(hub/tests/test_auth.py::test_reset_between_verification_and_session_publication) ;;
                 edit-permissions) tests=(hub/tests/test_inventory_http.py::test_mounted_inventory_write_matrix) ;;
@@ -308,9 +316,20 @@ for phase in "${steps[@]}"; do
                 reader-site-file) tests=("$live_tests::test_site_file_wins_over_reader_source") ;;
                 audit-hub) tests=(hub/tests/test_audit.py) ;;
                 audit-access) tests=(hub/tests/test_audit.py::test_audit_requires_current_editor) ;;
+                audit-action) tests=(hub/tests/test_audit.py::test_audit_filters_by_action) ;;
                 audit-links) tests=(hub/tests/test_audit.py::test_link_associations_cover_previous_and_current_endpoints) ;;
                 audit-legacy) tests=(hub/tests/test_audit.py::test_v1_seed_filters_work_after_v2_account_and_current_startup) ;;
                 recovery-hub) tests=(hub/tests/test_backup.py) ;;
+                auth-known-browser-restore)
+                    tests=(
+                        hub/tests/test_backup.py::test_restore_revokes_known_browser
+                        hub/tests/test_auth.py::test_known_browser_survives_restart
+                    ) ;;
+                auth-attempt-migration)
+                    tests=(
+                        hub/tests/test_backup.py::test_v7_login_attempts_migrate_on_open_and_restore
+                        hub/tests/test_backup.py::test_known_browser_cookie_is_stale_after_reupgrade
+                    ) ;;
                 backup-plain|restore-wal) tests=(hub/tests/test_backup.py::test_plain_backup_copies_online) ;;
                 backup-credentials) tests=(hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential) ;;
                 backup-schema) tests=(hub/tests/test_backup.py::test_plain_backup_keeps_source_schema) ;;
@@ -341,6 +360,8 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'keeps a stale draft open' ;;
                 browser-audit)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" audit.spec.ts ;;
+                browser-signin)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" signin.spec.ts ;;
                 browser-readers)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" readers.spec.ts ;;
                 browser-settings)
