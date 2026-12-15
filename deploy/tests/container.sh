@@ -9,14 +9,15 @@ case_name=${4:-}
 generic_site=/app/fixtures/generic/site.json
 
 if [[ -z "$case_name" ]]; then
-    for case_name in start tls address mode setup readiness; do
+    for case_name in start tls address mode setup readiness browser-http browser-upgrade; do
         "$0" "$image" "$run" "$base_project" "$case_name"
     done
-    echo '6 cases passed: generic HTTPS start, sign-in and inventory export, verified and mounted certificates, address modes, packaged site mode, web setup, active-volume readiness'
+    echo '8 cases passed: generic HTTPS start, certificates, address modes, packaged site mode, web setup, readiness, browser HTTP policy, warm browser upgrade'
     exit
 fi
 [[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
-   "$case_name" == setup || "$case_name" == readiness ]] ||
+   "$case_name" == setup || "$case_name" == readiness || "$case_name" == browser-http ||
+   "$case_name" == browser-upgrade ]] ||
     { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
 
 source deploy/tests/support.sh
@@ -63,6 +64,13 @@ hub_volume() {
     [[ -n "$name" && "$name" != *$'\n'* ]] ||
         { printf 'container: expected one inventory volume, found [%s]\n' "$name" >&2; return 1; }
     printf '%s\n' "$name"
+}
+
+browser_editor() {
+    username="editor-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
+    password=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+    printf '%s\n' "$password" | "${compose[@]}" exec -T hub \
+        python -m hub.cli "$@" accounts create "$username" --role editor --operator test
 }
 
 if [[ "$case_name" == start ]]; then
@@ -415,7 +423,63 @@ PY
     expect 'helper.err scan clean' test "$helper_scan_status" = 0
     # Bash 3.2 does not apply set -e to a false (( )) or [[ ]], so each check exits explicitly.
     (( failed == 0 )) || exit 1
-    result='1 case passed: web setup with the newest log code, rotation, retry after a failure, closed after setup, redacted failure paths'
+    result='1 case passed: web setup under enforcing browser policy, code rotation, retry, closure, and redacted failure paths'
+elif [[ "$case_name" == browser-http ]]; then
+    # The source is a disposable CLI-seeded dual fixture. The generic destination stays empty.
+    "${compose[@]}" run --rm --no-deps -T --pull never hub sh -eu -c '
+        dir=$(mktemp -d)
+        python -m hub.cli --database "$dir/source.db" --fixture dual init
+        python -m hub.cli --database "$dir/source.db" --fixture dual seed --operator browser-fixture
+        python -m hub.cli --database "$dir/source.db" --fixture dual export --for-web --operator browser-fixture --file "$dir/export.json"
+        cat "$dir/export.json"
+    ' > "$artifact/export.json"
+    start_hub
+    browser_editor --site "$generic_site"
+    mkdir "$artifact/generic"
+    generic_status=0
+    PORTSNPLUGS_TEST_PASSWORD="$password" run_browser_test deploy/tests/container-browser-http.cjs \
+        generic "$PORTSNPLUGS_ORIGIN" "$artifact/generic" "$username" "$artifact/export.json" || generic_status=$?
+    "${compose[@]}" down --volumes --remove-orphans
+
+    compose+=(-f deploy/tests/compose.fixture-test.yaml)
+    run_cli init
+    run_cli seed --operator browser-fixture
+    start_hub
+    browser_editor --fixture dual
+    mkdir "$artifact/populated"
+    populated_status=0
+    PORTSNPLUGS_TEST_PASSWORD="$password" run_browser_test deploy/tests/container-browser-http.cjs \
+        populated "$PORTSNPLUGS_ORIGIN" "$artifact/populated" "$username" || populated_status=$?
+    (( generic_status == 0 && populated_status == 0 )) || exit 1
+    result='1 case passed: packaged browser headers and caching, framing refusal, HTML 404, 8 screens, and dialogs'
+elif [[ "$case_name" == browser-upgrade ]]; then
+    build="$artifact/web-b"
+    (
+        umask 022
+        mkdir "$build"
+        cp web/index.html web/package.json web/package-lock.json web/tsconfig.json web/vite.config.ts "$build/"
+        cp -R web/src "$build/src"
+        ln -s "$(pwd)/web/node_modules" "$build/node_modules"
+        python3 - "$build/src/main.tsx" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+source = path.read_text()
+anchor = "      <AccountControls />"
+assert source.count(anchor) == 1, "Expected one application marker insertion point"
+path.write_text(source.replace(anchor, anchor + "\n      <p>Browser upgrade B</p>"))
+PY
+        diff -u web/src/main.tsx "$build/src/main.tsx" > "$artifact/marker.diff" || [[ $? == 1 ]]
+        npm --prefix "$build" run build
+    )
+    start_hub
+    browser_editor --site "$generic_site"
+    "${compose[@]}" exec -T hub cat /data/tls/cert.pem > "$artifact/certificate.pem"
+    export PORTSNPLUGS_UPGRADE_DIST="$build/dist"
+    PORTSNPLUGS_TEST_PASSWORD="$password" run_browser_test deploy/tests/container-browser-upgrade.cjs \
+        "$PORTSNPLUGS_ORIGIN" "$artifact" "$username" "$PORTSNPLUGS_UPGRADE_DIST" "${compose[@]}"
+    result='1 case passed: warm Chromium revalidated the shell and loaded the changed Vite asset after replacement'
 elif [[ "$case_name" == readiness ]]; then
     launcher=(python -m hub.serve ready)
     docker image inspect --format '{{json .Config.Healthcheck}}' "$image" | python3 -c '
