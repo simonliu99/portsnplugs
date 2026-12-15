@@ -14,6 +14,7 @@ import pytest
 from hub import backup as recovery
 from hub import cli as cli_module
 from hub.auth.http import SESSION_COOKIE
+from hub.auth.store import reenable_login, review_recovery
 from hub.db import MIGRATIONS, connect, data_volume_lock, migrate, open_directory
 from hub.demo import fixture_open
 from hub.models import utc_now
@@ -341,13 +342,12 @@ def test_restore_refuses_during_backup(
     artifact = recovery.backup(db, folder, site, PROFILE)
     before = target.read_bytes()
     reached, release = Event(), Event()
-    real_connect = recovery.connect
 
     def gated_connect(path: Path) -> sqlite3.Connection:
         if path == target:
             reached.set()
             assert release.wait(30), "Backup source connection was never released"
-        return real_connect(path)
+        return connect(path)
 
     monkeypatch.setattr(recovery, "connect", gated_connect)
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -380,3 +380,10 @@ def test_restore_preserves_pending_recovery(source: tuple[Path, str, Path], tmp_
         result = cli(target, "accounts", action, editor.username, "--operator", OPERATOR, password=editor.password)
         assert result.returncode == 1 and "login re-enable" in result.stderr
     assert rows(target, "SELECT enabled, recovery_pending, credential_hash FROM accounts") == [(0, 1, None)]
+    verify = fixture_open(target, "dual").verify
+    pending = review_recovery(target, editor.username, verify)
+    assert pending.role == "editor"
+    password = reenable_login(target, pending, OPERATOR, utc_now(), verify)
+    with fixture_client(target) as client:
+        login(client, Account(editor.username, password))
+    assert rows(target, "SELECT action FROM audit_events WHERE action = 'login.reenable'") == [("login.reenable",)]

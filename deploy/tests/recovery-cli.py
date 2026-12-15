@@ -59,12 +59,14 @@ def inspect_maintenance(project, override, expected_mount, readonly):
     assert hub["image"] == os.environ["PORTSNPLUGS_IMAGE"]
     run(project, "python", "-c", """
 import os
+import socket
 import sys
 from pathlib import Path
 
 mount, readonly = sys.argv[1:]
 assert (os.geteuid(), os.getegid()) == (10001, 10001), "Wrong effective maintenance UID/GID"
-assert set(os.listdir("/sys/class/net")) == {"lo"}, "Maintenance has an external network interface"
+interfaces = {name for _, name in socket.if_nameindex()}
+assert interfaces == {"lo"}, f"Unexpected maintenance network interfaces: {interfaces}"
 assert bool(os.statvfs(mount).f_flag & os.ST_RDONLY) is (readonly == "True"), "Wrong maintenance bind mode"
 assert not list(Path("/data").iterdir()), "Maintenance help or preflight initialized the fresh data volume"
 """, expected_mount, str(readonly), override=override)

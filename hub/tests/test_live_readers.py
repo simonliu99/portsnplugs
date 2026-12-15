@@ -1,5 +1,4 @@
 import asyncio
-import errno
 import ipaddress
 import json
 import re
@@ -31,7 +30,6 @@ from hub.tests.support import (
     INVENTORY,
     LIVE_FIXTURES,
     ORIGIN,
-    Account,
     TestClock,
     cli_argv,
     live_cli_argv,
@@ -148,7 +146,7 @@ class LiveCase:
 
 @pytest.fixture
 def live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> LiveCase:
-    database, site = live_seeded(tmp_path)
+    database, site = live_seeded(tmp_path / "source")
     clock = TestClock()
     monkeypatch.setattr(cli, "utc_now", clock)
     monkeypatch.delenv("PORTSNPLUGS_FIXTURE", raising=False)
