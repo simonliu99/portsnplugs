@@ -42,6 +42,9 @@ def test_mounted_inventory_write_matrix(tmp_path: Path) -> None:
     with fixture_client(database) as admin, fixture_client(database) as reader, fixture_client(database) as anon:
         write = login(admin, editor)
         view = login(reader, viewer)
+        denied = reader.get(INVENTORY)
+        assert (denied.status_code, denied.json()) == (403, {"detail": "Editor access required"})
+        assert "etag" not in denied.headers
         spare = admin.post(
             INVENTORY + "/assets/compute/components", headers={**write, "If-Match": '"inventory-1"'},
             json={"kind": "psu", "label": "Spare inlet"},
@@ -95,7 +98,7 @@ def test_read_snapshot_survives_worker_thread_handoff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database = seeded(tmp_path)
-    viewer = provision(database)
+    editor = provision(database, "editor")
     project = inventory.snapshot
     called = Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -105,7 +108,7 @@ def test_read_snapshot_survives_worker_thread_handoff(
 
         monkeypatch.setattr(inventory, "snapshot", read_in_worker)
         with fixture_client(database) as client:
-            login(client, viewer)
+            login(client, editor)
             result = client.get(INVENTORY)
             assert called.is_set()
             assert result.status_code == 200, result.text

@@ -95,7 +95,8 @@ def test_web_import_checks_editor_before_receiving(tmp_path: Path) -> None:
     editor, viewer = provision(database, "editor"), provision(database)
     with fixture_client(database) as admin, fixture_client(database) as reader, fixture_client(database) as anon:
         signed = write_headers(admin, login(admin, editor))
-        viewing = write_headers(reader, login(reader, viewer))
+        # A viewer cannot read the snapshot, so it carries the editor's current ETag.
+        viewing = {**login(reader, viewer), "If-Match": signed["If-Match"]}
         raw = import_fixture()
         chunks = raw.ljust(MAX_BYTES, b" "), b" "
         for client, headers, expected in (
