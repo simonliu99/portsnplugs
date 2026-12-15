@@ -1,45 +1,138 @@
 import http.client
 import json
 import os
-import pty
 import re
-import select
 import ssl
 import subprocess
 import sys
-import time
 from http.cookies import SimpleCookie
+from pathlib import Path
 from secrets import token_hex
 from urllib.parse import urlsplit
 
-ORIGIN, *COMPOSE = sys.argv[1:]
+PROJECT, FRESH_PROJECT, ARTIFACT = sys.argv[1:]
+ORIGIN = os.environ["PORTSNPLUGS_ORIGIN"]
 AUTHORITY = urlsplit(ORIGIN).netloc
 PORT = int(os.environ["PORTSNPLUGS_PORT"])
-CLI = ["python", "-m", "hub.cli", "--database", "/data/inventory.db"]
-RESTORED = False
+SITE = "/app/fixtures/generic/site.json"
+CLI = ("python", "-m", "hub.cli", "--site", SITE)
+ONE_OFF = ("run", "--rm", "--no-deps", "-T", "--pull", "never", "hub")
+BACKUP = "deploy/compose.backup.yaml"
+RESTORE = "deploy/compose.restore.yaml"
+TLS = "deploy/compose.tls.yaml"
+MARKER = "Snapshot marker"
+OLD_MARKER = "Stopped target marker"
+OPERATOR = "fixture-operator"
 
 
-def environment():
-    return dict(os.environ, PORTSNPLUGS_RECOVERY_DATA="restored" if RESTORED else "inventory")
-
-
-def compose(*arguments, content=None, status=0):
+def compose(project, *arguments, override=None, content=None, status=0):
+    command = ["docker", "compose", "-p", project, "-f", "deploy/compose.yaml", "-f", "deploy/tests/compose.test.yaml"]
+    if override:
+        for path in (override,) if isinstance(override, str) else override:
+            command.extend(("-f", path))
     result = subprocess.run(
-        [*COMPOSE, *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, input=content or "",
-        text=True, env=environment(), timeout=55,
+        [*command, *arguments], input=content or "", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, timeout=55, check=False,
     )
-    if "AssertionError: Published SQLite retains a secret canary" in result.stderr:
-        raise AssertionError("Published SQLite retains a secret canary")
-    assert result.returncode == status, f"Compose {arguments[0]} returned {result.returncode}, wanted {status}"
+    assert result.returncode == status, (
+        f"Compose {arguments[0]} returned {result.returncode}, wanted {status}. {result.stderr.strip()}"
+    )
     return result
 
 
-def commands(*arguments, **options):
-    return compose("run", "--rm", "--no-deps", "-T", "recovery", *arguments, **options)
+def run(project, *arguments, **options):
+    return compose(project, *ONE_OFF, *arguments, **options)
 
 
-def cli(*arguments, fixture="dual", **options):
-    return commands(*CLI, "--fixture", fixture, *arguments, **options)
+def maintenance_network(project, overrides, mount, readonly):
+    name = f"{project}-isolation"
+    compose(project, *ONE_OFF[:-1], "--detach", "--name", name, "hub",
+            "python", "-c", "from threading import Event; Event().wait(120)", override=overrides)
+    try:
+        mode = subprocess.check_output(
+            ["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", name], text=True, timeout=15,
+        ).strip()
+        probe = Path(__file__).with_name("maintenance-network.py").read_text()
+        output = subprocess.check_output(
+            ["docker", "exec", name, "python", "-c", probe, mount, str(readonly)], text=True, timeout=15,
+        )
+        failures = json.loads(output)
+        if mode != "none":
+            failures["engine-network-mode"] = mode
+        return failures
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, check=True, timeout=15)
+
+
+def inspect_maintenance(project, override, expected_mount, readonly):
+    config = json.loads(compose(project, "config", "--format", "json", override=override).stdout)
+    hub = config["services"]["hub"]
+    assert hub["user"] == "10001:10001", "Maintenance Compose UID must be 10001:10001"
+    assert hub["network_mode"] == "none" and not hub.get("networks"), "Maintenance must have no network"
+    assert not hub.get("ports"), "Maintenance must have no published ports"
+    mounts = {item["target"]: item for item in hub["volumes"]}
+    assert set(mounts) == {"/data", expected_mount}, "Maintenance mounts include serving-only TLS or omit data"
+    assert mounts["/data"]["source"] == "inventory" and mounts["/data"]["type"] == "volume"
+    bind = mounts[expected_mount]
+    assert bind["type"] == "bind" and bind.get("read_only", False) is readonly
+    assert bind["bind"]["create_host_path"] is False
+    assert hub["environment"]["PORTSNPLUGS_SITE"] == SITE
+    assert hub["image"] == os.environ["PORTSNPLUGS_IMAGE"]
+    failures = maintenance_network(project, override, expected_mount, readonly)
+    assert not failures, f"Maintenance isolation assertions failed for {override}: {failures}"
+    print(f"Maintenance isolation passed for {override}", flush=True)
+
+
+def verify_network_control():
+    control = Path(ARTIFACT) / "network-control.yaml"
+    control.write_text("services:\n  hub:\n    network_mode: bridge\n")
+    failures = maintenance_network(PROJECT, (BACKUP, str(control)), "/backups", False)
+    assert failures.get("engine-network-mode") == "bridge", failures
+    expected = {"interface-down", "interface-addresses", "IPv4-routes", "IPv4-UDP-connect"}
+    assert expected <= failures.keys(), f"Networked control missed its expected isolation failures: {failures}"
+    print(f"Networked control failed isolation checks: {', '.join(sorted(failures))}", flush=True)
+
+
+def save(project, name):
+    result = run(project, *CLI, "backup", "--directory", "/backups", override=BACKUP)
+    [basename] = re.findall(r"^Backup: /backups/(portsnplugs-[0-9a-f]{32}\.db)$", result.stdout, re.M)
+    run(project, "python", "-c", """
+import sqlite3
+import stat
+import sys
+from contextlib import closing
+from pathlib import Path
+
+artifact, marker = sys.argv[1:]
+path = Path("/backups", artifact)
+info = path.stat()
+assert (info.st_uid, stat.S_IMODE(info.st_mode)) == (10001, 0o600)
+with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+    assert conn.execute("SELECT name FROM site").fetchone() == (marker,), "Backup captured the wrong volume marker"
+""", basename, name, override=BACKUP)
+    return str(Path(os.environ["PORTSNPLUGS_BACKUP_DIR"], basename))
+
+
+def start(project, *, override=None):
+    compose(project, "up", "-d", "--wait", "--wait-timeout", "35", "--no-build", "--pull", "never", "hub",
+            override=override)
+    assert request("/readyz")[:2] == (200, {"status": "ready"})
+
+
+def stop(project):
+    compose(project, "stop", "hub")
+    assert not compose(project, "ps", "-q", "--status", "running", "hub").stdout.strip()
+
+
+def set_marker(project, marker):
+    run(project, "python", "-c", """
+import sqlite3
+import sys
+from contextlib import closing
+
+with closing(sqlite3.connect("file:/data/inventory.db?mode=rw", uri=True)) as conn, conn:
+    conn.execute("UPDATE site SET name = ?", (sys.argv[1],))
+""", marker)
 
 
 def request(path, *, body=None, cookie=None, csrf=None):
@@ -77,127 +170,57 @@ def login(name, password, expected):
     return None, None
 
 
-def reenable(username):
-    read_tty, child_tty = pty.openpty()
-    try:
-        child = subprocess.Popen(
-            [*COMPOSE, "exec", "hub", *CLI, "--fixture", "dual", "login", "re-enable", username,
-             "--operator", "fixture-operator"],
-            stdin=child_tty, stdout=child_tty, stderr=child_tty, env=environment(),
-        )
-    finally:
-        os.close(child_tty)
-    output = bytearray()
-    confirmed = False
-    deadline = time.monotonic() + 30
-    try:
-        while (remaining := deadline - time.monotonic()) > 0 and select.select([read_tty], [], [], remaining)[0]:
-            try:
-                chunk = os.read(read_tty, 4096)
-            except OSError:
-                break
-            if not chunk:
-                break
-            output.extend(chunk)
-            if not confirmed and b"Type the exact role to confirm" in output:
-                assert username.encode() in output and b"role editor" in output
-                os.write(read_tty, b"editor\n")
-                confirmed = True
-        assert child.wait(timeout=5) == 0, "Protected TTY login re-enable failed"
-        matches = re.findall(rb"New password: ([A-Za-z0-9_-]+)", output)
-        assert confirmed and len(matches) == 1, "Recovery did not show exactly one newly generated password"
-        return matches[0].decode("ascii")
-    finally:
-        os.close(read_tty)
-        if child.poll() is None:
-            child.kill()
-            child.wait(timeout=5)
+def assert_recovered(old_session, username, password):
+    session_cookie = f"__Host-pp-session={old_session}"
+    assert request("/api/v1/site", cookie=session_cookie)[0] == 401
+    new_session, _ = login(username, password, 200)
+    assert new_session and new_session != old_session
+    status, site, _ = request("/api/v1/site", cookie=f"__Host-pp-session={new_session}")
+    assert status == 200 and site["name"] == MARKER, "Recovered hub did not read the restored marker"
 
 
-def assert_no_canaries(artifact, password, cookie, csrf, credential=None):
-    result = commands("python", "-c", """
-import hashlib
-import json
-import sqlite3
-import subprocess
-import sys
-from pathlib import Path
+def main():
+    assert "--directory" in run(PROJECT, *CLI, "backup", "--help", override=BACKUP).stdout
+    inspect_maintenance(PROJECT, BACKUP, "/backups", False)
+    verify_network_control()
+    run(PROJECT, *CLI, "init")
+    username, password = "editor" + token_hex(6), token_hex(24)
+    run(PROJECT, *CLI, "accounts", "create", username, "--role", "editor", "--operator", OPERATOR,
+        content=password + "\n")
+    start(PROJECT)
+    old_session, _ = login(username, password, 200)
+    assert old_session
+    set_marker(PROJECT, MARKER)
+    chosen = save(PROJECT, MARKER)
+    os.environ["PORTSNPLUGS_RESTORE_FILE"] = chosen
 
-artifact, password, token, csrf, credential = json.load(sys.stdin)
-db = Path('/data/inventory.db')
-if credential:
-    raw = db.read_bytes()
-    with sqlite3.connect(db) as conn:
-        assert conn.execute('SELECT count(*) FROM sessions').fetchone()[0] == 0
-else:
-    with sqlite3.connect(db) as conn:
-        credential, = conn.execute('SELECT credential_hash FROM accounts').fetchone()
-        assert conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0] == 0
-    assert credential.encode() in db.read_bytes()
-    encrypted = Path(artifact).read_bytes()
-    assert encrypted.startswith(b'age-encryption.org/v1')
-    raw = subprocess.run(['age', '-d', '-i', '/keys/recovery.age', artifact],
-                         stdout=subprocess.PIPE, check=True, timeout=20).stdout
-assert raw.startswith(b'SQLite format 3\\x00') and raw[18:20] == b'\\x01\\x01'
-for secret in (password, credential, token, csrf, hashlib.sha256(token.encode()).hexdigest()):
-    assert secret.encode() not in raw, 'Published SQLite retains a secret canary'
-print(credential)
-""", content=json.dumps([artifact, password, cookie, csrf, credential]))
-    return result.stdout.strip()
+    assert "--replace" in run(FRESH_PROJECT, *CLI, "restore", "--help", override=RESTORE).stdout
+    inspect_maintenance(FRESH_PROJECT, RESTORE, "/restore/backup.db", True)
+    restore = (*CLI, "restore", "--artifact", "/restore/backup.db", "--operator", OPERATOR)
+    refused = run(PROJECT, *restore, "--replace", override=RESTORE, status=1)
+    refusals = [line for line in refused.stderr.splitlines() if line.startswith("Command refused:")]
+    assert refusals == ["Command refused: Restore volume is in use"], (
+        "The running hub did not give the exact restore interlock diagnostic"
+    )
+
+    set_marker(PROJECT, OLD_MARKER)
+    stop(PROJECT)
+    os.environ["PORTSNPLUGS_BACKUP_DIR"] = str(Path(ARTIFACT, "stopped-backup"))
+    prior = save(PROJECT, OLD_MARKER)
+    assert prior != chosen
+    run(PROJECT, *restore, "--replace", override=RESTORE)
+    start(PROJECT, override=TLS)
+    assert_recovered(old_session, username, password)
+    subprocess.run([sys.executable, "deploy/tests/tls-probe.py", "der-equal", str(PORT),
+                    os.environ["PORTSNPLUGS_TLS_CERT"]], check=True, timeout=12)
+    stop(PROJECT)
+
+    run(FRESH_PROJECT, *restore, override=RESTORE)
+    start(FRESH_PROJECT, override=TLS)
+    assert_recovered(old_session, username, password)
+    subprocess.run([sys.executable, "deploy/tests/tls-probe.py", "der-equal", str(PORT),
+                    os.environ["PORTSNPLUGS_TLS_CERT"]], check=True, timeout=12)
 
 
-assert request("/readyz")[:2] == (200, {"status": "ready"})
-assert request("/api/v1/nodes/compute")[0] == 401
-username, password = "editor" + token_hex(6), token_hex(24)
-cli("accounts", "create", username, "--role", "editor", "--operator", "fixture-operator", content=password + "\n")
-old_cookie, csrf = login(username, password, 200)
-assert old_cookie and csrf
-assert request("/api/v1/nodes/compute", cookie=f"__Host-pp-session={old_cookie}")[0] == 200
-compose("run", "--rm", "--no-deps", "-T", "--user", "0:0", "recovery", "sh", "-ec",
-        "chown 10001:10001 /vault /keys; chmod 700 /vault /keys")
-commands("age-keygen", "-o", "/keys/recovery.age")
-commands("age-keygen", "-o", "/keys/wrong.age")
-recipient = commands("age-keygen", "-y", "/keys/recovery.age").stdout.strip()
-result = cli("backup", "--staging-dir", "/vault", "--recipient", recipient, "--nfs-dir", "/vault",
-             "--nfs-source", "fixture.test:/backup", status=1)
-assert "expected NFS mount" in result.stderr
-paths = re.findall(r"^Backup: (/vault/[^\n]+)$", result.stdout, re.M)
-assert len(paths) == 1, "NFS refusal did not preserve one local ciphertext artifact"
-artifact = paths[0]
-credential = assert_no_canaries(artifact, password, old_cookie, csrf)
-assert credential.startswith("$argon2id$")
-cli("accounts", "disable", username, "--operator", "fixture-operator")
-assert request("/api/v1/nodes/compute", cookie=f"__Host-pp-session={old_cookie}")[0] == 401
-compose("stop", "--timeout", "10", "hub")
-
-RESTORED = True
-command = ("restore", "--artifact", artifact, "--operator", "fixture-operator", "--identity")
-wrong_key = cli(*command, "/keys/wrong.age", status=1)
-assert "age could not process" in wrong_key.stderr
-wrong_site = cli(*command, "/keys/recovery.age", fixture="minimal", status=1)
-assert "site or profile does not match" in wrong_site.stderr
-cli(*command, "/keys/recovery.age")
-assert assert_no_canaries(artifact, password, old_cookie, csrf, credential) == credential
-refused = cli(*command, "/keys/recovery.age", status=1)
-assert "occupied" in refused.stderr
-for ordinary in ("enable", "reset"):
-    pending = cli("accounts", ordinary, username, "--operator", "fixture-operator", status=1)
-    assert "login re-enable" in pending.stderr
-compose("up", "--detach", "--wait", "--wait-timeout", "35", "--no-build", "--pull", "never", "hub")
-assert request("/readyz")[:2] == (200, {"status": "ready"})
-commands("python", "-c", """
-import sqlite3
-from contextlib import closing
-with closing(sqlite3.connect('file:/data/inventory.db?mode=rw', uri=True)) as conn:
-    assert conn.execute('PRAGMA journal_mode').fetchone() == ('wal',)
-""")
-assert request("/api/v1/nodes/compute", cookie=f"__Host-pp-session={old_cookie}")[0] == 401
-login(username, password, 401)
-new_password = reenable(username)
-fresh, _ = login(username, new_password, 200)
-status, data, _ = request("/api/v1/nodes/compute", cookie=f"__Host-pp-session={fresh}")
-assert status == 200 and data["node"]["asset"]["id"] == "compute"
-logs = compose("logs", "--no-color", "hub")
-assert 'POST /auth/login HTTP/1.1" 200 OK' in logs.stdout, "Recovered hub log lacks its successful login"
-assert new_password not in logs.stdout + logs.stderr, "Recovered hub log contains the new password"
-print("Packaged restore rejected old credentials, accepted the recovered account, and kept its password out of the hub log")
+if __name__ == "__main__":
+    main()

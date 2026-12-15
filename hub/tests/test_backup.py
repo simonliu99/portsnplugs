@@ -1,16 +1,11 @@
-import asyncio
-import json
+import fcntl
 import os
-import select
-import shutil
 import sqlite3
-import subprocess
+import stat
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import replace
-from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
@@ -20,57 +15,29 @@ import pytest
 
 from hub import backup as recovery
 from hub import cli as cli_module
-from hub.audit.write import host_actor
 from hub.auth.http import SESSION_COOKIE
-from hub.auth.store import reenable_login, review_recovery, token_digest
-from hub.db import connect, transaction
-from hub.demo import fixture_initialize, fixture_open
-from hub.inventory.seed import import_seed
+from hub.auth.store import reenable_login, review_recovery
+from hub.db import MIGRATIONS, connect, data_volume_lock, migrate, open_directory
+from hub.demo import fixture_open
 from hub.models import utc_now
-from hub.readers.fixture import FIXTURES, Reply, Source, demo_seed, packaged_transport
-from hub.readers.refresh import Refresh
-from hub.tests.compat import materialize, provenance, provision_v2
-from hub.tests.readers import (
-    SITE_ID,
-    ReaderCase,
-    Simulators,
-    change,
-    create,
-    enable,
-    query,
-    reader_site,
-)
+from hub.tests.compat import materialize, provision_v2
+from hub.tests.readers import SITE_ID, ReaderCase, enable, observation, query
 from hub.tests.sentry import add_pdu, community_echo_walk, poll
-from hub.tests.sim.snmp import COMMUNITY, Simulator, load_walk
-from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
-from hub.tests.support import (
-    INVENTORY,
-    Account,
-    TestClock,
-    cli,
-    cli_argv,
-    fixture_client,
-    login,
-    provision,
-    seeded,
-    write_headers,
-)
+from hub.tests.sim.snmp import COMMUNITY, Simulator
+from hub.tests.support import Account, cli, cli_argv, fixture_client, login, provision, seeded
 
 PROFILE = "demo:dual"
-RECIPIENT = "age1" + "q" * 58
+OPERATOR = "fixture-operator"
 
 
 @pytest.fixture
-def staged_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Unit cases inspect the exact SQLite payload handed to age. The staged-image
-    # suite exercises the real binary with freshly generated keys.
-    def copy_payload(source: Path, destination: Path, *_options: str) -> None:
-        with source.open("rb") as original, destination.open("xb") as output:
-            shutil.copyfileobj(original, output)
-
-    monkeypatch.setattr(recovery, "age", copy_payload)
+def local_storage(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The operator commands run in Linux. The Compose case also checks real Linux mounts.
     if sys.platform != "linux":
-        monkeypatch.setattr(recovery, "directory_mount", lambda _fd: recovery.Mount("/", "local-test", "test"))
+        monkeypatch.setattr(recovery, "require_local_directory", lambda _descriptor: None)
+
+
+pytestmark = pytest.mark.usefixtures("local_storage")
 
 
 def directory(parent: Path, name: str) -> Path:
@@ -79,588 +46,426 @@ def directory(parent: Path, name: str) -> Path:
     return child
 
 
-def snapshot_rows(database: Path) -> dict[str, list[tuple[object, ...]]]:
+@pytest.fixture
+def source(tmp_path: Path) -> tuple[Path, str, Path]:
+    db = seeded(directory(tmp_path, "source"))
+    return db, fixture_open(db, "dual").settings.site_id, directory(tmp_path, "backups")
+
+
+def mark(database: Path, name: str) -> None:
     with closing(connect(database)) as conn:
-        return {
-            "site": [tuple(row) for row in conn.execute("SELECT id, revision FROM site")],
-            "links": [tuple(row) for row in conn.execute("SELECT * FROM links ORDER BY id")],
-            "observations": [tuple(row) for row in conn.execute(
-                "SELECT * FROM observations ORDER BY source_id, generation",
-            )],
-        }
+        conn.execute("UPDATE site SET name = ?", (name,))
 
 
-def check_locked(database: Path, username: str) -> str:
+def rows(database: Path, query: str) -> list[tuple[object, ...]]:
     with closing(connect(database)) as conn:
-        account = conn.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
-        assert (account["enabled"], account["credential_hash"], account["recovery_pending"]) == (0, None, 1)
-        assert conn.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
-        assert conn.execute("SELECT min(restore_inhibited) FROM source_bindings").fetchone()[0] == 1
-        recovery.integrity(conn)
-        return str(account["id"])
+        return [tuple(row) for row in conn.execute(query)]
 
 
-def assert_removed(path: Path, canaries: tuple[str, ...]) -> None:
-    raw = path.read_bytes()
-    for canary in canaries:
-        assert canary.encode() not in raw, "Credential canary remains in published SQLite bytes"
+def restore(db: Path, artifact: Path, site: str, *, replace: bool = False) -> None:
+    recovery.restore(db, artifact, site, PROFILE, OPERATOR, utc_now(), replace=replace)
 
 
-def test_online_scrub_and_restore(tmp_path: Path, staged_files: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    database = seeded(directory(tmp_path, "source"))
-    volume = fixture_open(database, "dual")
-    editor = provision(database, "editor")
-    other = provision(database)
-    clock = TestClock()
+def snapshots(folder: Path) -> dict[str, bytes]:
+    return {item.name: item.read_bytes() for item in folder.glob("portsnplugs-*.db")}
 
-    async def collect() -> None:
-        refresh = Refresh(database, volume, clock=clock)
-        refresh.tick()
-        await refresh.drain()
 
-    asyncio.run(collect())
-    with fixture_client(database, clock=clock) as client, closing(connect(database)) as conn:
-        security = login(client, editor)
-        old_cookie = client.cookies[SESSION_COOKIE]
-        recorded = conn.execute("SELECT id, credential_hash FROM accounts WHERE username = ?", (editor.username,)).fetchone()
-        account_id, credential_hash = recorded
-        community = "SYNTH-BACKUP-SCRUB-COMMUNITY"
-        conn.execute("""
-            INSERT INTO reader_sources (
-                id, asset_id, adapter, host, port, options_json, interval_seconds, timeout_seconds, freshness_seconds
-            ) VALUES ('rs-000000000001', 'strip-a', 'snmp-sentry', '192.0.2.5', 161, '{}', 60, 5, 300)
-        """)
-        conn.execute("INSERT INTO reader_credentials VALUES ('rs-000000000001', ?)",
-                     (json.dumps({"community": community}),))
-        canaries = (editor.password, credential_hash, old_cookie, token_digest(old_cookie),
-                    security["X-CSRF-Token"], community)
-        assert len(snapshot_rows(database)["observations"]) == 5
-        # Force at least two backup steps and put the committed credential in the main file.
-        conn.execute("CREATE TABLE backup_padding (payload BLOB)")
-        conn.execute("INSERT INTO backup_padding VALUES (zeroblob(1100000))")
-        conn.execute("DROP TABLE backup_padding")
-        assert conn.execute("PRAGMA page_count").fetchone()[0] > 128
-        assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
-        assert credential_hash.encode() in database.read_bytes()
-        assert community.encode() in database.read_bytes()
-        entered, written = Event(), Event()
+def test_plain_backup_copies_online(source: tuple[Path, str, Path]) -> None:
+    db, site, folder = source
+    editor = provision(db, "editor")
+    provision(db)
+    bindings = rows(db, "SELECT * FROM source_bindings ORDER BY id")
+    assert bindings, "The source must include reader bindings"
+    accounts = rows(db, "SELECT * FROM accounts ORDER BY id")
+    assert len(accounts) == 2 and all(account[3] for account in accounts)
+    with fixture_client(db) as client, closing(connect(db)) as conn:
+        login(client, editor)
+        sessions = rows(db, "SELECT * FROM sessions")
+        assert len(sessions) == 1
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        marker = "Online SQLite marker"
+        conn.execute("UPDATE site SET name = ?", (marker,))
+        assert Path(f"{db}-wal").stat().st_size > 0 and marker.encode() not in db.read_bytes()
+        published = recovery.backup(db, folder, site, PROFILE)
+    assert stat.S_IMODE(published.stat().st_mode) == 0o600, "Backup file mode must be 0600"
+    assert published.stat().st_uid == os.geteuid()
+    recovery.verify_closed_database(published)
+    assert list(folder.iterdir()) == [published]
+    assert rows(published, "SELECT name FROM site") == [(marker,)], "Backup lost the committed WAL marker"
+    assert rows(published, "SELECT * FROM accounts ORDER BY id") == accounts
+    assert rows(published, "SELECT * FROM sessions") == sessions
+    assert rows(published, "SELECT * FROM source_bindings ORDER BY id") == bindings
+
+
+def test_plain_backup_allows_commit_during_copy(
+    source: tuple[Path, str, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, site, folder = source
+    with closing(connect(db)) as writer:
+        assert writer.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        writer.execute("CREATE TABLE backup_padding (payload BLOB)")
+        writer.execute("INSERT INTO backup_padding VALUES (zeroblob(1100000))")
+        writer.execute("DROP TABLE backup_padding")
+        assert writer.execute("PRAGMA page_count").fetchone()[0] > 128
+        writer.execute("PRAGMA busy_timeout = 0")
+        copying, release = Event(), Event()
         calls = 0
 
-        def progress_clock() -> float:
+        def backup_clock() -> float:
             nonlocal calls
             calls += 1
-            if calls == 2:
-                entered.set()
-                assert written.wait(20), "Inventory write did not complete between backup steps"
+            if calls == 2:  # The deadline read comes first, then SQLite's first progress callback.
+                copying.set()
+                assert release.wait(30), "The backup progress callback was never released"
             return monotonic()
 
-        monkeypatch.setattr(recovery, "monotonic", progress_clock)
-        staging = directory(tmp_path, "staging")
-        with ThreadPoolExecutor() as pool:
-            job = pool.submit(recovery.backup, database, staging, RECIPIENT, volume.settings.site_id, PROFILE)
+        monkeypatch.setattr(recovery, "monotonic", backup_clock)
+        marker = "Inventory committed during backup"
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(recovery.backup, db, folder, site, PROFILE)
             try:
-                assert entered.wait(20), "SQLite did not reach its online backup progress callback"
-                assert client.get("/api/v1/nodes/compute").status_code == 200
-                created = client.post(
-                    INVENTORY + "/assets", json={"kind": "ups", "name": "During backup"},
-                    headers=write_headers(client, security),
-                )
-                assert created.status_code == 201
+                assert copying.wait(15), "SQLite did not reach the first backup progress callback"
+                try:
+                    writer.execute("UPDATE site SET name = ?", (marker,))
+                except sqlite3.OperationalError as exc:
+                    pytest.fail(f"Inventory write could not commit during the backup: {exc}")
+                assert not writer.in_transaction and not pending.done()
             finally:
-                written.set()
-            artifact = job.result(timeout=30)
+                release.set()
+            published = pending.result(30)
 
-        assert_removed(artifact, canaries)
-        assert len(list(staging.iterdir())) == 1
-        assert snapshot_rows(artifact) == snapshot_rows(database)
-        assert check_locked(artifact, editor.username) == account_id
-        assert cli(database, "accounts", "disable", editor.username, "--operator", "operator").returncode == 0
-        assert client.get("/api/v1/nodes/compute").status_code == 401
-
-    target = directory(tmp_path, "restore") / database.name
-    recovery.restore(target, artifact, tmp_path / "identity", volume.settings.site_id, PROFILE, "operator", utc_now())
-    recovery.verify_closed_database(target)
-    assert_removed(target, canaries)
-    assert snapshot_rows(target) == snapshot_rows(artifact)
-    assert check_locked(target, editor.username) == account_id
-    check_locked(target, other.username)
-    with closing(connect(target)) as conn:
-        rows = conn.execute("SELECT * FROM audit_events ORDER BY id DESC LIMIT 2").fetchall()
-        assert rows[0]["action"] == "restore"
-        assert rows[1]["actor_id"] == account_id
-        assert json.loads(rows[0]["after_json"]) == {
-            "artifact_sha256": sha256(artifact.read_bytes()).hexdigest(), "prior_event_id": rows[1]["id"],
-        }
-
-    with fixture_client(target, clock=clock) as client:
-        with closing(connect(target)) as conn:
-            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        response = client.get("/api/v1/nodes/compute", headers={"Cookie": f"{SESSION_COOKIE}={old_cookie}"})
-        assert response.status_code == 401
-        bootstrap = client.get("/auth/bootstrap")
-        previous = client.post(
-            "/auth/login", json={"username": editor.username, "password": editor.password},
-            headers={"Origin": str(client.base_url).rstrip("/"), "X-CSRF-Token": bootstrap.json()["csrf_token"]},
-        )
-        assert previous.status_code == 401
-        target_volume = fixture_open(target, "dual")
-        account = review_recovery(target, editor.username, target_volume.verify)
-        assert (account.id, account.role) == (account_id, "editor")
-        new_password = reenable_login(target, account, "operator", clock(), target_volume.verify)
-        revived = login(client, Account(editor.username, new_password))
-        assert client.get("/api/v1/nodes/compute").json()["node"]["asset"]["id"] == "compute"
-        response = client.get("/api/v1/audit", params={"actor_kind": "host", "actor_id": host_actor("operator").id})
-        assert response.status_code == 200
-        reenabled, restored = response.json()["events"]
-        assert (reenabled["action"], reenabled["subject"]) == ("login.reenable", {"kind": "account", "id": account_id})
-        assert reenabled["before"] == {"role": "editor", "enabled": False}
-        assert reenabled["after"] == {"role": "editor", "enabled": True}
-        assert restored["action"] == "restore" and restored["subject"] == {"kind": "site", "id": volume.settings.site_id}
-        assert restored["after"] == json.loads(rows[0]["after_json"])
-        updated = client.patch(
-            INVENTORY + "/assets/fabric", json={"name": "After restore"}, headers=write_headers(client, revived),
-        )
-        assert updated.status_code == 200
-    with closing(connect(target)) as conn:
-        events = conn.execute("SELECT actor_id FROM audit_events WHERE action IN ('asset.create', 'asset.update')").fetchall()
-        assert [row[0] for row in events] == [account_id, account_id]
-        event = conn.execute("SELECT actor_kind, subject_id FROM audit_events WHERE action = 'login.reenable'").fetchone()
-        assert tuple(event) == ("host", account_id)
-        assert conn.execute("SELECT enabled FROM accounts WHERE username = ?", (other.username,)).fetchone()[0] == 0
+    assert calls >= 3, "SQLite backup did not copy multiple batches"
+    assert rows(published, "SELECT name FROM site") == [(marker,)], "Backup missed the during-copy commit"
 
 
-def test_ordinary_credentials_cannot_unlock_recovery(tmp_path: Path, staged_files: None) -> None:
-    database = seeded(directory(tmp_path, "source"))
-    editor = provision(database, "editor")
-    site_id = fixture_open(database, "dual").settings.site_id
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, site_id, PROFILE)
-    manual = directory(tmp_path, "manual") / database.name
-    shutil.copyfile(artifact, manual)
-    restored = directory(tmp_path, "restored") / database.name
-    recovery.restore(restored, artifact, tmp_path / "identity", site_id, PROFILE, "operator", utc_now())
-    for target in (manual, restored):
-        with closing(connect(target)) as conn:
-            count = conn.execute("SELECT count(*) FROM audit_events").fetchone()[0]
-            for action in ("enable", "reset"):
-                refusal = cli(target, "accounts", action, editor.username, "--operator", "operator", password=editor.password)
-                assert refusal.returncode == 1, f"Ordinary {action} succeeded on a recovery-pending account"
-                assert "login re-enable" in refusal.stderr
-                check_locked(target, editor.username)
-                assert conn.execute("SELECT count(*) FROM audit_events").fetchone()[0] == count
-
-
-@pytest.mark.parametrize("entry", ["inventory.db", "inventory.db-wal", "inventory.db-shm", "inventory.db-journal", ".restore-x"])
-def test_restore_refuses_each_occupant(
-    tmp_path: Path, entry: str, staged_files: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+def test_plain_backup_and_restore_preserve_reader_credential(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], tmp_path: Path,
 ) -> None:
-    database = seeded(directory(tmp_path, "source"))
-    site_id = fixture_open(database, "dual").settings.site_id
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, site_id, PROFILE)
-    target = directory(tmp_path, "target") / database.name
-    occupied = target.parent / entry
-    if entry.startswith(".restore-"):
-        occupied.mkdir()
-        marker = occupied / "marker"
-    else:
-        marker = occupied
-    if entry.endswith("-wal"):
-        with closing(connect(database)) as conn:
-            conn.execute("UPDATE site SET name = 'Uncheckpointed fixture'")
-            shutil.copyfile(f"{database}-wal", marker)
-    else:
-        marker.write_bytes(b"Protected occupant")
-    before = marker.read_bytes()
-
-    arguments = ("restore", "--artifact", str(artifact), "--identity", str(tmp_path / "identity"), "--operator", "operator")
-    monkeypatch.setattr(sys, "argv", cli_argv(target, *arguments)[2:])
-    with pytest.raises(SystemExit) as refusal:
-        cli_module.main()
-    assert refusal.value.code == 1 and "occupied" in capsys.readouterr().err, "Restore CLI accepted an occupied target"
-    assert target.exists() == (entry == target.name)
-    assert marker.read_bytes() == before
-    empty = directory(tmp_path, "empty") / database.name
-    monkeypatch.setattr(sys, "argv", cli_argv(empty, *arguments)[2:])
-    cli_module.main()
-    assert empty.is_file()
-
-
-def test_publication_guards_and_failed_restore(tmp_path: Path, staged_files: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    database = seeded(directory(tmp_path, "source"))
-    site_id = fixture_open(database, "dual").settings.site_id
-    output = tmp_path / "unsafe.age"
-    assert database.read_bytes()[18:20] == b"\x02\x02"
-    with pytest.raises(ValueError, match="DELETE-mode"):
-        recovery.encrypt_snapshot(database, output, RECIPIENT)
-    assert not output.exists()
-
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, site_id, PROFILE)
-    destination = directory(tmp_path, "destination")
-    with pytest.raises(FileNotFoundError):
-        recovery.publish_nfs(artifact, tmp_path / "missing-mount", "server:/export")
-    assert artifact.is_file() and not (tmp_path / "missing-mount").exists()
-    monkeypatch.setattr(recovery, "directory_mount", lambda _fd: recovery.Mount(str(destination), "ext4", "server:/export"))
-    with pytest.raises(ValueError, match="expected NFS"):
-        recovery.publish_nfs(artifact, destination, "server:/export")
-    assert artifact.is_file() and not list(destination.iterdir())
-
-    target = directory(tmp_path, "corrupt") / database.name
-    bad_artifact = tmp_path / "corrupt.age"
-    bad_artifact.write_bytes(b"invalid database")
-    with pytest.raises(sqlite3.DatabaseError):
-        recovery.restore(target, bad_artifact, tmp_path / "identity", site_id, PROFILE, "operator", utc_now())
-    assert [entry.name for entry in target.parent.iterdir()] == [".initialize.lock"]
-    with pytest.raises(ValueError, match="site or profile"):
-        recovery.restore(target, artifact, tmp_path / "identity", "different", PROFILE, "operator", utc_now())
-    assert [entry.name for entry in target.parent.iterdir()] == [".initialize.lock"]
-
-    def refuse_publication(_source: Path, _target: Path) -> None:
-        with pytest.raises(sqlite3.OperationalError):
-            fixture_open(target, "dual")
-        assert not target.exists()
-        raise OSError("Injected publication failure")
-
-    monkeypatch.setattr(os, "link", refuse_publication)
-    with pytest.raises(OSError, match="Injected publication failure"):
-        recovery.restore(target, artifact, tmp_path / "identity", site_id, PROFILE, "operator", utc_now())
-    assert [entry.name for entry in target.parent.iterdir()] == [".initialize.lock"]
-
-
-def test_restore_requires_the_shipped_schema(tmp_path: Path, staged_files: None) -> None:
-    database = seeded(directory(tmp_path, "source"))
-    provision(database, "editor")
-    site_id = fixture_open(database, "dual").settings.site_id
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, site_id, PROFILE)
-    control = directory(tmp_path, "control") / database.name
-    recovery.restore(control, artifact, tmp_path / "identity", site_id, PROFILE, "operator", utc_now())
-    assert control.is_file()
-
-    modified = tmp_path / "modified.age"
-    shutil.copyfile(artifact, modified)
-    with closing(connect(modified)) as conn:
-        conn.execute("CREATE TRIGGER extra_account_trigger AFTER UPDATE ON accounts BEGIN SELECT 1; END")
-        recovery.integrity(conn)
-    recovery.verify_closed_database(modified)
-    target = directory(tmp_path, "target") / database.name
-    refused = None
-    try:
-        recovery.restore(target, modified, tmp_path / "identity", site_id, PROFILE, "operator", utc_now())
-    except ValueError as error:
-        refused = str(error)
-    assert not target.exists(), "Restore published a database with schema outside the shipped migrations"
-    assert refused == "Snapshot schema does not match the shipped migrations"
-    assert [entry.name for entry in target.parent.iterdir()] == [".initialize.lock"]
-
-
-def test_restore_scrubs_v2_account_and_session(
-    tmp_path: Path, staged_files: None, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    legacy = materialize("v2-session", tmp_path)
-    username, password, cookie, csrf = provision_v2(legacy, "v2-session")
-    assert cookie is not None and csrf is not None
-    ciphertext = tmp_path / "legacy.age"
-    with closing(connect(legacy)) as conn, closing(sqlite3.connect(ciphertext)) as artifact:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
-        credential, = conn.execute("SELECT password_hash FROM accounts").fetchone()
-        conn.backup(artifact)
-        assert artifact.execute("PRAGMA journal_mode = DELETE").fetchone()[0] == "delete"
-        assert artifact.execute("PRAGMA user_version").fetchone()[0] == 2
-    canaries = (password, credential, cookie, token_digest(cookie), csrf)
-    for persisted in (credential, csrf, token_digest(cookie)):
-        assert persisted.encode() in ciphertext.read_bytes(), "Legacy snapshot lacks a committed credential canary"
-    target = directory(tmp_path, "target") / "inventory.db"
-    monkeypatch.setattr(sys, "argv", cli_argv(
-        target, "restore", "--artifact", str(ciphertext), "--identity", str(tmp_path / "identity"),
-        "--operator", "operator",
-    )[2:])
-    cli_module.main()
-    restored_id = check_locked(target, username)
-    assert_removed(target, canaries)
-    assert snapshot_rows(target)["observations"] == snapshot_rows(legacy)["observations"]
-    clock = datetime.fromisoformat(provenance()["v2-session"]["clock"])
-    with fixture_client(legacy, clock=lambda: clock) as client:
-        old_session = client.get("/api/v1/nodes/compute", headers={"Cookie": f"{SESSION_COOKIE}={cookie}"})
-        assert old_session.status_code == 200
-        login(client, Account(username, password))
-    with closing(connect(legacy)) as conn:
-        assert conn.execute("SELECT id FROM accounts").fetchone()[0] == restored_id
-
-
-def test_restored_readers_require_explicit_reconciliation(tmp_path: Path, staged_files: None) -> None:
-    database = seeded(directory(tmp_path, "source"))
-    original = fixture_open(database, "dual")
-    source = next(item for item in original.settings.sources if item.id == "source-switch")
-    clock = TestClock()
-    future = TestClock()
-    future.advance(86_400)
-
-    async def record_future_clock() -> None:
-        refresh = Refresh(database, original, clock=future)
-        refresh.tick()
-        await refresh.drain()
-
-    asyncio.run(record_future_clock())
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, original.settings.site_id, PROFILE)
-    mismatched_source = directory(tmp_path, "mismatched-source") / database.name
-    fixture_initialize(mismatched_source, "dual")
-    bindings = {item.id: (item.asset_id, item.object_id) for item in original.settings.sources}
-    bindings[source.id] = (source.asset_id, "unknown-object")
-    import_seed(
-        mismatched_source, demo_seed("dual"), "fixture-operator", clock(), bindings=bindings, expected_profile=PROFILE,
-    )
-    observation_columns = (
-        "source_id, generation, last_attempt_at, clock_high_water_at, collected_at, sample_at, sample_json, "
-        "failure, identity_mismatch, time_uncertain, consecutive_failures"
-    )
-    with closing(connect(database)) as conn:
-        observed = conn.execute(
-            f"SELECT {observation_columns} FROM observations WHERE source_id = ?", (source.id,),
-        ).fetchone()
-        assert observed is not None and observed["generation"] == 1
-    with closing(connect(mismatched_source)) as conn, transaction(conn, write=True):
-        conn.execute(
-            f"INSERT INTO observations ({observation_columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            tuple(observed),
-        )
-    mismatch_artifact = recovery.backup(
-        mismatched_source, directory(tmp_path, "mismatched-staging"), RECIPIENT, original.settings.site_id, PROFILE,
-    )
-    official = FIXTURES / "settings" / "dual.json"
-    calls: list[str] = []
-
-    async def transport(checked: Source) -> Reply:
-        calls.append(checked.id)
-        return await packaged_transport(checked)
-
-    def ticks(target: Path) -> None:
-        async def collect() -> None:
-            volume = fixture_open(target, "dual")
-            narrowed = replace(volume, settings=volume.settings.model_copy(update={"sources": (source,)}))
-            refresh = Refresh(target, narrowed, clock=clock, transport=transport)
-            for _ in range(2):
-                refresh.tick()
-                await refresh.drain()
-                clock.advance(source.interval_seconds)
-
-        asyncio.run(collect())
-
-    for condition in ("missing", "mismatched", "match"):
-        target = directory(tmp_path, condition) / database.name
-        selected_artifact = mismatch_artifact if condition == "mismatched" else artifact
-        recovery.restore(
-            target, selected_artifact, tmp_path / "identity", original.settings.site_id, PROFILE, "operator", utc_now(),
-        )
-        if condition == "mismatched":
-            with closing(connect(target)) as conn:
-                assert tuple(conn.execute(
-                    "SELECT object_id, generation, restore_inhibited FROM source_bindings WHERE id = ?", (source.id,),
-                ).fetchone()) == ("unknown-object", observed["generation"], 1)
-                assert tuple(conn.execute(
-                    f"SELECT {observation_columns} FROM observations WHERE source_id = ?", (source.id,),
-                ).fetchone()) == tuple(observed)
-        for _ in range(2):
-            ticks(target)
-            assert not calls
-        selected = tmp_path / "missing.json" if condition == "missing" else official
-        result = cli(target, "readers", "enable", "--settings", str(selected), "--operator", "operator", source.id)
-        if condition != "match":
-            assert result.returncode == 1 and source.id in result.stderr
-            for _ in range(2):
-                ticks(target)
-                assert not calls, "An unreconciled restored binding dispatched a reader"
-        else:
-            assert result.returncode == 0 and source.id in result.stdout
-            with closing(connect(target)) as conn:
-                old = conn.execute(
-                    "SELECT clock_high_water_at FROM observations WHERE source_id = ?", (source.id,),
-                ).fetchone()[0]
-            ticks(target)
-            assert calls == [source.id, source.id]
-            with closing(connect(target)) as conn:
-                event = conn.execute("SELECT after_json FROM audit_events WHERE action = 'readers.enable'").fetchone()
-                assert json.loads(event[0])["reenabled"] == [source.id]
-                new = conn.execute(
-                    "SELECT clock_high_water_at, sample_json, failure FROM observations WHERE source_id = ?",
-                    (source.id,),
-                ).fetchone()
-                assert new["clock_high_water_at"] < old
-                assert new["sample_json"] and new["failure"] is None
-
-
-def test_nfs_publication_uses_verified_directory_handle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    destination = directory(tmp_path, "destination")
-    detached = tmp_path / "detached"
-    artifact = tmp_path / "fixture.db.age"
-    artifact.write_bytes(b"encrypted fixture sentinel")
-
-    def mount(fd: int) -> recovery.Mount:
-        assert os.fstat(fd).st_ino == destination.stat().st_ino
-        destination.rename(detached)
-        destination.mkdir()
-        return recovery.Mount(str(destination), "nfs4", "server:/export")
-
-    monkeypatch.setattr(recovery, "directory_mount", mount)
-    recovery.publish_nfs(artifact, destination, "server:/export")
-    assert not list(destination.iterdir())
-    assert [entry.name for entry in detached.iterdir()] == [artifact.name]
-    assert (detached / artifact.name).read_bytes() == artifact.read_bytes()
-
-
-@pytest.mark.parametrize("pause_at", ["after-decrypt", "before-publish"])
-def test_interrupted_restore_leaves_volume_occupied(tmp_path: Path, staged_files: None, pause_at: str) -> None:
-    database = seeded(directory(tmp_path, "source"))
-    site_id = fixture_open(database, "dual").settings.site_id
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, site_id, PROFILE)
-    target = directory(tmp_path, "target") / database.name
-
-    def verify_startup_refuses() -> None:
-        env = dict(os.environ, PORTSNPLUGS_DATABASE=str(target), PORTSNPLUGS_FIXTURE="dual",
-                   PORTSNPLUGS_SETTINGS=str(FIXTURES / "settings" / "dual.json"),
-                   PORTSNPLUGS_ORIGIN="http://portsnplugs.localhost:8080")
-        env.pop("PORTSNPLUGS_DEMO", None)
-        result = subprocess.run(
-            [sys.executable, "-m", "uvicorn", "hub.app:create_app", "--factory", "--host", "127.0.0.1",
-             "--port", "0", "--no-proxy-headers", "--workers", "1"],
-            env=env, capture_output=True, text=True, timeout=15,
-        )
-        assert result.returncode == 3 and "unable to open database file" in result.stderr
-        assert not target.exists()
-
-    child = subprocess.Popen(
-        [sys.executable, "-c", """
-import os
-import shutil
-import signal
-import sys
-from pathlib import Path
-
-from hub import backup as recovery
-from hub.models import utc_now
-
-def pause():
-    print('PAUSED', flush=True)
-    signal.pause()
-
-def decrypt(source, destination, *options):
-    shutil.copyfile(source, destination)
-    if sys.argv[4] == 'after-decrypt':
-        pause()
-
-def publish(source, destination):
-    pause()
-
-recovery.age = decrypt
-recovery.directory_mount = lambda fd: recovery.Mount('/', 'local-test', 'test')
-recovery.os.link = publish
-recovery.restore(Path(sys.argv[1]), Path(sys.argv[2]), Path('identity'), sys.argv[3],
-                 'demo:dual', 'operator', utc_now())
-""", str(target), str(artifact), site_id, pause_at],
-        stdout=subprocess.PIPE,
-    )
-    assert child.stdout is not None
-    try:
-        assert select.select([child.stdout], [], [], 30)[0], "Restore did not reach its staging barrier"
-        assert child.stdout.readline() == b"PAUSED\n"
-        verify_startup_refuses()
-    finally:
-        if child.poll() is None:
-            child.kill()
-        child.wait(timeout=10)
-        child.stdout.close()
-    assert len(list(target.parent.glob(".restore-*"))) == 1
-    with pytest.raises(ValueError, match="occupied"):
-        recovery.restore(target, artifact, tmp_path / "identity", site_id, PROFILE, "operator", utc_now())
-    verify_startup_refuses()
-
-
-def test_restored_reader_sources_need_enable(tmp_path: Path, staged_files: None, nut_servers: Simulators) -> None:
-    database, site = reader_site(directory(tmp_path, "source"))
-    clock = TestClock()
-    simulator = nut_servers()
-    original = ReaderCase(database, site, clock, provision(database, "editor"), nut_servers)
-    with original.app() as client:
-        security = original.signed_in(client)
-        source_id = create(client, security, simulator)["id"]
-        enable(client, security, source_id, 1)
-
-    async def ticks(case: ReaderCase, count: int) -> None:
-        refresh = case.refresh()
-        for _ in range(count):
-            clock.advance(30)
-            refresh.tick()
-            await refresh.drain()
-
-    asyncio.run(ticks(original, 1))
-    assert simulator.peer_count() == 2
-    profile = f"live:{SITE_ID}"
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, SITE_ID, profile)
-    target = directory(tmp_path, "restored") / database.name
-    recovery.restore(target, artifact, tmp_path / "synthetic-identity", SITE_ID, profile, "restore-operator", clock())
-    restored = ReaderCase(target, site, clock, provision(target, "editor"), nut_servers)
-
-    asyncio.run(ticks(restored, 3))
-    assert simulator.peer_count() == 2, "a restored reader source read before an editor enabled it"
-    assert restored.scheduled() == []
-    assert restored.dispatch(source_id) is None
-    with restored.app() as client:
-        security = restored.signed_in(client)
-        listed, = client.get("/api/v1/reader-sources").json()["sources"]
-        assert (listed["enabled"], listed["restore_inhibited"]) == (False, True)
-        enable(client, security, source_id, 1, identity=None)
-    assert restored.scheduled() == [source_id]
-    dispatch = restored.dispatch(source_id)
-    assert dispatch is not None and dispatch.generation == 2
-    asyncio.run(ticks(restored, 1))
-    assert simulator.peer_count() == 4
-
-
-def test_staged_backup_omits_outlet_id_containing_community(
-    readers: ReaderCase, staged_files: None, snmp_server: Callable[..., Simulator], tmp_path: Path,
-) -> None:
-    sim = snmp_server(community_echo_walk())
+    simulator = snmp_server(community_echo_walk())
     with readers.app() as client:
         security = readers.signed_in(client)
-        source = add_pdu(client, security, sim)
-        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
-    artifact = recovery.backup(
-        readers.database, directory(tmp_path, "staging"), RECIPIENT, SITE_ID, f"live:{SITE_ID}",
-    )
-    rows = query(artifact, "SELECT device_key, label FROM components WHERE kind = 'outlet'")
-    assert ("AA1", "AA1") in [tuple(row) for row in rows]
-    assert COMMUNITY.encode("ascii") not in artifact.read_bytes(), "Staged backup contains the community"
+        source = add_pdu(client, security, simulator)
+        source_id: str = source["id"]
+        enable(client, security, source_id, 1, "SYNTH-DUAL-S4")
 
-
-def test_restore_requires_a_new_snmp_community(
-    tmp_path: Path, staged_files: None, nut_servers: Simulators, snmp_server: Callable[..., Simulator],
-) -> None:
-    database, site = reader_site(directory(tmp_path, "source"))
-    clock = TestClock()
-    original = ReaderCase(database, site, clock, provision(database, "editor"), nut_servers)
-    sim = snmp_server(load_walk(SNMP_FIXTURES / "sentry-both.walk"))
-    with original.app() as client:
-        security = original.signed_in(client)
-        source = add_pdu(client, security, sim)
-        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
-    poll(original)
-    before = len(sim.requests)
+    credential = """
+        SELECT count(*) AS matching FROM reader_credentials
+        WHERE source_id = ? AND json_extract(secret_json, '$.community') = ?
+    """
+    assert query(readers.database, credential, source_id, COMMUNITY)[0]["matching"] == 1, "Missing source credential"
     profile = f"live:{SITE_ID}"
-    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, SITE_ID, profile)
-    target = directory(tmp_path, "restored") / database.name
-    recovery.restore(target, artifact, tmp_path / "synthetic-identity", SITE_ID, profile, "restore-operator", clock())
-    restored = ReaderCase(target, site, clock, provision(target, "editor"), nut_servers)
-    assert_removed(artifact, (COMMUNITY,))
-    assert_removed(target, (COMMUNITY,))
+    artifact = recovery.backup(readers.database, directory(tmp_path, "backups"), SITE_ID, profile)
+    assert query(artifact, credential, source_id, COMMUNITY)[0]["matching"] == 1, "Backup lost the reader credential"
+    outlets = rows(artifact, "SELECT device_key, label FROM components WHERE kind = 'outlet'")
+    assert ("AA1", "AA1") in outlets
+    assert not query(artifact, """
+        SELECT 1 FROM components
+        WHERE kind = 'outlet' AND (instr(device_key, ?) > 0 OR instr(label, ?) > 0)
+    """, COMMUNITY, COMMUNITY), "The backup contains the reader credential in outlet identifiers"
+
+    target = directory(tmp_path, "restored") / readers.database.name
+    recovery.restore(target, artifact, SITE_ID, profile, OPERATOR, readers.clock())
+    assert query(target, credential, source_id, COMMUNITY)[0]["matching"] == 1, "Restore lost the reader credential"
+    restored = ReaderCase(target, readers.site, readers.clock, readers.editor, readers.nut)
+    assert restored.scheduled() == [source_id]
+    before = len(simulator.requests)
     poll(restored)
-    assert len(sim.requests) == before
-    assert restored.dispatch(source["id"]) is None
-    with restored.app() as client:
-        security = restored.signed_in(client)
-        listed, = client.get("/api/v1/reader-sources").json()["sources"]
-        assert (listed["restore_inhibited"], listed["credential_set"]) == (True, False)
-        refused = enable(client, security, source["id"], 1, None, expected=409)
-        assert refused == {"detail": "credential_missing"}
-        assert len(sim.requests) == before
-        change(client, security, source["id"], 1, credential={"community": COMMUNITY})
-        enable(client, security, source["id"], 2, None)
-    poll(restored)
-    assert len(sim.requests) > before
-    assert restored.scheduled() == [source["id"]]
+    assert len(simulator.requests) > before
+    assert observation(target, source_id) is not None
+
+
+def test_plain_backup_keeps_source_schema(source: tuple[Path, str, Path], tmp_path: Path) -> None:
+    _, site, folder = source
+    legacy = materialize("v4-observed", directory(tmp_path, "old"))
+    query = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
+    published = recovery.backup(legacy, folder, site, PROFILE)
+    assert rows(published, "PRAGMA user_version") == [(4,)], "Backup changed the source schema version"
+    with closing(sqlite3.connect(":memory:")) as shipped:
+        migrate(shipped, 0, target=4)
+        assert rows(published, query) == shipped.execute(query).fetchall() == rows(legacy, query)
+    assert rows(published, "SELECT * FROM observations") == rows(legacy, "SELECT * FROM observations")
+
+
+def test_backup_retains_last_n(source: tuple[Path, str, Path]) -> None:
+    db, site, folder = source
+    copies = [recovery.backup(db, folder, site, PROFILE) for _ in range(3)]
+    oldest = copies[0]
+    os.utime(oldest, ns=(1, 1))
+    for copy in copies[1:]:
+        os.utime(copy, ns=(2, 2))
+    newest_by_name = max(copies[1:])
+    unrelated = folder / "manual.db"
+    unrelated.write_bytes(b"unrelated file")
+    broad_mode = folder / ("portsnplugs-" + "a" * 32 + ".db")
+    broad_mode.touch(mode=0o644)
+    broad_mode.chmod(0o644)
+    symlink = folder / ("portsnplugs-" + "b" * 32 + ".db")
+    symlink.symlink_to(newest_by_name)
+    subfolder = directory(folder, "portsnplugs-" + "c" * 32 + ".db")
+    published = recovery.backup(db, folder, site, PROFILE, keep=2)
+    assert set(folder.iterdir()) == {published, newest_by_name, unrelated, broad_mode, symlink, subfolder}, (
+        "Rotation must keep the new file and the newest previous managed file"
+    )
+    assert unrelated.read_bytes() == b"unrelated file"
+    for keep in (0, -1):
+        with pytest.raises(ValueError, match="positive integer"):
+            recovery.backup(db, folder, site, PROFILE, keep=keep)
+
+
+@pytest.mark.parametrize("after_link", [False, True])
+def test_backup_publication_failure_preserves_previous_copies(
+    source: tuple[Path, str, Path], after_link: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    db, site, folder = source
+    for _ in range(2):
+        recovery.backup(db, folder, site, PROFILE)
+    before = snapshots(folder)
+    assert len(before) == 2
+
+    def fail(_descriptor: int | Path) -> None:
+        raise OSError("Injected sync failure")
+
+    monkeypatch.setattr(recovery, "fsync_directory" if after_link else "fsync_file", fail)
+    monkeypatch.setattr(sys, "argv", cli_argv(db, "backup", "--directory", str(folder), "--keep", "1")[2:])
+    with pytest.raises(SystemExit) as refusal:
+        cli_module.main()
+    assert refusal.value.code == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    diagnostic = "Backup was published but its durability is uncertain" if after_link else "Invalid input or unavailable volume"
+    assert diagnostic in output.err
+    after = snapshots(folder)
+    assert before.items() <= after.items(), "A failed publication pruned a previous backup"
+    assert len(after) == len(before) + int(after_link)
+    assert {entry.name for entry in folder.iterdir()} == after.keys()
+
+
+def test_backup_serializes_publish_and_prune(
+    source: tuple[Path, str, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, site, folder = source
+    original = recovery.backup(db, folder, site, PROFILE)
+    sync = recovery.fsync_directory
+    inspected: list[bool] = []
+
+    with open_directory(folder) as observer:
+        def check(descriptor: int) -> None:
+            inspected.append(original.exists())
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(observer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            sync(descriptor)
+
+        monkeypatch.setattr(recovery, "fsync_directory", check)
+        result = recovery.backup(db, folder, site, PROFILE, keep=1)
+        assert inspected == [True, False], "Both directory syncs must run, with pruning between them"
+        assert list(folder.iterdir()) == [result]
+        fcntl.flock(observer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_restore_plain_snapshot(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    db, site, folder = source
+    legacy = materialize("v2-session", directory(tmp_path, "legacy"))
+    username, password, _, _ = provision_v2(legacy, "v2-session")
+    old = recovery.backup(legacy, folder, site, PROFILE)
+    target = directory(tmp_path, "fresh") / db.name
+    restore(target, old, site)
+    assert rows(target, "PRAGMA user_version") == [(len(MIGRATIONS),)]
+    assert rows(target, "SELECT * FROM observations") == rows(legacy, "SELECT * FROM observations")
+    assert rows(target, "SELECT * FROM sessions") == []
+    with fixture_client(target) as client:
+        login(client, Account(username, password))
+
+    editor = provision(db, "editor")
+    disabled = provision(db)
+    assert cli(db, "accounts", "disable", disabled.username, "--operator", OPERATOR).returncode == 0
+    with fixture_client(db) as client:
+        login(client, editor)
+        cookie = client.cookies[SESSION_COOKIE]
+        mark(db, "Restored SQLite marker")
+        current = recovery.backup(db, folder, site, PROFILE)
+    assert rows(current, "SELECT count(*) FROM sessions") == [(1,)]
+    stopped = seeded(directory(tmp_path, "stopped"))
+    mark(stopped, "Target marker before replacement")
+    certificate = directory(stopped.parent, "tls") / "cert.pem"
+    certificate.write_bytes(b"Target certificate")
+    before = current.read_bytes()
+    monkeypatch.setattr(sys, "argv", cli_argv(stopped, "restore", "--artifact", str(current),
+                                            "--operator", OPERATOR, "--replace")[2:])
+    cli_module.main()
+    assert capsys.readouterr().err == ""
+    assert current.read_bytes() == before and certificate.read_bytes() == b"Target certificate"
+    assert rows(stopped, "SELECT name FROM site") == [("Restored SQLite marker",)]
+    assert rows(stopped, "SELECT * FROM accounts ORDER BY id") == rows(current, "SELECT * FROM accounts ORDER BY id")
+    assert rows(stopped, "SELECT * FROM source_bindings ORDER BY id") == rows(
+        current, "SELECT * FROM source_bindings ORDER BY id",
+    )
+    assert rows(stopped, "SELECT count(*) FROM sessions") == [(0,)], "Restore must clear sessions"
+    [(actor, payload)] = rows(stopped, "SELECT actor_label, after_json FROM audit_events WHERE action = 'restore'")
+    assert actor == OPERATOR and sha256(before).hexdigest() in str(payload)
+    with fixture_client(stopped) as client:
+        assert client.get("/api/v1/nodes/compute", headers={"Cookie": f"{SESSION_COOKIE}={cookie}"}).status_code == 401
+        login(client, editor)
+
+
+def test_restore_requires_replace_for_existing_volume(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    db, site, folder = source
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    target = seeded(directory(tmp_path, "target"))
+    mark(target, "Target still in place")
+    artifact_before, target_before = artifact.read_bytes(), target.read_bytes()
+    assert artifact_before != target_before
+    with pytest.raises(ValueError, match="--replace"):
+        restore(target, artifact, site)
+    monkeypatch.setattr(sys, "argv", cli_argv(target, "restore", "--artifact", str(artifact), "--operator", OPERATOR)[2:])
+    with pytest.raises(SystemExit) as refusal:
+        cli_module.main()
+    assert refusal.value.code == 1 and "--replace" in capsys.readouterr().err
+    assert target.read_bytes() == target_before and artifact.read_bytes() == artifact_before
+
+
+@pytest.mark.parametrize("failure", ["corrupt", "artifact site", "profile", "target site", "schema", "version",
+                                     "wal", "shm", "journal", "staging", "before publish"])
+def test_restore_refuses_without_replacing(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    db, site, folder = source
+    target = seeded(directory(tmp_path, "target"))
+    mark(target, "Old target marker")
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    context = closing(connect(target)) if failure in {"wal", "target site"} else closing(connect(artifact))
+    with context as conn:
+        if failure == "corrupt":
+            artifact.write_bytes(b"invalid backup")
+        elif failure == "artifact site":
+            conn.execute("UPDATE site SET id = 'different'")
+        elif failure == "profile":
+            conn.execute("UPDATE site SET profile = 'demo:minimal'")
+        elif failure == "target site":
+            conn.execute("UPDATE site SET id = 'different'")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        elif failure == "schema":
+            conn.execute("CREATE TABLE extra_object (x TEXT)")
+        elif failure == "version":
+            conn.execute(f"PRAGMA user_version = {len(MIGRATIONS) + 1}")
+        elif failure == "wal":
+            conn.execute("UPDATE site SET name = 'Committed WAL marker'")
+            assert Path(f"{target}-wal").stat().st_size > 0
+        elif failure in {"shm", "journal"}:
+            Path(f"{target}-{failure}").write_bytes(b"protected sidecar")
+        elif failure == "staging":
+            (target.parent / ".restore-interrupted").mkdir()
+
+        def fail(_staged: Path) -> None:
+            raise OSError("Injected restore file sync failure")
+
+        if failure == "before publish":
+            monkeypatch.setattr(recovery, "fsync_file", fail)
+        if failure == "target site":
+            # Exercise the immutable site check with no sidecars present.
+            conn.close()
+        before = {p.name: p.read_bytes() if p.is_file() else None for p in target.parent.iterdir()}
+        artifact_before = artifact.read_bytes()
+        expected = {
+            "corrupt": "DELETE-mode", "artifact site": "site or profile", "profile": "site or profile",
+            "target site": "site or profile", "schema": "shipped migrations", "version": "Unsupported",
+            "wal": "sidecars", "shm": "sidecars", "journal": "sidecars", "staging": "interrupted staging",
+            "before publish": "Injected restore file sync failure",
+        }
+        with pytest.raises((ValueError, OSError), match=expected[failure]):
+            restore(target, artifact, site, replace=True)
+        assert before == {p.name: p.read_bytes() if p.is_file() else None for p in target.parent.iterdir()}
+        assert artifact.read_bytes() == artifact_before
+
+
+def test_restore_refuses_while_volume_in_use(source: tuple[Path, str, Path], tmp_path: Path) -> None:
+    db, site, folder = source
+    target = seeded(directory(tmp_path, "target"))
+    mark(target, "Old target marker")
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    before, listing = target.read_bytes(), set(target.parent.iterdir())
+    assert not any(Path(f"{target}{suffix}").exists() for suffix in ("-wal", "-shm", "-journal"))
+    with data_volume_lock(target.parent):
+        with pytest.raises(ValueError, match="^Restore volume is in use$"):
+            restore(target, artifact, site, replace=True)
+        assert target.read_bytes() == before and set(target.parent.iterdir()) == listing
+    restore(target, artifact, site, replace=True)
+
+
+def test_restore_reports_sync_failure_after_replacement(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, site, folder = source
+    target = seeded(directory(tmp_path, "target"))
+    mark(db, "Selected backup marker")
+    mark(target, "Earlier target marker")
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    before = artifact.read_bytes()
+
+    def fail(_descriptor: int) -> None:
+        raise OSError("Injected directory sync failure")
+
+    monkeypatch.setattr(recovery, "fsync_directory", fail)
+    with pytest.raises(ValueError, match="Restore was published but its durability is uncertain"):
+        restore(target, artifact, site, replace=True)
+    assert rows(target, "SELECT name FROM site") == [("Selected backup marker",)]
+    assert artifact.read_bytes() == before
+
+
+def test_restore_refuses_during_backup(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, site, folder = source
+    target = seeded(directory(tmp_path, "target"))
+    mark(target, "Old target marker")
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    before = target.read_bytes()
+    reached, release = Event(), Event()
+
+    def gated_connect(path: Path) -> sqlite3.Connection:
+        if path == target:
+            reached.set()
+            assert release.wait(30), "Backup source connection was never released"
+        return connect(path)
+
+    monkeypatch.setattr(recovery, "connect", gated_connect)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(recovery.backup, target, folder, site, PROFILE)
+        try:
+            assert reached.wait(15), "Backup did not acquire its source guard and reach the connection boundary"
+            assert not any(Path(f"{target}{suffix}").exists() for suffix in ("-wal", "-shm", "-journal"))
+            with pytest.raises(ValueError, match="^Restore volume is in use$"):
+                restore(target, artifact, site, replace=True)
+            assert target.read_bytes() == before
+        finally:
+            release.set()
+        assert rows(pending.result(30), "SELECT name FROM site") == [("Old target marker",)]
+    restore(target, artifact, site, replace=True)
+    assert rows(target, "SELECT name FROM site") == rows(artifact, "SELECT name FROM site")
+
+
+def test_restore_preserves_pending_recovery(source: tuple[Path, str, Path], tmp_path: Path) -> None:
+    db, site, folder = source
+    editor = provision(db, "editor")
+    with closing(connect(db)) as conn:
+        conn.execute(
+            "UPDATE accounts SET enabled = 0, recovery_pending = 1, credential_hash = NULL WHERE username = ?",
+            (editor.username,),
+        )
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    target = directory(tmp_path, "target") / db.name
+    restore(target, artifact, site)
+    for action in ("enable", "reset"):
+        result = cli(target, "accounts", action, editor.username, "--operator", OPERATOR, password=editor.password)
+        assert result.returncode == 1 and "login re-enable" in result.stderr
+    assert rows(target, "SELECT enabled, recovery_pending, credential_hash FROM accounts") == [(0, 1, None)]
+    verify = fixture_open(target, "dual").verify
+    pending = review_recovery(target, editor.username, verify)
+    assert pending.role == "editor"
+    password = reenable_login(target, pending, OPERATOR, utc_now(), verify)
+    with fixture_client(target) as client:
+        login(client, Account(editor.username, password))
+    assert rows(target, "SELECT action FROM audit_events WHERE action = 'login.reenable'") == [("login.reenable",)]

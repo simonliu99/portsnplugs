@@ -1,24 +1,15 @@
 import asyncio
-import errno
 import ipaddress
 import json
-import os
-import pty
 import re
-import select
-import signal
 import sqlite3
-import subprocess
 import sys
 from collections.abc import Callable
-from contextlib import closing, suppress
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
-from queue import Queue
-from threading import Thread
-from time import monotonic
 from typing import Any
 
 import pytest
@@ -39,7 +30,6 @@ from hub.tests.support import (
     INVENTORY,
     LIVE_FIXTURES,
     ORIGIN,
-    Account,
     TestClock,
     cli_argv,
     live_cli_argv,
@@ -50,8 +40,7 @@ from hub.tests.support import (
     seeded,
     write_headers,
 )
-from hub.tests.test_backup import RECIPIENT
-from hub.tests.test_backup import staged_files as staged_files
+from hub.tests.test_backup import local_storage as local_storage
 from hub.tests.test_export import portable_rows
 
 SW1, SW2 = "source-sw-1", "source-sw-2"
@@ -157,7 +146,7 @@ class LiveCase:
 
 @pytest.fixture
 def live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> LiveCase:
-    database, site = live_seeded(tmp_path)
+    database, site = live_seeded(tmp_path / "source")
     clock = TestClock()
     monkeypatch.setattr(cli, "utc_now", clock)
     monkeypatch.delenv("PORTSNPLUGS_FIXTURE", raising=False)
@@ -870,100 +859,35 @@ def test_live_transition_locks_before_site_load(live: LiveCase) -> None:
     assert loads and all(path == live.site for path in loads)
 
 
-def tty_reenable(argv: list[str], username: str) -> str:
-    child, terminal = pty.fork()
-    if child == 0:
-        try:
-            os.execv(argv[0], argv)
-        finally:
-            os._exit(127)
-
-    statuses: Queue[int] = Queue()
-
-    def wait_for_child() -> None:
-        statuses.put(os.waitpid(child, 0)[1])
-
-    waiter = Thread(target=wait_for_child, daemon=True)
-    waiter.start()
-    output = bytearray()
-    confirmed = False
-    deadline = monotonic() + 30
-    try:
-        while True:
-            remaining = deadline - monotonic()
-            assert remaining > 0 and select.select([terminal], [], [], remaining)[0], "Recovery TTY timed out"
-            try:
-                chunk = os.read(terminal, 4096)
-            except OSError as error:
-                if error.errno != errno.EIO:
-                    raise
-                break
-            if not chunk:
-                break
-            output.extend(chunk)
-            if not confirmed and b"Type the exact role to confirm:" in output:
-                assert username.encode() in output and b"role editor" in output
-                os.write(terminal, b"editor\n")
-                confirmed = True
-        waiter.join(timeout=max(0, deadline - monotonic()))
-        assert not waiter.is_alive(), "Recovery CLI did not exit"
-        assert os.waitstatus_to_exitcode(statuses.get_nowait()) == 0, "Recovery CLI failed"
-        matches: list[bytes] = re.findall(rb"(?:^|\n)New password: ([A-Za-z0-9_-]+)\r?(?:\n|$)", output)
-        assert confirmed and len(matches) == 1, "Recovery CLI must emit one new password"
-        return matches[0].decode("ascii")
-    finally:
-        os.close(terminal)
-        if waiter.is_alive():
-            with suppress(ProcessLookupError):
-                os.kill(child, signal.SIGKILL)
-            waiter.join(timeout=5)
-            assert not waiter.is_alive(), "Recovery CLI could not be reaped"
-
-
-@pytest.mark.usefixtures("staged_files")
+@pytest.mark.usefixtures("local_storage")
 def test_live_restore(live: LiveCase, tmp_path: Path) -> None:
     live.commission()
     original = live.capture("c1", live.clock())
     live.import_snapshot(original)
     editor = provision(live.database, "editor")
-    staging = tmp_path / "staging"
+    with live.client() as client:
+        login(client, editor)
+        assert switch(client)["observation"]["quality"] == "fresh"
+    staging = tmp_path / "backups"
     staging.mkdir(mode=0o700)
-    live.run("backup", "--staging-dir", str(staging), "--recipient", RECIPIENT)
-    artifact, = [path for path in staging.iterdir() if path.suffix == ".age"]
+    live.run("backup", "--directory", str(staging))
+    artifact, = staging.glob("portsnplugs-*.db")
     target = tmp_path / "restored" / live.database.name
     target.parent.mkdir(mode=0o700)
-    identity = tmp_path / "synthetic-identity"
     invoke(live.monkeypatch, live.capsys, live_cli_argv(target, live.site, "restore",
-           "--artifact", str(artifact), "--identity", str(identity), "--operator", OPERATOR))
+           "--artifact", str(artifact), "--operator", OPERATOR))
     restored = LiveCase(target, live.site, live.clock, live.monkeypatch, live.capsys)
-    reset = live_cli_argv(target, live.site, "accounts", "reset", editor.username, "--operator", OPERATOR)
-    pending = subprocess.run(reset, input="synthetic-pending-password\n", capture_output=True, text=True, timeout=30,
-                             check=False)
-    assert pending.returncode == 1 and "login re-enable" in pending.stderr
-    password = tty_reenable(
-        live_cli_argv(target, live.site, "login", "re-enable", editor.username, "--operator", OPERATOR),
-        editor.username,
-    )
+    assert [tuple(row) for row in rows(target, BINDINGS)] == [expected_binding(live.site, 1)]
+    assert rows(target, "SELECT * FROM sessions") == []
     with restored.client() as client:
-        login(client, Account(editor.username, password))
-        binding, = rows(target, BINDINGS)
-        assert (binding["generation"], binding["restore_inhibited"]) == (1, 1)
-        assert switch(client)["observation"] is None
-        assert api(client, "sources")["sources"] == []
-        restored.import_snapshot(original, refusal="ineligible")
-        next_password = "synthetic-password-after-reenable"
-        assert next_password != password
-        changed = subprocess.run(reset, input=next_password + "\n", capture_output=True, text=True, timeout=30,
-                                 check=False)
-        assert changed.returncode == 0, changed.stderr
-    restored.commission()
-    assert [tuple(row) for row in rows(target, BINDINGS)] == [expected_binding(live.site, 2)]
+        login(client, editor)
+        assert switch(client)["observation"]["quality"] == "fresh"
     restored.import_snapshot(original, refusal="not_newer")
     restored.clock.advance(1)
     captured = restored.clock()
     restored.import_snapshot(restored.capture("c3", captured))
     with restored.client() as client:
-        login(client, Account(editor.username, next_password))
+        login(client, editor)
         observation = switch(client)["observation"]
         assert observation["quality"] == "fresh" and datetime.fromisoformat(observation["sample_at"]) == captured
 

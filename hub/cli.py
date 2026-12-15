@@ -13,7 +13,7 @@ from hub.auth.store import (
     reenable_login,
     review_recovery,
 )
-from hub.backup import backup, publish_nfs, restore
+from hub.backup import backup, restore
 from hub.db import initialize, open_site
 from hub.demo import FixtureVolume, fixture_import, fixture_initialize, fixture_open
 from hub.inventory.seed import export_seed, import_seed
@@ -76,14 +76,12 @@ def main() -> None:
     export.add_argument("--file", type=Path, required=True)
     export.add_argument("--for-web", action="store_true", help="Write a JSON file for Settings import")
     save = commands.add_parser("backup")
-    save.add_argument("--staging-dir", type=Path, required=True)
-    save.add_argument("--recipient", required=True)
-    save.add_argument("--nfs-dir", type=Path)
-    save.add_argument("--nfs-source")
+    save.add_argument("--directory", type=Path, required=True)
+    save.add_argument("--keep", type=int)
     recover = commands.add_parser("restore")
     recover.add_argument("--artifact", type=Path, required=True)
-    recover.add_argument("--identity", type=Path, required=True)
     recover.add_argument("--operator", required=True)
+    recover.add_argument("--replace", action="store_true", help="Replace a stopped database for the same site")
     login = commands.add_parser("login").add_subparsers(dest="action", required=True)
     reenable = login.add_parser("re-enable")
     reenable.add_argument("username")
@@ -141,15 +139,12 @@ def main() -> None:
             if args.command == "export":
                 export_seed(args.database, args.file, args.operator, utc_now(), volume.verify, for_web=args.for_web)
             elif args.command == "backup":
-                if bool(args.nfs_dir) != bool(args.nfs_source):
-                    raise ValueError("Supply both --nfs-dir and --nfs-source for NFS publication")
-                artifact = backup(args.database, args.staging_dir, args.recipient, site_id, volume.profile)
-                print(f"Backup: {artifact}", flush=True)
-                if args.nfs_dir is not None:
-                    print(f"NFS backup: {publish_nfs(artifact, args.nfs_dir, args.nfs_source)}")
+                artifact = backup(args.database, args.directory, site_id, volume.profile, keep=args.keep)
+                print(f"Backup: {artifact}")
             else:
                 restore(
-                    args.database, args.artifact, args.identity, site_id, volume.profile, args.operator, utc_now(),
+                    args.database, args.artifact, site_id, volume.profile, args.operator, utc_now(),
+                    replace=args.replace,
                 )
         else:
             if live is None:
