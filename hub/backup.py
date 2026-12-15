@@ -207,6 +207,11 @@ def restore(
                 conn.execute("PRAGMA secure_delete = ON")
                 with transaction(conn, write=True):
                     migrate_site(conn, site_id, profile)
+                    # A fresh generation revokes every remembered browser, even when the
+                    # restored credentials are the ones that browser last signed in with.
+                    rotate = "UPDATE auth_restore_state SET generation = ? WHERE singleton = 1"
+                    if conn.execute(rotate, (token_hex(16),)).rowcount != 1:
+                        raise sqlite3.DatabaseError("Restore generation is missing")
                     conn.execute("DELETE FROM sessions")
                     previous = conn.execute("SELECT max(id) FROM audit_events").fetchone()[0]
                     audit.append(conn, audit.host_actor(operator), now, audit.RestoreEvent(site_id, digest, previous))

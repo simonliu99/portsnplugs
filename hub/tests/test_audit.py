@@ -370,3 +370,29 @@ def test_v1_seed_filters_work_after_v2_account_and_current_startup(tmp_path: Pat
         assert first.next_cursor is not None
         last = read_audit(client, limit=1, cursor=first.next_cursor, **actor)
         assert last.events == [seed] and last.next_cursor is None
+        assert [event.action for event in read_audit(client, action="seed", **actor).events] == ["seed"]
+        created = read_audit(client, action="account.create", **actor).events
+        assert {event.action for event in created} == {"account.create"}
+        assert read_audit(client, action="account.create", asset_id="standby", **actor).events == []
+
+
+def test_audit_filters_by_action(tmp_path: Path) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    editor = provision(database, "editor")
+    with fixture_client(database) as client:
+        for _ in range(3):
+            denied_login(client, editor.username, "wrong-" + token_hex(8))
+        login(client, editor)
+        everything = read_audit(client, limit=100).events
+        expected = [event.id for event in everything if event.action == "login.failed"]
+        assert len(expected) == 3 and len(everything) > 3
+        assert [event.id for event in read_audit(client, action="login.failed").events] == expected
+        first = read_audit(client, action="login.failed", limit=2)
+        assert [event.id for event in first.events] == expected[:2] and first.next_cursor is not None
+        rest = read_audit(client, action="login.failed", limit=2, cursor=first.next_cursor)
+        assert [event.id for event in rest.events] == expected[2:] and rest.next_cursor is None
+        assert read_audit(client, action="login.failed", actor_kind="account").events == []
+        success = read_audit(client, action="login.success", actor_kind="account").events
+        assert [event.action for event in success] == ["login.success"]
+        assert client.get(AUDIT, params={"action": "login.unknown"}).status_code == 422
