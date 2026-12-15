@@ -10,7 +10,7 @@ from secrets import randbelow
 
 from hub.readers import ber
 from hub.readers.ber import OID, Cursor, DecodeError
-from hub.readers.device import ReaderFailure, Target
+from hub.readers.device import ReaderFailure, Target, device_text
 
 PORT = 161
 DATAGRAM_LIMIT = 65_507
@@ -35,6 +35,17 @@ class Response:
     community: bytes = field(repr=False)
     status: int
     bindings: tuple[Binding, ...]
+
+
+def device_identifier(row: Binding, community: str | None) -> str | None:
+    if row.tag != ber.OCTETS:
+        raise ReaderFailure("invalid_reply")
+    if any(byte < 0x20 or byte > 0x7E for byte in row.value):
+        return None
+    # A peer can echo the community inside a device identifier.
+    if community is not None and community.encode("ascii") in row.value:
+        return None
+    return device_text(row.value.decode("ascii"))
 
 
 def _message(packet: bytes) -> tuple[Cursor, bytes]:

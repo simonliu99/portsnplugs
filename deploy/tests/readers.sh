@@ -8,17 +8,17 @@ umask 077
 
 source deploy/tests/support.sh
 kind=${4:-nut}
-if [[ "$kind" == pdu ]]; then
-    configure_test readers "$1" "$2/readers-pdu" "$3-readers-pdu"
-else
-    configure_test readers "$1" "$2/readers" "$3-readers"
-fi
+case "$kind" in
+    pdu|switch) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
+    nut) configure_test readers "$1" "$2/readers" "$3-readers" ;;
+    *) exit 2 ;;
+esac
 operator=readers-operator
 site=/app/fixtures/generic/site.json
 export PORTSNPLUGS_NUT_IMAGE="portsnplugs-nut:$project"
 export PORTSNPLUGS_READERS_SIM="$PWD/hub/tests/sim/nut.py" PORTSNPLUGS_READERS_DRIVER="$PWD/deploy/tests/readers-driver.py"
 test_images=()
-if [[ "$kind" == pdu ]]; then
+if [[ "$kind" != nut ]]; then
     export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
 fi
@@ -44,7 +44,11 @@ if [[ "$kind" == nut ]]; then
 else
     docker build --file deploy/tests/snmp/Dockerfile --tag "$PORTSNPLUGS_SNMP_IMAGE" . > "$artifact/snmp-build.log" 2>&1
     test_images+=("$PORTSNPLUGS_SNMP_IMAGE")
-    services=(sentry4 sentry3 other snmp-sim hub)
+    if [[ "$kind" == pdu ]]; then
+        services=(sentry4 sentry3 other snmp-sim hub)
+    else
+        services=(switch hub)
+    fi
 fi
 
 run_cli init
@@ -75,13 +79,10 @@ if [[ "$kind" == pdu ]]; then
     "${compose[@]}" exec -T other snmpbulkwalk -v2c -c SYNTH-RO-COMMUNITY-42 -On -r 5 -t 1 \
         snmp-sim:1161 .1.3.6.1.4.1.1718 > "$artifact/simulator.walk"
     python3 deploy/tests/snmp/compare.py fixtures/snmp/sentry4.walk "$artifact/simulator.walk"
-    "${compose[@]}" logs --no-color "${services[@]}" > "$artifact/services.log" 2>&1
-    if grep -Fq -- SYNTH-RO-COMMUNITY-42 "$artifact/services.log" "$artifact/pdu.json"; then
-        printf 'SNMP community canary found in packaged artifacts\n' >&2
-        cleanup_test --skip-logs
-    fi
-    printf 'SNMP community scan passed for service logs and API driver output\n'
     result='1 case passed: Sentry4 and Sentry3 net-snmp agents, unsupported agent, linked outlet, and independent net-snmp client'
+elif [[ "$kind" == switch ]]; then
+    drive switch > "$artifact/switch.json"
+    result='1 case passed: Dell OS9 switch on net-snmp, confirmed identity, discovered Ethernet ports and linked port speed, VLANs and MACs'
 else
 drive first > "$artifact/first.json"
 collected_at=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["collected_at"])' "$artifact/first.json")
@@ -92,4 +93,14 @@ drive restart "$collected_at" > "$artifact/restart.json"
 "${compose[@]}" logs --no-color nut > "$artifact/nut.log" 2>&1
 
 result='1 case passed: empty inventory, loopback refused, add by name, discover, enable, fresh Power reading, other serial refused, read after restart'
+fi
+
+if [[ "$kind" != nut ]]; then
+    "${compose[@]}" logs --no-color "${services[@]}" | redact_codes > "$artifact/services.log"
+    if grep -Fq -- SYNTH-RO-COMMUNITY-42 "$artifact/services.log" "$artifact/$kind.json"; then
+        printf 'SNMP community canary found in packaged artifacts\n' >&2
+        trap 'cleanup_test --skip-logs' EXIT
+        exit 1
+    fi
+    printf 'SNMP community scan passed for service logs and API driver output\n'
 fi
