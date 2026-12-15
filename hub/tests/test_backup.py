@@ -8,6 +8,7 @@ from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
+from time import monotonic
 
 import pytest
 
@@ -90,6 +91,47 @@ def test_plain_backup_copies_online(source: tuple[Path, str, Path]) -> None:
     assert rows(published, "SELECT * FROM accounts ORDER BY id") == accounts
     assert rows(published, "SELECT * FROM sessions") == sessions
     assert rows(published, "SELECT * FROM source_bindings ORDER BY id") == bindings
+
+
+def test_plain_backup_allows_commit_during_copy(
+    source: tuple[Path, str, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, site, folder = source
+    with closing(connect(db)) as writer:
+        assert writer.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        writer.execute("CREATE TABLE backup_padding (payload BLOB)")
+        writer.execute("INSERT INTO backup_padding VALUES (zeroblob(1100000))")
+        writer.execute("DROP TABLE backup_padding")
+        assert writer.execute("PRAGMA page_count").fetchone()[0] > 128
+        writer.execute("PRAGMA busy_timeout = 0")
+        copying, release = Event(), Event()
+        calls = 0
+
+        def backup_clock() -> float:
+            nonlocal calls
+            calls += 1
+            if calls == 2:  # The deadline read comes first, then SQLite's first progress callback.
+                copying.set()
+                assert release.wait(30), "The backup progress callback was never released"
+            return monotonic()
+
+        monkeypatch.setattr(recovery, "monotonic", backup_clock)
+        marker = "Inventory committed during backup"
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(recovery.backup, db, folder, site, PROFILE)
+            try:
+                assert copying.wait(15), "SQLite did not reach the first backup progress callback"
+                try:
+                    writer.execute("UPDATE site SET name = ?", (marker,))
+                except sqlite3.OperationalError as exc:
+                    pytest.fail(f"Inventory write could not commit during the backup: {exc}")
+                assert not writer.in_transaction and not pending.done()
+            finally:
+                release.set()
+            published = pending.result(30)
+
+    assert calls >= 3, "SQLite backup did not copy multiple batches"
+    assert rows(published, "SELECT name FROM site") == [(marker,)], "Backup missed the during-copy commit"
 
 
 def test_plain_backup_keeps_source_schema(source: tuple[Path, str, Path], tmp_path: Path) -> None:

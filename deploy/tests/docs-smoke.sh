@@ -148,7 +148,8 @@ restore_file = ["export", "PORTSNPLUGS_RESTORE_FILE=/srv/portsnplugs-backups/man
 tls_cert = ["export", "PORTSNPLUGS_TLS_CERT=/srv/portsnplugs/tls/cert.pem"]
 tls_key = ["export", "PORTSNPLUGS_TLS_KEY=/srv/portsnplugs/tls/key.pem"]
 stop = ["serving_compose", "stop", "hub"]
-stopped = ["test", "-z", "$(serving_compose ps -q --status running hub)"]
+running = ["RUNNING_CONTAINER=$(serving_compose", "ps", "-q", "--status", "running", "hub)"]
+stopped = ["test", "-z", "$RUNNING_CONTAINER"]
 
 
 def verify_backup_guide(document):
@@ -207,7 +208,8 @@ def verify_backup_guide(document):
         )
         assert flow[-3] == actual
     assert fresh[-3] == recover and "--replace" not in fresh[-3], "fresh restore must omit --replace"
-    assert occupied[:6] == [["("], ["set", "-eu"], stop, stopped, manual_dir, manual], "backup before replace"
+    assert occupied[:5] == [["("], ["set", "-eu"], stop, running, stopped], "failed stop verification aborts restore"
+    assert occupied[5:7] == [manual_dir, manual], "backup before replace"
     assert occupied[-3] == replace, "backup before replace requires --replace"
     local = section(document, "Local build")
     assert "For an empty volume" in local and "[Upgrade](#upgrade)" in local and "[Start](#start)" not in local, (
@@ -322,6 +324,9 @@ guide_controls = (
     ("scheduled keep", " --keep 7", ""),
     ("serving override excluded from restore", "-f deploy/compose.restore.yaml",
      "-f deploy/compose.restore.yaml -f deploy/compose.tls.yaml"),
+    ("failed stop verification aborts restore",
+     'RUNNING_CONTAINER=$(serving_compose ps -q --status running hub)\ntest -z "$RUNNING_CONTAINER"',
+     'test -z "$(serving_compose ps -q --status running hub)"'),
     ("backup before replace", replace_text, replace_text.replace(stopped_backup, stopped_backup + " || :", 1)),
     ("backup before replace requires --replace", "--operator recovery --replace", "--operator recovery"),
     ("first upgrade backup image", 'BACKUP_IMAGE="$PORTSNPLUGS_FIRST_BACKUP_IMAGE"', 'BACKUP_IMAGE="$ROLLBACK_IMAGE"'),
