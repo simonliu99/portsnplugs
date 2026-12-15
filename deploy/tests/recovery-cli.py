@@ -74,7 +74,6 @@ def save(project, name):
     result = run(project, *CLI, "backup", "--directory", "/backups", override=BACKUP)
     [basename] = re.findall(r"^Backup: /backups/(portsnplugs-[0-9a-f]{32}\.db)$", result.stdout, re.M)
     run(project, "python", "-c", """
-import os
 import sqlite3
 import stat
 import sys
@@ -175,7 +174,8 @@ def main():
     inspect_maintenance(FRESH_PROJECT, RESTORE, "/restore/backup.db", True)
     restore = (*CLI, "restore", "--artifact", "/restore/backup.db", "--operator", OPERATOR)
     refused = run(PROJECT, *restore, "--replace", override=RESTORE, status=1)
-    assert refused.stderr.splitlines().count("Command refused: Restore volume is in use") == 1, (
+    refusals = [line for line in refused.stderr.splitlines() if line.startswith("Command refused:")]
+    assert refusals == ["Command refused: Restore volume is in use"], (
         "The running hub did not give the exact restore interlock diagnostic"
     )
 

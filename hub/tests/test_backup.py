@@ -312,6 +312,26 @@ def test_restore_refuses_while_volume_in_use(source: tuple[Path, str, Path], tmp
     restore(target, artifact, site, replace=True)
 
 
+def test_restore_reports_sync_failure_after_replacement(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, site, folder = source
+    target = seeded(directory(tmp_path, "target"))
+    mark(db, "Selected backup marker")
+    mark(target, "Earlier target marker")
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    before = artifact.read_bytes()
+
+    def fail(_descriptor: int) -> None:
+        raise OSError("Injected directory sync failure")
+
+    monkeypatch.setattr(recovery, "fsync_directory", fail)
+    with pytest.raises(ValueError, match="Restore was published but its durability is uncertain"):
+        restore(target, artifact, site, replace=True)
+    assert rows(target, "SELECT name FROM site") == [("Selected backup marker",)]
+    assert artifact.read_bytes() == before
+
+
 def test_restore_refuses_during_backup(
     source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
