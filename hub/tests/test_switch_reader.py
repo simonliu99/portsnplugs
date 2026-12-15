@@ -387,7 +387,7 @@ def test_switch_peer_cannot_echo_community(readers: ReaderCase, snmp_server: Cal
             assert response.status_code == 200 and community not in response.text
 
 
-@pytest.mark.parametrize("collision", ["rendered", "raw"])
+@pytest.mark.parametrize("collision", ["rendered", "raw", "learned"])
 def test_mac_fields_keep_community(
     readers: ReaderCase, snmp_server: Callable[..., Simulator], collision: str,
 ) -> None:
@@ -396,6 +396,11 @@ def test_mac_fields_keep_community(
     if collision == "rendered":
         # "0" occurs in the rendered bridge address and in every rendered learned MAC.
         community, identity = "0", table.IDENTITY
+    elif collision == "learned":
+        # The ASCII bytes of "FAKE" occur in one learned MAC and not in the bridge address.
+        community, identity, colliding = "FAKE", table.IDENTITY, "46:41:4b:45:01:10"
+        table.fdb(walk, table.Q_COLUMNS, [((101, *table.octets(colliding)), 2, 3)])
+        expected = (table.MAC_M, table.MAC_N, table.MAC_LEGACY, colliding)
     else:
         # The ASCII bytes of "FAKE" are the first four octets of the bridge address and one learned MAC.
         community, identity, colliding = "FAKE", "46:41:4b:45:00:01", "46:41:4b:45:01:10"
