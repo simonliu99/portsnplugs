@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import Request
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
@@ -51,13 +51,6 @@ class BrowserSecurityHeaders:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
-
-
-async def server_error(_request: Request, _error: Exception) -> PlainTextResponse:
-    # ServerErrorMiddleware sends this response outside the user middleware stack and re-raises.
-    response = PlainTextResponse("Internal Server Error", status_code=500)
-    _set_security_headers(response.headers)
-    return response
 
 
 class Shell:
