@@ -22,6 +22,12 @@ export function useSession() {
   return value;
 }
 
+const SIGN_IN_REJECTED = 'Could not sign in. Check your credentials and try again.';
+const SIGN_IN_FAILURES: Partial<Record<number, string>> = {
+  429: 'Too many sign-in attempts. Wait a minute and try again.',
+  503: 'Sign-in is unavailable. Try again.',
+};
+
 function SignIn({ notice, onSignIn }: { notice?: string; onSignIn: (session: Session) => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,7 +47,7 @@ function SignIn({ notice, onSignIn }: { notice?: string; onSignIn: (session: Ses
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
         body: JSON.stringify({ username: fields.get('username'), password: fields.get('password') }),
       });
-      if (!response.ok) throw new Error('Could not sign in. Check your credentials and try again.');
+      if (!response.ok) throw new Error(SIGN_IN_FAILURES[response.status] ?? SIGN_IN_REJECTED);
       onSignIn(await response.json() as Session);
     } catch (failure: unknown) {
       setError(failure instanceof Error ? failure.message : 'Could not sign in');
