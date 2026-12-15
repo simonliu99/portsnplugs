@@ -6,7 +6,7 @@ from threading import Barrier
 
 import pytest
 
-from hub.db import MIGRATIONS, connect
+from hub.db import MIGRATIONS, connect, migrate_site, transaction
 from hub.demo import fixture_open
 from hub.tests.compat import materialize
 from hub.tests.support import INVENTORY, cli, fixture_client, login, provision, write_headers
@@ -75,7 +75,7 @@ def test_v3_database_upgrades_and_keeps_fixture_bindings(tmp_path: Path) -> None
         assert prior_bindings and len(prior_bindings) == len(prior_observations)
     fixture_open(database, "dual")
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 7
         assert [tuple(row) for row in conn.execute(bindings)] == prior_bindings
         assert [tuple(row) for row in conn.execute(observations)] == prior_observations
         assert [row[0] for row in conn.execute("SELECT manifest_digest FROM source_bindings")] == [
@@ -123,7 +123,7 @@ def test_v4_database_upgrades_with_empty_reader_sources(tmp_path: Path) -> None:
         ) VALUES (?, ?, 'nut', '192.0.2.10', 3493, '{"ups_name":"ups"}', 60, 5, 300)
     """
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 7
         assert conn.execute("SELECT count(*) FROM reader_sources").fetchone()[0] == 0
         assert [tuple(row) for row in conn.execute(bindings)] == prior
         conn.execute(insert, ("rs-000000000001", "standby"))
@@ -137,3 +137,19 @@ def test_v4_database_upgrades_with_empty_reader_sources(tmp_path: Path) -> None:
             conn.execute(insert.replace("'nut'", "'switch-snapshot'"), ("rs-000000000004", "fabric"))
         # The schema reserves 'bmc' for the BMC reader, so that reader needs no table rebuild.
         conn.execute(insert.replace("'nut'", "'bmc'"), ("rs-000000000005", "fabric"))
+
+
+def test_v6_database_preserves_reader_configuration(tmp_path: Path) -> None:
+    database = materialize("v6-reader", tmp_path)
+    with closing(connect(database)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+        before = tuple(conn.execute("SELECT * FROM reader_sources").fetchone())
+        binding = tuple(conn.execute("SELECT * FROM source_bindings").fetchone())
+        with transaction(conn, write=True):
+            migrate_site(conn, "fixture-v6", "live:fixture-v6")
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 7
+        assert tuple(conn.execute("SELECT * FROM reader_sources").fetchone()) == before
+        assert tuple(conn.execute("SELECT * FROM source_bindings").fetchone()) == binding
+        assert conn.execute("SELECT count(*) FROM reader_credentials").fetchone()[0] == 0
+        assert "device_key" in {row["name"] for row in conn.execute("PRAGMA table_info(components)")}
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

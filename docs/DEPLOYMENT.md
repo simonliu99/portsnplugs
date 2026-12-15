@@ -90,6 +90,17 @@ Complete any [Settings inventory import](#move-inventory-to-an-empty-site) or le
 
 Saving a change to the source or changing the UPS asset's management address disables the reader. Return to **Sources** and select **Enable** to resume reads. The hub checks the previously confirmed identity when you re-enable it.
 
+### Server Technology PDUs
+
+1. On the PDU, configure an SNMP v2c community whose effective permissions allow reads and deny writes. Restrict it to the hub's IP address. Verify the restriction in the device's access configuration before commissioning. The community travels in clear text under SNMP v2c.
+2. Read the unit's serial number from its label or management page. If the address serves multiple units, record each serial separately.
+3. In **Sources**, select **Add reader source**, then **Server Technology PDU over SNMP**. Enter the device IP address, port (161 by default), and the read-only community. Name a new PDU or select an existing PDU from inventory. Save the source. Add one source per unit when an address serves multiple units.
+4. Select **Enable**. Compare the reported serial with the one on the unit, then select it and confirm. The hub checks the serial and adds its outlets. The confirmation and the Sources page identify the answering MIB. The hub tries **Sentry4-MIB** first and reads **Sentry3-MIB** when the Sentry4 serial table is empty.
+5. In **Nodes**, add each system and its PSU inlets. Use **Add link** to assign each inlet to the correct outlet and record how you verified the connection.
+6. Check **Sources** for `fresh` quality and `verified` identity, and confirm the outlet readings in **Power**. If neither MIB answers, the source reports `unsupported`. If the confirmed serial is absent, it reports `identity_mismatch`. After restoring a backup, enter the community again before enabling the source.
+
+Saving a source or changing the PDU's management address disables it. Enable it again to check the bound serial and discover newly reported outlets. To rediscover while the source is enabled, select **Disable**, then **Enable**. An outlet the unit stops reporting stays in inventory with its assignment and reads **Not observed**. Renaming an outlet in inventory preserves its device ID and assignment.
+
 ## Address
 
 With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page, or the Setup page before the first account exists. Setup needs the newest code from the container log.
@@ -142,7 +153,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 | Source | Synthetic fixture | Captured snapshot | Live qualification |
 | --- | --- | --- | --- |
 | Switch | Synthetic switch response | Manual switch snapshot import exercised with synthetic data | Pending separate commissioning |
-| PDU | Synthetic responses for two PDUs | No device capture | Pending separate commissioning |
+| PDU | Synthetic Sentry3 and Sentry4 SNMP walks | No device capture | Pending commissioning on the operator's PDU. The packaged suite uses isolated net-snmp agents. |
 | UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |
 | BMC | No packaged response | No device capture | Pending identity and separate commissioning |

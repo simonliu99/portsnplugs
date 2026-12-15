@@ -10,7 +10,7 @@ from argon2 import extract_parameters
 from hub.db import migrate
 from hub.tests.compat import FIXTURES, materialize, provenance, provision_v2, scan_text, scan_values
 
-FIXTURE_NAMES = ("v1-seeded", "v1-observed", "v2-account", "v2-session", "v3-observed", "v4-observed")
+FIXTURE_NAMES = ("v1-seeded", "v1-observed", "v2-account", "v2-session", "v3-observed", "v4-observed", "v6-reader")
 SCHEMA = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
 TABLES = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
 SEED = """
@@ -79,6 +79,10 @@ def test_compat_fixture(name: str, tmp_path: Path) -> None:
             assert bindings == conn.execute("SELECT count(*) FROM observations").fetchone()[0]
             assert "manifest_digest" in {row[1] for row in conn.execute("PRAGMA table_info(source_bindings)")}
             assert "reader_sources" not in tables
+        elif name == "v6-reader":
+            assert conn.execute("SELECT adapter, host FROM reader_sources").fetchall() == [("nut", "192.0.2.6")]
+            assert conn.execute("SELECT object_id FROM source_bindings").fetchall() == [("SYNTH-V6-UPS",)]
+            assert "reader_credentials" not in tables
         else:
             check_v2(conn, name, tmp_path)
 

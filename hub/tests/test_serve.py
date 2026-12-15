@@ -344,7 +344,7 @@ def test_launcher_passes_existing_database(tmp_path: Path, monkeypatch: pytest.M
         with TestClient(app, base_url=ORIGIN) as client:
             assert client.get("/readyz").status_code == 200
         with closing(connect(database)) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) == 6
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) == 7
 
 
 def test_launcher_refuses_marker_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -15,6 +15,8 @@ from hub.readers import store
 from hub.readers.device import Reader, ReaderFailure, failure_code
 from hub.readers.fixture import (
     IdentityMismatch,
+    OutletSample,
+    PduSample,
     Sample,
     Settings,
     Source,
@@ -115,6 +117,7 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
         dispatch = store.load_dispatch(conn, item.id)
         if dispatch is None:
             return None
+        assert dispatch.identity is not None and dispatch.generation is not None
         return Job(
             dispatch.source_id, dispatch.asset_id, dispatch.identity, dispatch.generation,
             dispatch.timeout_seconds, READER_FUTURE_TOLERANCE_SECONDS, dispatch, dispatch.interval_seconds,
@@ -124,6 +127,12 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
         dispatch = job.payload
         assert isinstance(dispatch, store.Dispatch)
         found = await readers[dispatch.adapter](dispatch.target, dispatch.identity)
+        if dispatch.adapter == "snmp-sentry":
+            outlets = tuple(
+                OutletSample(id=dispatch.component_ids[key], energized=value)
+                for key, value in found.outlet_states if key in dispatch.component_ids
+            )
+            return PduSample(kind="pdu", outlets=outlets), None, found.provenance
         if found.sample is None:
             raise ReaderFailure("identity_mismatch")
         return found.sample, None, found.provenance

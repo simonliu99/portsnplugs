@@ -20,6 +20,8 @@ from hub.live import LiveVolume, load_site
 from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
 from hub.tests.sim.nut import NutSimulator
+from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
+from hub.tests.sim.snmp import Simulator, load_walk
 from hub.tests.support import CAPTURED, cli
 from hub.tests.support import seeded as seeded_fixture
 
@@ -104,6 +106,9 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
         simulator = NutSimulator() if site else None
         if simulator is not None:
             await stack.enter_async_context(await simulator.serve("127.0.0.1", 0))
+        pdu = Simulator(load_walk(SNMP_FIXTURES / "sentry4.walk")).start() if site else None
+        if pdu is not None:
+            stack.callback(pdu.close)
         async with running(listener, origin):
             accounts = {}
             roles: list[tuple[str, Literal["viewer", "editor"]]] = [("viewer", "viewer")]
@@ -117,6 +122,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
             print(json.dumps({
                 "origin": origin, "control": str(control), "accounts": accounts,
                 "nutPort": simulator.port if simulator else None,
+                "snmpPort": pdu.port if pdu else None,
                 "exportFile": str(export_file) if export_file else None,
             }), flush=True)
             while (command := await asyncio.to_thread(sys.stdin.readline)) in {"mismatch\n", "restore-identity\n"}:

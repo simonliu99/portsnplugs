@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
@@ -29,7 +30,10 @@ from hub.models import utc_now
 from hub.readers.fixture import FIXTURES, Reply, Source, demo_seed, packaged_transport
 from hub.readers.refresh import Refresh
 from hub.tests.compat import materialize, provenance, provision_v2
-from hub.tests.readers import SITE_ID, ReaderCase, Simulators, create, enable, reader_site
+from hub.tests.readers import SITE_ID, ReaderCase, Simulators, change, create, enable, reader_site
+from hub.tests.sentry import add_pdu, poll
+from hub.tests.sim.snmp import COMMUNITY, Simulator, load_walk
+from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
 from hub.tests.support import (
     INVENTORY,
     Account,
@@ -111,7 +115,16 @@ def test_online_scrub_and_restore(tmp_path: Path, staged_files: None, monkeypatc
         old_cookie = client.cookies[SESSION_COOKIE]
         recorded = conn.execute("SELECT id, credential_hash FROM accounts WHERE username = ?", (editor.username,)).fetchone()
         account_id, credential_hash = recorded
-        canaries = (editor.password, credential_hash, old_cookie, token_digest(old_cookie), security["X-CSRF-Token"])
+        community = "SYNTH-BACKUP-SCRUB-COMMUNITY"
+        conn.execute("""
+            INSERT INTO reader_sources (
+                id, asset_id, adapter, host, port, options_json, interval_seconds, timeout_seconds, freshness_seconds
+            ) VALUES ('rs-000000000001', 'strip-a', 'snmp-sentry', '192.0.2.5', 161, '{}', 60, 5, 300)
+        """)
+        conn.execute("INSERT INTO reader_credentials VALUES ('rs-000000000001', ?)",
+                     (json.dumps({"community": community}),))
+        canaries = (editor.password, credential_hash, old_cookie, token_digest(old_cookie),
+                    security["X-CSRF-Token"], community)
         assert len(snapshot_rows(database)["observations"]) == 5
         # Force at least two backup steps and put the committed credential in the main file.
         conn.execute("CREATE TABLE backup_padding (payload BLOB)")
@@ -120,6 +133,7 @@ def test_online_scrub_and_restore(tmp_path: Path, staged_files: None, monkeypatc
         assert conn.execute("PRAGMA page_count").fetchone()[0] > 128
         assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
         assert credential_hash.encode() in database.read_bytes()
+        assert community.encode() in database.read_bytes()
         entered, written = Event(), Event()
         calls = 0
 
@@ -588,3 +602,40 @@ def test_restored_reader_sources_need_enable(tmp_path: Path, staged_files: None,
     assert dispatch is not None and dispatch.generation == 2
     asyncio.run(ticks(restored, 1))
     assert simulator.peer_count() == 4
+
+
+def test_restore_requires_a_new_snmp_community(
+    tmp_path: Path, staged_files: None, nut_servers: Simulators, snmp_server: Callable[..., Simulator],
+) -> None:
+    database, site = reader_site(directory(tmp_path, "source"))
+    clock = TestClock()
+    original = ReaderCase(database, site, clock, provision(database, "editor"), nut_servers)
+    sim = snmp_server(load_walk(SNMP_FIXTURES / "sentry-both.walk"))
+    with original.app() as client:
+        security = original.signed_in(client)
+        source = add_pdu(client, security, sim)
+        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+    poll(original)
+    before = len(sim.requests)
+    profile = f"live:{SITE_ID}"
+    artifact = recovery.backup(database, directory(tmp_path, "staging"), RECIPIENT, SITE_ID, profile)
+    target = directory(tmp_path, "restored") / database.name
+    recovery.restore(target, artifact, tmp_path / "synthetic-identity", SITE_ID, profile, "restore-operator", clock())
+    restored = ReaderCase(target, site, clock, provision(target, "editor"), nut_servers)
+    assert_removed(artifact, (COMMUNITY,))
+    assert_removed(target, (COMMUNITY,))
+    poll(restored)
+    assert len(sim.requests) == before
+    assert restored.dispatch(source["id"]) is None
+    with restored.app() as client:
+        security = restored.signed_in(client)
+        listed, = client.get("/api/v1/reader-sources").json()["sources"]
+        assert (listed["restore_inhibited"], listed["credential_set"]) == (True, False)
+        refused = enable(client, security, source["id"], 1, None, expected=409)
+        assert refused == {"detail": "credential_missing"}
+        assert len(sim.requests) == before
+        change(client, security, source["id"], 1, credential={"community": COMMUNITY})
+        enable(client, security, source["id"], 2, None)
+    poll(restored)
+    assert len(sim.requests) > before
+    assert restored.scheduled() == [source["id"]]

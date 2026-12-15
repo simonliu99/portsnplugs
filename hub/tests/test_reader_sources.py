@@ -1,6 +1,9 @@
 """Reader source configuration through the editor API."""
 
+import ast
+import re
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -10,6 +13,9 @@ from fastapi import FastAPI
 
 from hub.audit import write as audit
 from hub.db import connect, transaction
+from hub.inventory.seed import export_seed
+from hub.live import LiveVolume, load_site
+from hub.readers.sentry import st4OutletID, st4OutletState
 from hub.tests.readers import (
     READERS,
     ReaderCase,
@@ -19,7 +25,10 @@ from hub.tests.readers import (
     enable,
     query,
 )
+from hub.tests.sentry import add_pdu, outlets, poll
 from hub.tests.sim.nut import DEFAULT_SERIAL
+from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
+from hub.tests.sim.snmp import Simulator, load_walk
 from hub.tests.support import (
     INVENTORY,
     fixture_client,
@@ -287,3 +296,112 @@ def test_create_refuses_unusable_assets(readers: ReaderCase) -> None:
             assert response.status_code == 422, (adapter, response.text)
     with closing(connect(readers.database)) as conn, transaction(conn):
         assert conn.execute("SELECT count(*) FROM reader_sources").fetchone()[0] == 0
+
+
+def test_key_mapping(readers: ReaderCase, snmp_server: Callable[..., Simulator]) -> None:
+    sim = snmp_server(load_walk(SNMP_FIXTURES / "sentry-both.walk"))
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+        asset = source["asset_id"]
+        parts = client.get(INVENTORY).json()["assets"][0]["components"]
+        bank, = [part["id"] for part in parts if part["kind"] == "bank"]
+        outlet, = [part["id"] for part in parts if part["kind"] == "outlet"]
+        path = f"{INVENTORY}/assets/{asset}/components"
+        renamed = client.patch(f"{path}/{outlet}", json={"label": "Renamed"},
+                               headers=write_headers(client, security))
+        assert renamed.status_code == 200
+        unkeyed = client.post(path, json={"kind": "outlet", "label": "AA2", "bank_id": bank},
+                              headers=write_headers(client, security))
+        assert unkeyed.status_code == 201
+        sim.walk[(*st4OutletID, 1, 1, 2)] = "AA2"
+        sim.walk[(*st4OutletState, 1, 1, 2)] = 1
+        sim.walk[(*st4OutletID, 1, 1, 3)] = "AA3"
+        sim.walk[(*st4OutletState, 1, 1, 3)] = 1
+        poll(readers)
+        data = outlets(client, asset)
+        assert data["Renamed"]["energized"]["value"] is True
+        assert data["AA2"]["energized"]["reason"] == "Not observed"
+        assert "AA3" not in data
+        assert query(readers.database, "SELECT generation FROM source_bindings")[0][0] == 1
+
+
+def test_credential_never_leaves_the_store(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    canary = "SYNTH-PRIVATE-COMMUNITY-TEST"
+    sim = snmp_server(load_walk(SNMP_FIXTURES / "sentry-both.walk"), community=canary)
+    caplog.set_level("INFO")
+    seen = set()
+
+    with readers.app() as client:
+        security = readers.signed_in(client)
+
+        def call(method: str, path: str, status: int, revision: int = 1, **kwargs: Any) -> Any:
+            response = client.request(method, path, headers={**security, "If-Match": f'"reader-{revision}"'}, **kwargs)
+            assert response.status_code == status, (method, path, status, response.status_code)
+            assert canary not in response.text
+            seen.add((method, path))
+            return response.json() if response.content else None
+
+        body = {
+            "adapter": "snmp-sentry", "name": "Synthetic credential test", "host": "127.0.0.1", "port": sim.port,
+            "credential": {"community": canary},
+        }
+        invalid = {**body, "credential": {"community": canary, "extra": "refused"}}
+        call("POST", READERS, 422, json=invalid)
+        created = call("POST", READERS, 201, json=body)
+        path = f"{READERS}/{created['id']}"
+        record, = query(readers.database, "SELECT secret_json FROM reader_credentials")
+        assert canary in record[0]
+        call("PATCH", path, 200, json={"credential": {"community": canary}})
+        call("POST", path + "/discover", 200)
+        call("POST", path + "/enable", 409, revision=2, json={"identity": "SYNTH-ABSENT"})
+        sim.mode = "error-status"
+        call("POST", path + "/discover", 502)
+        call("POST", path + "/enable", 502, revision=2, json={"identity": "SYNTH-DUAL-S4"})
+        sim.mode = "ok"
+        call("POST", path + "/enable", 200, revision=2, json={"identity": "SYNTH-DUAL-S4"})
+        call("POST", path + "/discover", 409)
+        poll(readers)
+        node = client.post(INVENTORY + "/assets", json={"name": "Synthetic node", "kind": "node"},
+                           headers=write_headers(client, security)).json()["id"]
+        assert isinstance(client.app, FastAPI)
+        for _, route in mounted_api(client.app, {"GET"}):
+            call("GET", route.replace("{node_id}", node), 200)
+        listed, = call("GET", READERS, 200)["sources"]
+        assert listed["credential_set"] is True and "credential" not in listed
+        call("POST", path + "/disable", 200)
+        call("PATCH", path, 200, revision=2, json={"credential": None})
+        assert call("POST", path + "/discover", 409) == {"detail": "credential_missing"}
+        call("PATCH", path, 200, revision=3, json={"credential": {"community": canary}})
+        exported = tmp_path / "export.yaml"
+        export_seed(readers.database, exported, "synthetic operator", readers.clock(), LiveVolume(load_site(readers.site)).verify)
+        assert canary not in exported.read_text()
+        assert "device_key" not in exported.read_text() and "reader_sources" not in exported.read_text()
+        call("DELETE", path, 204)
+        assert not query(readers.database, "SELECT 1 FROM reader_credentials")
+        assert all((method, route.replace("{source_id}", created["id"])) in seen for method, route in ROUTES)
+    assert all(canary not in str(tuple(event)) for event in query(readers.database, "SELECT * FROM audit_events"))
+    assert canary not in caplog.text
+
+
+def test_single_credential_reader() -> None:
+    hub = Path(__file__).parents[1]
+    readers = []
+    for path in hub.rglob("*.py"):
+        if "tests" in path.relative_to(hub).parts:
+            continue
+        tree = ast.parse(path.read_text())
+        functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if re.search(r"\bSELECT\b[^;]*\bsecret_json\b[^;]*\breader_credentials\b",
+                         node.value, re.I | re.S):
+                owners = [fn for fn in functions if fn.lineno <= node.lineno <= (fn.end_lineno or 0)]
+                owner = max(owners, key=lambda fn: fn.lineno).name if owners else "<module>"
+                readers.append((str(path.relative_to(hub)), owner))
+    assert readers == [("readers/store.py", "load_dispatch")]

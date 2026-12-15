@@ -711,6 +711,11 @@ export interface components {
             changed: string[];
             /** Target Changed */
             target_changed: boolean;
+            /**
+             * Credential Changed
+             * @default false
+             */
+            credential_changed: boolean;
             /** Generation */
             generation: number | null;
             /** Identity Pinned */
@@ -815,6 +820,11 @@ export interface components {
             /** Bank Id */
             bank_id?: string | null;
         };
+        /** Credential */
+        Credential: {
+            /** Community */
+            community: string;
+        };
         /** Credentials */
         Credentials: {
             /** Username */
@@ -862,6 +872,8 @@ export interface components {
             kind: "port" | "lag" | "interface" | "psu" | "bank" | "outlet";
             /** Label */
             label: string;
+            /** Device Key */
+            device_key: string | null;
             /** Bank Id */
             bank_id: string | null;
             /** Retired At */
@@ -913,6 +925,14 @@ export interface components {
             generation: number;
             /** Identity */
             identity: string;
+            /** Created */
+            created: number;
+            /** Adopted */
+            adopted: number;
+            /** Missing */
+            missing: number;
+            /** Skipped */
+            skipped: number;
         };
         /** EndLink */
         EndLink: {
@@ -1090,7 +1110,8 @@ export interface components {
             port: number;
             /** Identity */
             identity: string | null;
-            options: components["schemas"]["NutOptions"];
+            /** Options */
+            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"];
             /** Interval Seconds */
             interval_seconds: number;
             /** Timeout Seconds */
@@ -1103,6 +1124,8 @@ export interface components {
             enabled: boolean;
             /** Restore Inhibited */
             restore_inhibited: boolean;
+            /** Credential Set */
+            credential_set: boolean;
         };
         /** ReaderSources */
         ReaderSources: {
@@ -1117,6 +1140,8 @@ export interface components {
              */
             retire: true;
         };
+        /** SentryOptions */
+        SentryOptions: Record<string, never>;
         /** SessionView */
         SessionView: {
             /** Csrf Token */
@@ -1183,7 +1208,11 @@ export interface components {
              * @default 3493
              */
             port: number;
-            options: components["schemas"]["NutOptions"];
+            /**
+             * Options
+             * @default {}
+             */
+            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"];
             /**
              * Interval Seconds
              * @default 60
@@ -1201,13 +1230,14 @@ export interface components {
             freshness_seconds: number;
             /**
              * Adapter
-             * @constant
+             * @enum {string}
              */
-            adapter: "nut";
+            adapter: "nut" | "snmp-sentry";
             /** Name */
             name?: string | null;
             /** Asset Id */
             asset_id?: string | null;
+            credential?: components["schemas"]["Credential"] | null;
         };
         /** SourceState */
         SourceState: {
@@ -1259,13 +1289,15 @@ export interface components {
             host?: string | null;
             /** Port */
             port?: number | null;
-            options?: components["schemas"]["NutOptions"] | null;
+            /** Options */
+            options?: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | null;
             /** Interval Seconds */
             interval_seconds?: number | null;
             /** Timeout Seconds */
             timeout_seconds?: number | null;
             /** Freshness Seconds */
             freshness_seconds?: number | null;
+            credential?: components["schemas"]["Credential"] | null;
         };
         /** Sources */
         Sources: {
