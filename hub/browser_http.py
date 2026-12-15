@@ -66,7 +66,7 @@ class Shell:
         self.etag = f'"{sha256(self.body).hexdigest()}"'
 
     def respond(self, request: Request) -> Response:
-        headers = {"Cache-Control": "no-cache", "ETag": self.etag, "Last-Modified": "Fri, 14 Dec 2001 10:00:00 GMT"}
+        headers = {"Cache-Control": "no-cache", "ETag": self.etag}
         validators = ",".join(request.headers.getlist("if-none-match"))
         if validators.strip() == "*" or any(
             match[1] == self.etag for match in _ENTITY_TAG.finditer(validators)
@@ -106,7 +106,7 @@ class BrowserAssets(StaticFiles):
             if message["type"] == "http.response.start" and message["status"] in {200, 206, 304}:
                 path = self.get_path(scope)
                 MutableHeaders(scope=message)["Cache-Control"] = (
-                    "public, max-age=31536000, immutable" if f"assets/{path}" in self.hashed else "no-cache"
+                    "public, max-age=31536000, immutable" if _HASHED_ASSET.fullmatch(f"assets/{path}") else "no-cache"
                 )
             await send(message)
 
