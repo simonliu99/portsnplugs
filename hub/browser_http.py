@@ -98,12 +98,12 @@ def _manifest_outputs(static: Path) -> set[str]:
 class BrowserAssets(StaticFiles):
     def __init__(self, static: Path) -> None:
         super().__init__(directory=static / "assets")
-        self.hashed = _manifest_outputs(static)
+        self.hashed = {name for name in _manifest_outputs(static) if _HASHED_ASSET.fullmatch(name)}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def send_with_cache_policy(message: Message) -> None:
             # FileResponse decides the status of range requests when it sends the response.
-            if message["type"] == "http.response.start" and message["status"] in {200, 206, 304}:
+            if message["type"] == "http.response.start" and message["status"] in {200, 206, 304, 416}:
                 path = self.get_path(scope)
                 MutableHeaders(scope=message)["Cache-Control"] = (
                     "public, max-age=31536000, immutable" if f"assets/{path}" in self.hashed else "no-cache"
