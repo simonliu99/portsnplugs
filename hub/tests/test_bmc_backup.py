@@ -206,11 +206,17 @@ def test_bmc_plain_backup_preserves_credentials_and_dispatch(
     reading = observation(restored, running["id"])
     assert reading is not None
     received_active, received_inactive = active.connections - before_active, inactive.connections - before_inactive
-    assert (eligible, received_active, received_inactive) == ([running["id"]], 4, 0)
+    assert eligible == [running["id"]], (
+        f"Restored eligibility changed, with {received_active} connections at the enabled peer "
+        f"and {received_inactive} at the disabled peer"
+    )
     assert views[running["id"]]["enabled"] and not views[disabled["id"]]["enabled"]
     assert views[running["id"]]["identity"] == IDENTITY
-    assert reading["collected_at"] == stamp(expected_time)
-    assert json.loads(reading["sample_json"])["sample"] == {"kind": "bmc", "power": "off", "health": "critical"}
+    result = json.loads(reading["sample_json"])["sample"]
+    assert (reading["collected_at"], result) == (
+        stamp(expected_time), {"kind": "bmc", "power": "off", "health": "critical"},
+    ), "The restored reader kept the copied values and collection time"
+    assert (received_active, received_inactive) == (4, 0)
     assert any(
         exchange.request and exchange.request.headers.get("authorization") == AUTHORIZATION
         for exchange in active.trace(before_active + received_active)[before_active:]

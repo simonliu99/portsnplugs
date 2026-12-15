@@ -10,7 +10,7 @@ import pytest
 from hub.readers import bmc, redfish
 from hub.readers.device import ReaderFailure
 from hub.tests.bmc import AUTHORIZATION, IDENTITY, leaves, peer_at, target
-from hub.tests.sim.redfish import COLLECTION, MEMBER, ROOT, Certificate, Peer, Reply
+from hub.tests.sim.redfish import COLLECTION, MEMBER, ROOT, UUID, Certificate, Peer, Reply
 
 __all__ = ["leaves", "peer_at"]
 T = TypeVar("T")
@@ -123,6 +123,7 @@ def test_redfish_identity_and_system_shape(peer_at: Callable[..., Peer]) -> None
     peer.uuid = "not-a-uuid"
     with pytest.raises(ReaderFailure, match="^invalid_reply$"):
         run(bmc.discover(target(peer), None))
+    peer.uuid = UUID
     peer.replies[COLLECTION] = Reply.json({
         "@odata.id": COLLECTION, "@odata.type": "#ComputerSystemCollection.ComputerSystemCollection",
         "Name": "Systems", "Members": [{"@odata.id": MEMBER}, {"@odata.id": COLLECTION + "/other"}],

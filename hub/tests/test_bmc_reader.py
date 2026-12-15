@@ -50,7 +50,8 @@ def test_bmc_create_attach_and_detect_safe_scope(
         viewer_security = readers.signed_in(other, viewer)
         endpoint = draft(peer)
         assert other.post(READERS, headers=viewer_security, json=endpoint).status_code == 403
-        assert client.post(READERS, json=endpoint).status_code == 403
+        no_csrf = client.post(READERS, headers={"Origin": security["Origin"]}, json=endpoint)
+        assert (no_csrf.status_code, no_csrf.json()) == (403, {"detail": "Invalid CSRF token"})
         revision = client.get(INVENTORY).json()["revision"]
         wrong_kind = client.post(f"{INVENTORY}/assets", headers={
             **security, "If-Match": f'"inventory-{revision}"',
@@ -78,7 +79,7 @@ def test_bmc_create_attach_and_detect_safe_scope(
     fixture_editor = provision(fixture_database, "editor")
     with fixture_client(fixture_database) as fixture:
         security = login(fixture, fixture_editor)
-        assert fixture.post(READERS, headers=security, json=endpoint).status_code == 409
+        assert fixture.post(READERS, headers=security, json=draft(peer, host="192.0.2.42")).status_code == 409
 
 
 def test_bmc_duplicate_host_refused_on_create_and_patch(
