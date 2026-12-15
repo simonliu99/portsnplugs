@@ -19,6 +19,11 @@ services:
     pull_policy: never
     init: true
     networks: [readers]
-    command: ["python", "-m", "hub.tests.sim.snmp", "--walk", "/app/fixtures/snmp/sentry4.walk", "--listen", "0.0.0.0"]
+    command: ["python", "/sim/snmp.py", "--walk", "/app/fixtures/snmp/sentry4.walk", "--listen", "0.0.0.0"]
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_SNMP_SIM:?Set the SNMP simulator path}"
+        target: /sim/snmp.py
+        read_only: true
     healthcheck:
       disable: true

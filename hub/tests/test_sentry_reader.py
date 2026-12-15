@@ -149,7 +149,7 @@ def test_dispatch_snapshot_cannot_cross_a_change(
 ) -> None:
     rows = load_walk(FIXTURES / "sentry4.walk")
     old = snmp_server(rows, community="SYNTH-OLD-SENTINEL")
-    new = snmp_server(rows, community="SYNTH-NEW-SENTINEL", host="0.0.0.0")
+    new = snmp_server(rows, community="SYNTH-NEW-SENTINEL", host="::1")
     with readers.app() as client:
         security = readers.signed_in(client)
         source = add_pdu(client, security, old)
@@ -157,7 +157,7 @@ def test_dispatch_snapshot_cannot_cross_a_change(
         refresh = readers.refresh()
         item, = refresh.plan.sources()
         old_count = len(old.requests)
-        change(client, security, source["id"], 1, host="127.0.0.2", port=new.port,
+        change(client, security, source["id"], 1, host="::1", port=new.port,
                credential={"community": new.community.decode()})
         enable(client, security, source["id"], 2, None)
         new_count = len(new.requests)

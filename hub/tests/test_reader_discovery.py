@@ -245,7 +245,8 @@ def test_rediscovery_adds_and_never_retires(
         result = enable(client, security, source["id"], 1, None)
         after = inventory_rows(readers)
         if scenario == "extra":
-            assert [row for row in after["components"] if row not in before["components"]][0][-1] == "AA5"
+            additions = [row for row in after["components"] if row not in before["components"]]
+            assert [row[-1] for row in additions] == ["AA5"]
             assert len(after["components"]) == len(before["components"]) + 1
             assert after["assets"] == before["assets"] and after["links"] == before["links"]
         else:
@@ -322,8 +323,9 @@ def test_retired_key_returns(readers: ReaderCase, snmp_server: Callable[..., Sim
         retired, = query(readers.database, "SELECT * FROM components WHERE id = ?", original)
         disable_pdu(client, security, source)
         enable(client, security, source["id"], 1, None)
-        replacement = outlets(client, asset)["AA1"]["id"]
-        assert replacement != original
+        active = outlets(client, asset)
+        assert "AA1" in active
+        assert active["AA1"]["id"] != original
         assert tuple(query(readers.database, "SELECT * FROM components WHERE id = ?", original)[0]) == tuple(retired)
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             write_sql(readers.database, """
@@ -360,9 +362,15 @@ def test_enable_is_one_audited_revision(
     readers: ReaderCase, snmp_server: Callable[..., Simulator], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sim = snmp_server(load_walk(FIXTURES / "sentry-both.walk"))
+    sim.walk[(*st4OutletID, 1, 1, 2)] = "AA2"
+    sim.walk[(*st4OutletState, 1, 1, 2)] = 2
     with readers.app() as client:
         security = readers.signed_in(client)
-        source = add_pdu(client, security, sim)
+        asset = inventory_write(client, security, "/assets", {"kind": "pdu", "name": "Existing PDU"})
+        path = f"/assets/{asset}/components"
+        bank = inventory_write(client, security, path, {"kind": "bank", "label": "Existing bank"})
+        adopted = inventory_write(client, security, path, {"kind": "outlet", "label": "AA1", "bank_id": bank})
+        source = add_pdu(client, security, sim, asset_id=asset)
         before = dump(readers.database)
 
         def refuse(*_args: object) -> None:
@@ -376,7 +384,8 @@ def test_enable_is_one_audited_revision(
         events = client.get("/api/v1/audit", params={"asset_id": source["asset_id"]}).json()["events"]
         event, = [item for item in events if item["action"] == "reader_source.enable"]
         assert event["revision"] == client.get(INVENTORY).json()["revision"]
-        assert tuple(len(event["after"][key]) for key in ("created_components", "adopted_components")) == (2, 0)
+        assert len(event["after"]["created_components"]) == 2
+        assert event["after"]["adopted_components"] == [adopted]
         assert event["after"]["missing"] == 0
         assert all(value not in json.dumps(event) for value in ("SYNTH-DUAL-S4", "127.0.0.1", COMMUNITY))
 

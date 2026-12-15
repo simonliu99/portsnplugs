@@ -20,6 +20,7 @@ def target(sim: Simulator) -> Target:
 
 def test_send_refuses_non_read_pdus() -> None:
     peer = Mock()
+    peer.send.side_effect = len
     client = snmp.Client(peer, COMMUNITY.encode())
     for tag in (0xA3, 0xA1):
         packet = field(0x30, integer(1) + field(4, COMMUNITY.encode()) + field(tag, b""))
@@ -35,12 +36,21 @@ def test_silent_agent_times_out(snmp_server: Callable[..., Simulator], monkeypat
     monkeypatch.setattr(snmp, "WAIT_SECONDS", 0.1)
 
     async def run() -> None:
-        async with asyncio.timeout(5), snmp.connect(target(sim)) as client:
+        async with snmp.connect(target(sim)) as client:
             with pytest.raises(ReaderFailure) as caught:
                 await client.walk(PREFIX, 10)
             assert caught.value.code == "timeout"
 
-    asyncio.run(run())
+    async def guard() -> None:
+        task = asyncio.create_task(run())
+        done, _ = await asyncio.wait({task}, timeout=5)
+        if not done:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert done, "SNMP requests did not reach their retry deadline"
+        task.result()
+
+    asyncio.run(guard())
     assert len(sim.requests) == 2
     assert len({request.identity for request in sim.requests}) == 1
 

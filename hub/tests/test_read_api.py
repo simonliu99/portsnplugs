@@ -93,8 +93,9 @@ def test_components_in_natural_order(tmp_path: Path) -> None:
         1,
     ).replace(b"strip-a/o1", b"strip-a/o-c")
     import_seed(database, raw, "synthetic operator", CAPTURED)
+    editor = provision(database, "editor")
     with fixture_client(database) as client:
-        login(client, provision(database, "editor"))
+        login(client, editor)
         power = client.get("/api/v1/power").json()["pdus"]
         pdu, = [row for row in power if row["asset"]["id"] == "strip-a"]
         assert [row["label"] for row in pdu["banks"][0]["outlets"]] == ["AA1", "AA2", "AA10"]

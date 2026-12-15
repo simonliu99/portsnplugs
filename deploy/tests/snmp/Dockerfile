@@ -1,5 +1,6 @@
 # Independent net-snmp server and client for the synthetic Sentry qualification.
 FROM debian:bookworm-slim
+ENV MIBS=""
 RUN apt-get update && apt-get install -y --no-install-recommends snmpd snmp python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY fixtures/snmp/*.walk /walks/

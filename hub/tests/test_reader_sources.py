@@ -399,9 +399,14 @@ def test_single_credential_reader() -> None:
         for node in ast.walk(tree):
             if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
                 continue
-            if re.search(r"\bSELECT\b[^;]*\bsecret_json\b[^;]*\breader_credentials\b",
-                         node.value, re.I | re.S):
-                owners = [fn for fn in functions if fn.lineno <= node.lineno <= (fn.end_lineno or 0)]
-                owner = max(owners, key=lambda fn: fn.lineno).name if owners else "<module>"
-                readers.append((str(path.relative_to(hub)), owner))
+            sql = " ".join(node.value.casefold().split())
+            if not re.search(r"\bselect\b.*\b(?:from|join)\s+reader_credentials\b", sql):
+                continue
+            relative = str(path.relative_to(hub))
+            presence = ", exists (select 1 from reader_credentials c where c.source_id = r.id) as credential_set"
+            if (relative, sql) == ("readers/store.py", presence):
+                continue
+            owners = [fn for fn in functions if fn.lineno <= node.lineno <= (fn.end_lineno or 0)]
+            owner = max(owners, key=lambda fn: fn.lineno).name if owners else "<module>"
+            readers.append((relative, owner))
     assert readers == [("readers/store.py", "load_dispatch")]
