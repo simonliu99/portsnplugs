@@ -1,0 +1,7 @@
+services:
+  hub:
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_UPGRADE_DIST:?Use the second locked browser build}"
+        target: /app/web/dist
+        read_only: true

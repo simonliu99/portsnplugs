@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
 const { newPage, request, withBrowser } = require("./browser-session.cjs");
+const { assertSecurity, observePolicy } = require("./browser-policy.cjs");
 
 const CODE = /[0-9a-f]{4}(?:-[0-9a-f]{4}){7}/g;
 const INVALID = "The setup code is not valid. Use the newest code in the container log.";
@@ -87,7 +88,9 @@ async function check(browser, origin, [older, newest]) {
     console.log("Older setup code refused after restart: 403 Invalid setup code");
 
     const verify = recordSubmissions(page);
-    await page.goto(`${origin}/networking`);
+    const policy = await observePolicy(page);
+    const shell = await page.goto(`${origin}/networking`);
+    assertSecurity(await shell.allHeaders());
     await page.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
     const fields = {
         code: page.getByLabel("Setup code", { exact: true }),
@@ -116,9 +119,11 @@ async function check(browser, origin, [older, newest]) {
 
     // A second page holds a filled form until an account exists.
     const late = await newPage(browser);
+    const latePolicy = await observePolicy(late);
     late.setDefaultTimeout(10_000);
     late.setDefaultNavigationTimeout(10_000);
-    await late.goto(`${origin}/networking`);
+    const lateShell = await late.goto(`${origin}/networking`);
+    assertSecurity(await lateShell.allHeaders());
     await late.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
     await late.getByLabel("Setup code", { exact: true }).fill(newest);
     await late.getByLabel("Username", { exact: true }).fill(`late-${username}`);
@@ -157,6 +162,7 @@ async function check(browser, origin, [older, newest]) {
     await late.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     assert.equal(await late.getByText("Account created. Sign in.", { exact: true }).count(), 0,
         "a 409 answer showed the account-created notice");
+    await latePolicy.assertClean("Setup in second tab through sign-in");
     await late.close();
     console.log("Setup after an account exists answers 409 and shows Sign in");
 
@@ -175,6 +181,7 @@ async function check(browser, origin, [older, newest]) {
     assert.equal(created.status, 201);
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    await policy.assertClean("Setup through sign-in and sign-out");
     console.log("Setup editor signed in on Site · Revision 0, created a UPS and signed out");
 }
 

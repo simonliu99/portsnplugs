@@ -111,6 +111,7 @@ def test_security_headers_cover_response_paths(tmp_path: Path, static: Path) -> 
 
 def test_shell_validates_etags_by_content(tmp_path: Path, static: Path) -> None:
     database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
     etag = f'"{sha256(SHELL).hexdigest()}"'
     old_index = (static / "index.html").stat()
     with TestClient(browser_app(database, static), base_url=ORIGIN) as client:
@@ -143,6 +144,7 @@ def test_shell_validates_etags_by_content(tmp_path: Path, static: Path) -> None:
 
 def test_immutable_requires_manifest_and_hash(tmp_path: Path, static: Path) -> None:
     database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
     with TestClient(browser_app(database, static), base_url=ORIGIN) as client:
         for path in (HASHED, CSS, IMAGE):
             bundled = client.get(path)
