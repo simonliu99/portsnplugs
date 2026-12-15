@@ -13,6 +13,8 @@ defaults:
 
 env:
   BUILD_IMAGE: portsnplugs:build
+  REGISTRY_IMAGE: ghcr.io/simonliu99/portsnplugs
+  BUILDKIT_IMAGE: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
 jobs:
   build:
@@ -26,8 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - &build_image
-        name: Build Linux amd64 image
+      - name: Build Linux amd64 image
         run: |
           docker build --platform linux/amd64 --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile --tag "$BUILD_IMAGE" .
 
@@ -37,21 +38,94 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     concurrency:
       group: ${{ github.ref == 'refs/heads/master' && 'image-edge' || 'image-latest' }}
       queue: max
       cancel-in-progress: false
     steps:
       - *checkout
-      - *build_image
+      - name: Create the pinned BuildKit builder
+        run: |
+          docker buildx create --name portsnplugs-publish --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" --bootstrap
       - name: Log in to GitHub Container Registry
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Push image tags
+      - name: Stage the image by digest
+        id: stage
         run: |
-          image=ghcr.io/simonliu99/portsnplugs
+          if [[ $GITHUB_REF != refs/heads/master && ! $GITHUB_REF =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'Unsupported publish ref: %s\n' "$GITHUB_REF" >&2
+            exit 1
+          fi
+          metadata="$RUNNER_TEMP/stage-metadata.json"
+          rm -f -- "$metadata"
+          docker buildx build --builder portsnplugs-publish --platform linux/amd64 --provenance=false --sbom=false \
+            --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile \
+            --output "type=image,name=$REGISTRY_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$metadata" .
+          read -r digest config < <(python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); print(m["containerimage.digest"], m["containerimage.config.digest"])' "$metadata")
+          if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ || $digest == "$config" ]]; then
+            printf 'Expected a manifest digest distinct from the config digest, got %s\n' "$digest" >&2
+            exit 1
+          fi
+          printf 'Staged %s@%s\n' "$REGISTRY_IMAGE" "$digest"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Check the staged manifest
+        env:
+          DIGEST: ${{ steps.stage.outputs.digest }}
+        run: |
+          staged="$REGISTRY_IMAGE@$DIGEST"
+          docker buildx imagetools inspect --raw "$staged" > "$RUNNER_TEMP/staged-manifest.json"
+          docker buildx imagetools inspect --format '{{json .Image}}' "$staged" > "$RUNNER_TEMP/staged-config.json"
+          python3 - "$RUNNER_TEMP/staged-manifest.json" "$RUNNER_TEMP/staged-config.json" "$DIGEST" "$(git rev-parse HEAD)" <<'PY'
+          import hashlib
+          import json
+          import sys
+
+          manifest, config, digest, revision = sys.argv[1:]
+          raw = open(manifest, "rb").read()
+          resolved = "sha256:" + hashlib.sha256(raw).hexdigest()
+          if resolved != digest:
+              raise SystemExit(f"The registry resolved {digest} to a manifest with digest {resolved}")
+          media_type = json.loads(raw).get("mediaType")
+          if media_type not in ("application/vnd.oci.image.manifest.v1+json",
+                                "application/vnd.docker.distribution.manifest.v2+json"):
+              raise SystemExit(f"Staged {digest} is not a single image manifest: {media_type}")
+          image = json.load(open(config))
+          labels = image.get("config", {}).get("Labels") or {}
+          platform = f"{image.get('os')}/{image.get('architecture')}"
+          source = labels.get("org.opencontainers.image.source")
+          if (platform, labels.get("org.opencontainers.image.revision"), source) != (
+              "linux/amd64", revision, "https://github.com/simonliu99/portsnplugs"
+          ):
+              raise SystemExit(f"Staged {digest} has platform {platform}, labels {labels}")
+          print(f"Staged manifest {digest}: {media_type}, {platform}, revision {revision}")
+          PY
+      - name: Attest the staged manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY_IMAGE }}
+          subject-digest: ${{ steps.stage.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Verify the registry attestation
+        env:
+          DIGEST: ${{ steps.stage.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "oci://$REGISTRY_IMAGE@$DIGEST" --bundle-from-oci \
+            --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/image.yml \
+            --predicate-type https://slsa.dev/provenance/v1 --source-digest "$(git rev-parse HEAD)" \
+            --source-ref "$GITHUB_REF" --deny-self-hosted-runners
+          printf 'Verified the attestation for %s@%s\n' "$REGISTRY_IMAGE" "$DIGEST"
+      - name: Promote the verified digest
+        env:
+          DIGEST: ${{ steps.stage.outputs.digest }}
+        run: |
           repository=https://github.com/simonliu99/portsnplugs.git
 
           if [[ $GITHUB_REF == refs/heads/master ]]; then
@@ -64,9 +138,16 @@ jobs:
             exit 1
           fi
 
+          # Copy the verified manifest to each tag, then read the tag back from the registry.
           push_tag() {
-            docker tag "$BUILD_IMAGE" "$image:$1"
-            docker push "$image:$1"
+            local target="$REGISTRY_IMAGE:$1" readback
+            docker buildx imagetools create --prefer-index=false --tag "$target" "$REGISTRY_IMAGE@$DIGEST"
+            readback=$(docker buildx imagetools inspect --raw "$target" | python3 -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
+            if [[ $readback != "$DIGEST" ]]; then
+              printf 'Tag %s resolves to %s, not the verified %s\n' "$target" "$readback" "$DIGEST" >&2
+              exit 1
+            fi
+            printf 'Promoted %s at %s\n' "$target" "$DIGEST"
           }
           push_tag "$identifier"
 

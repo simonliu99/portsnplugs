@@ -113,6 +113,8 @@ if list(ports) != ["8443/tcp"] or not bindings or any(
     raise SystemExit("deploy: 8443 not published on all interfaces")
 print(f"deploy start: staged image, unless-stopped, healthy, 8443 on all interfaces ({len(bindings)} bindings)")
 PY
+# The shipped runtime policy, from the Engine and from inside the serving container.
+assert_runtime_policy hub hub.serve /data:rw
 
 # The new hub serves its generated certificate on localhost; IPv6 loopback serves it too or refuses.
 "${compose[@]}" exec -T hub cat /data/tls/cert.pem > "$artifact/cert.pem"

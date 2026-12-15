@@ -14,7 +14,8 @@ configure_test() {
         live)
             export PORTSNPLUGS_LIVE_INPUT="$artifact/input"
             compose+=(-f deploy/tests/compose.live-test.yaml) ;;
-        readers) compose+=(-f deploy/tests/compose.readers-test.yaml) ;;
+        # The readers hub is the shipped service under the readers test override, so it inherits the runtime policy.
+        readers) compose+=(-f deploy/compose.yaml -f deploy/tests/compose.readers-test.yaml) ;;
         # The generic install runs deploy/compose.yaml with only the staged-image test override.
         container) compose+=(-f deploy/compose.yaml -f deploy/tests/compose.test.yaml) ;;
         demo) compose+=(-f deploy/compose.yaml -f deploy/tests/compose.test.yaml -f deploy/tests/compose.fixture-test.yaml) ;;
@@ -65,6 +66,15 @@ cleanup_test() {
 
 run_cli() {
     "${compose[@]}" run --rm --no-deps -T hub "${fixture_cli[@]}" "$@"
+}
+
+# Check a running service's Engine policy and, inside it, the serving process, its mounts and a UID 0 root write.
+assert_runtime_policy() {
+    local service=$1 marker=$2 container
+    shift 2
+    container=$("${compose[@]}" ps --quiet "$service")
+    [[ -n "$container" ]] || { printf 'runtime policy: no running %s container\n' "$service" >&2; return 1; }
+    python3 deploy/tests/runtime-policy.py container "$container" "$artifact/$service" "$marker" "$@"
 }
 
 start_service() {

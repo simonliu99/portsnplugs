@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""Resolve, check and statically verify the image's pinned build inputs.
+
+    scripts/image-inputs resolve --run DIR [--snapshot STAMP] [--web TAG] [--runtime TAG] [--buildkit TAG]
+                                 [--unconstrained]
+    scripts/image-inputs check --run DIR
+    scripts/image-inputs static
+
+`resolve` looks up the base and BuildKit tags, the Debian transaction for the snapshot date on linux/amd64
+and linux/arm64, and the hashed runtime lock, then writes the proposed files under DIR/proposed and their
+diff from the checkout. `check` re-derives the same values from the recorded digests and snapshot date and
+exits nonzero on any difference. Both need Docker, Docker Hub, snapshot.debian.org and PyPI. `static` checks
+the committed inputs offline. Each run directory's summary.txt starts with the revision and tree.
+"""
+
+import argparse
+import difflib
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCKERFILE = Path("deploy/Dockerfile")
+WORKFLOW = Path(".github/workflows/image.yml")
+INPUTS = Path("deploy/image-inputs.json")
+PACKAGES = Path("deploy/debian/packages")
+SOURCES = Path("deploy/debian/snapshot.sources")
+LOCK = Path("hub/requirements.lock")
+REQUIREMENTS = Path("hub/requirements.in")
+PLATFORMS = {"linux/amd64": "x86_64", "linux/arm64": "aarch64"}
+BUILDKIT_PLATFORMS = ("linux/amd64",)
+GLIBC_MINOR = 36  # Debian 12 ships glibc 2.36.
+
+
+def platform_options(machine: str) -> list[str]:
+    """pip expands only the legacy manylinux aliases, so list every compatible glibc tag."""
+    tags = [f"manylinux_2_{minor}_{machine}" for minor in range(GLIBC_MINOR, 16, -1)]
+    tags += [f"manylinux2014_{machine}"]
+    return [option for tag in tags for option in ("--platform", tag)]
+
+
+PIP = ("26.3.1", "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb")
+LOCK_HEADER = "# Resolved for Python 3.13 from the corresponding .in file by scripts/image-inputs.\n"
+INDEX_TYPES = {
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+}
+OFFICIAL = re.compile(r"([a-z0-9][a-z0-9._-]*):([A-Za-z0-9][A-Za-z0-9._-]*)@(sha256:[0-9a-f]{64})")
+PINNED = re.compile(r"([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9][A-Za-z0-9._-]*)@(sha256:[0-9a-f]{64})")
+BUILDKIT_LINE = re.compile(r"^  BUILDKIT_IMAGE: (\S+)$", re.M)
+SNAPSHOT_URI = re.compile(r"^URIs: https://snapshot\.debian\.org/archive/[a-z-]+/(\d{8}T\d{6}Z)$", re.M)
+REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)((?: \\\n    --hash=sha256:[0-9a-f]{64})+)\n")
+
+
+class InputError(Exception):
+    """A committed input is malformed or differs from its re-derived value."""
+
+
+def read(path: Path) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def dockerfile_bases(text: str) -> dict[str, str]:
+    """Map each external FROM's stage to its reference. Every one must be an official tag with a digest."""
+    bases: dict[str, str] = {}
+    stages: set[str] = set()
+    for number, line in enumerate(text.splitlines(), 1):
+        words = line.split()
+        if not words or words[0].upper() != "FROM":
+            continue
+        options = [word for word in words[1:] if word.startswith("--")]
+        rest = [word for word in words[1:] if not word.startswith("--")]
+        stage = rest[2] if len(rest) == 3 and rest[1].upper() == "AS" else f"line {number}"
+        if options or len(rest) not in (1, 3):
+            raise InputError(f"{DOCKERFILE}:{number} stage {stage}: unsupported FROM form")
+        if rest[0] not in stages:
+            if OFFICIAL.fullmatch(rest[0]) is None:
+                raise InputError(
+                    f"{DOCKERFILE}:{number} stage {stage}: FROM {rest[0]} must name an official image tag "
+                    "with its sha256 index digest"
+                )
+            bases[stage] = rest[0]
+        stages.add(stage)
+    if not bases:
+        raise InputError(f"{DOCKERFILE} has no external base image")
+    return bases
+
+
+def buildkit_image() -> str:
+    matches = BUILDKIT_LINE.findall(read(WORKFLOW))
+    if len(matches) != 1 or PINNED.fullmatch(matches[0]) is None:
+        raise InputError(f"{WORKFLOW} must set one BUILDKIT_IMAGE with a version tag and sha256 digest")
+    return str(matches[0])
+
+
+def recorded_images() -> dict[str, str]:
+    images = dict(dockerfile_bases(read(DOCKERFILE)))
+    images["buildkit"] = buildkit_image()
+    return images
+
+
+def snapshot_date() -> str:
+    dates = set(SNAPSHOT_URI.findall(read(SOURCES)))
+    if len(dates) != 1:
+        raise InputError(f"{SOURCES} must use one snapshot date, found {sorted(dates)}")
+    return str(dates.pop())
+
+
+def lock_pins(text: str) -> dict[str, tuple[str, list[str]]]:
+    if not text.startswith(LOCK_HEADER):
+        raise InputError(f"{LOCK} must start with its generated header")
+    body = text[len(LOCK_HEADER):]
+    pins = {}
+    position = 0
+    for match in REQUIREMENT.finditer(body):
+        if match.start() != position:
+            raise InputError(f"{LOCK} has an unexpected entry near {body[position:position + 40]!r}")
+        hashes = re.findall(r"sha256:([0-9a-f]{64})", match[3])
+        pins[match[1].lower()] = (match[2], hashes)
+        position = match.end()
+    if position != len(body) or not pins:
+        raise InputError(f"{LOCK} must hold only hashed exact pins")
+    return pins
+
+
+def static() -> list[str]:
+    """Offline checks of the committed inputs; returns the evidence lines."""
+    inputs = json.loads(read(INPUTS))
+    images = recorded_images()
+    lines = []
+    for stage, reference in images.items():
+        platforms = inputs["platforms"].get(reference)
+        expected = BUILDKIT_PLATFORMS if stage == "buildkit" else tuple(PLATFORMS)
+        if not platforms or sorted(platforms) != sorted(expected) or not all(
+            re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in platforms.values()
+        ):
+            raise InputError(f"{INPUTS} must record {', '.join(expected)} child manifests for {stage} {reference}")
+        lines.append(f"{stage}: {reference} with {', '.join(sorted(platforms))}")
+    stale = set(inputs["platforms"]) - set(images.values())
+    if stale:
+        raise InputError(f"{INPUTS} records unused images {sorted(stale)}")
+    pins = lock_pins(read(LOCK))
+    for platform in PLATFORMS:
+        wheels = inputs["wheels"][platform]
+        names = {re.sub(r"[-_.]+", "-", wheel.split("-", 1)[0]).lower() for wheel in wheels}
+        if names != {re.sub(r"[-_.]+", "-", name) for name in pins}:
+            raise InputError(f"{INPUTS} {platform} wheel set does not cover exactly the lock's packages")
+    lines.append(f"{LOCK}: {len(pins)} hashed pins; wheel sets for {', '.join(PLATFORMS)}")
+    lines.append(f"debian snapshot {snapshot_date()}: {', '.join(read(PACKAGES).split())}")
+    return lines
+
+
+def tool(*command: str, cwd: Path | None = None, timeout: int = 300) -> str:
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
+    if result.returncode:
+        raise InputError(f"{command[0]} {command[1]} exited {result.returncode}: {result.stderr.strip()[-600:]}")
+    return result.stdout
+
+
+def inspect_index(reference: str, platforms: tuple[str, ...]) -> dict[str, str]:
+    raw = subprocess.run(
+        ["docker", "buildx", "imagetools", "inspect", "--raw", reference],
+        capture_output=True, timeout=120, check=True,
+    ).stdout
+    digest = reference.rsplit("@", 1)[1]
+    if "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
+        raise InputError(f"{reference}: the registry returned a manifest with another digest")
+    index = json.loads(raw)
+    if index.get("mediaType") not in INDEX_TYPES:
+        raise InputError(f"{reference} is not a multi-platform index ({index.get('mediaType')})")
+    children: dict[str, str] = {}
+    for manifest in index["manifests"]:
+        platform = manifest.get("platform", {})
+        name = f"{platform.get('os')}/{platform.get('architecture')}"
+        if name in platforms and platform.get("variant") in (None, "v8"):
+            if name in children:
+                raise InputError(f"{reference} lists {name} twice")
+            children[name] = manifest["digest"]
+    missing = sorted(set(platforms) - set(children))
+    if missing:
+        raise InputError(f"{reference} has no child manifest for {', '.join(missing)}")
+    return children
+
+
+def debian_transaction(runtime: str, platform: str, debian: Path) -> list[str]:
+    output = tool(
+        "docker", "run", "--rm", "--pull", "missing", "--platform", platform, "--user", "0",
+        "--volume", f"{debian}:/debian:ro", "--entrypoint", "python3", runtime,
+        "/debian/install.py", "transaction", timeout=600,
+    )
+    return output.split()
+
+
+def resolve_lock(run: Path, requirements: Path, constraints: str | None) -> tuple[str, dict[str, list[str]]]:
+    """Resolve the runtime requirements for both targets with the pinned pip and return the hashed lock."""
+    venv = run / "venv"
+    tool(sys.executable, "-m", "venv", str(venv))
+    python = str(venv / "bin/python")
+    pinned_pip = run / "pip.txt"
+    pinned_pip.write_text(f"pip=={PIP[0]} --hash=sha256:{PIP[1]}\n", encoding="ascii")
+    tool(python, "-m", "pip", "install", "--quiet", "--require-hashes", "--no-deps", "-r", str(pinned_pip))
+    chosen: dict[str, tuple[str, set[str]]] = {}
+    wheels: dict[str, list[str]] = {}
+    for platform, machine in PLATFORMS.items():
+        report = run / f"report-{machine}.json"
+        command = [
+            python, "-m", "pip", "install", "--quiet", "--dry-run", "--ignore-installed", "--report", str(report),
+            "--only-binary=:all:", *platform_options(machine), "--python-version", "3.13",
+            "--implementation", "cp", "--abi", "cp313", "-r", str(requirements),
+        ]
+        if constraints is not None:
+            constraint = run / "constraints.txt"
+            constraint.write_text(constraints, encoding="ascii")
+            command.extend(("-c", str(constraint)))
+        tool(*command)
+        wheels[platform] = []
+        for item in json.loads(report.read_text(encoding="utf-8"))["install"]:
+            name = re.sub(r"[-_.]+", "-", item["metadata"]["name"]).lower()
+            version = item["metadata"]["version"]
+            info = item["download_info"]
+            digest = info["archive_info"]["hashes"]["sha256"]
+            wheels[platform].append(info["url"].rsplit("/", 1)[1])
+            previous = chosen.setdefault(name, (version, set()))
+            if previous[0] != version:
+                raise InputError(f"{name} resolves to {previous[0]} and {version} on different targets")
+            previous[1].add(digest)
+        wheels[platform].sort()
+    entries = [
+        f"{name}=={version}" + "".join(f" \\\n    --hash=sha256:{digest}" for digest in sorted(digests)) + "\n"
+        for name, (version, digests) in sorted(chosen.items())
+    ]
+    lock = LOCK_HEADER + "".join(entries)
+    proposed = run / "requirements.lock"
+    proposed.write_text(lock, encoding="ascii")
+    # Download each target's wheels in hash-checking mode against the release files.
+    for platform, machine in PLATFORMS.items():
+        tool(python, "-m", "pip", "download", "--quiet", "--require-hashes", "--only-binary=:all:", "--no-deps",
+             *platform_options(machine), "--python-version", "3.13", "--implementation", "cp",
+             "--abi", "cp313", "--dest", str(run / f"wheels-{machine}"), "-r", str(proposed))
+        downloaded = sorted(path.name for path in (run / f"wheels-{machine}").iterdir())
+        if downloaded != wheels[platform]:
+            raise InputError(f"{platform} downloaded {downloaded}, resolved {wheels[platform]}")
+    return lock, wheels
+
+
+class Run:
+    def __init__(self, directory: Path) -> None:
+        if not directory.is_absolute():
+            raise InputError("--run must be an absolute directory")
+        directory.mkdir()
+        self.directory = directory
+        self.summary = directory / "summary.txt"
+        revision = tool("git", "rev-parse", "HEAD", "HEAD^{tree}", cwd=ROOT).split()
+        status = tool("git", "status", "--porcelain=v1", "--untracked-files=all", cwd=ROOT)
+        self.line(f"revision {revision[0]} tree {revision[1]}{' dirty' if status else ''}")
+        self.failures = 0
+
+    def line(self, text: str) -> None:
+        print(text, flush=True)
+        with self.summary.open("a", encoding="utf-8") as summary:
+            summary.write(text + "\n")
+
+    def step(self, name: str, action: Any) -> Any:
+        try:
+            value = action()
+        except (InputError, subprocess.SubprocessError, OSError, KeyError, ValueError) as error:
+            self.line(f"{name}: failed: {error}")
+            self.failures += 1
+            return None
+        self.line(f"{name}: ok")
+        return value
+
+    def compare(self, name: str, expected: str, actual: str) -> None:
+        if expected == actual:
+            self.line(f"{name}: ok, no difference")
+            return
+        diff = "".join(difflib.unified_diff(
+            expected.splitlines(True), actual.splitlines(True), f"committed/{name}", f"derived/{name}"))
+        (self.directory / f"{name.replace('/', '_')}.diff").write_text(diff, encoding="utf-8")
+        self.line(f"{name}: differs")
+        for line in diff.splitlines():
+            if line[:1] in "+-" and line[:3] not in ("+++", "---"):
+                self.line(f"  {line}")
+        self.failures += 1
+
+
+def derive(run: Run, images: dict[str, str], constraints: str | None, debian: Path) -> dict[str, Any]:
+    derived: dict[str, Any] = {"platforms": {}, "debian": {}, "lock": None, "wheels": None}
+    for stage, reference in images.items():
+        platforms = BUILDKIT_PLATFORMS if stage == "buildkit" else tuple(PLATFORMS)
+        children = run.step(f"index {stage} {reference}", lambda: inspect_index(reference, platforms))
+        if children is not None:
+            derived["platforms"][reference] = children
+            for platform, digest in sorted(children.items()):
+                run.line(f"  {platform} {digest}")
+    if "runtime" in images:
+        for platform in PLATFORMS:
+            pins = run.step(f"debian transaction {platform}",
+                            lambda: debian_transaction(images["runtime"], platform, debian))
+            if pins is not None:
+                derived["debian"][platform] = pins
+                run.line(f"  {' '.join(pins)}")
+    python = run.directory / "python"
+    python.mkdir()
+    result = run.step("python lock", lambda: resolve_lock(python, ROOT / REQUIREMENTS, constraints))
+    if result is not None:
+        derived["lock"], derived["wheels"] = result
+        for platform, wheels in derived["wheels"].items():
+            run.line(f"  {platform} wheels: {' '.join(wheels)}")
+    return derived
+
+
+def bare_constraints() -> str:
+    """The committed lock's versions as constraints, so a refresh keeps them unless asked otherwise."""
+    pins = re.findall(r"^([A-Za-z0-9][A-Za-z0-9._-]*==\S+)", read(LOCK), re.M)
+    if not pins:
+        raise InputError(f"{LOCK} has no exact pins")
+    return "".join(f"{pin}\n" for pin in pins)
+
+
+def inputs_text(platforms: dict[str, Any], wheels: dict[str, Any]) -> str:
+    return json.dumps({"platforms": platforms, "wheels": wheels}, indent=2, sort_keys=True) + "\n"
+
+
+def packages_text(debian: dict[str, list[str]]) -> str:
+    sets = {tuple(pins) for pins in debian.values()}
+    if len(sets) != 1:
+        raise InputError(f"the Debian transaction differs between targets: {debian}")
+    return "".join(f"{pin}\n" for pin in sets.pop())
+
+
+def check(run: Run) -> None:
+    images = run.step("recorded images", recorded_images)
+    constraints = run.step("recorded lock", bare_constraints)
+    run.step("recorded snapshot", lambda: run.line(f"  snapshot {snapshot_date()}"))
+    if images is None or constraints is None:
+        return
+    derived = derive(run, images, constraints, ROOT / "deploy/debian")
+    if derived["lock"] is not None:
+        run.compare(str(LOCK), read(LOCK), derived["lock"])
+    if len(derived["debian"]) == len(PLATFORMS):
+        derived_packages = run.step("debian targets agree", lambda: packages_text(derived["debian"]))
+        if derived_packages is not None:
+            run.compare(str(PACKAGES), read(PACKAGES), derived_packages)
+    else:
+        run.failures += 1
+    if len(derived["platforms"]) == len(images) and derived["wheels"] is not None:
+        run.compare(str(INPUTS), read(INPUTS), inputs_text(derived["platforms"], derived["wheels"]))
+    else:
+        run.failures += 1
+
+
+def resolve(run: Run, args: argparse.Namespace) -> None:
+    proposed = run.directory / "proposed"
+    proposed.mkdir()
+    images: dict[str, str] = {}
+    for stage, tag in (("web", args.web), ("runtime", args.runtime), ("buildkit", args.buildkit)):
+        raw = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", tag],
+                             capture_output=True, timeout=120, check=True).stdout
+        images[stage] = f"{tag}@sha256:{hashlib.sha256(raw).hexdigest()}"
+        run.line(f"resolved {stage} {images[stage]}")
+    debian = proposed / "debian"
+    shutil.copytree(ROOT / "deploy/debian", debian)
+    current = snapshot_date()
+    (debian / "snapshot.sources").write_text(read(SOURCES).replace(current, args.snapshot), encoding="ascii")
+    derived = derive(run, images, None if args.unconstrained else bare_constraints(), debian)
+    if run.failures:
+        raise InputError(f"resolve failed in {run.failures} steps; see {run.summary}")
+    dockerfile = read(DOCKERFILE)
+    for stage, reference in dockerfile_bases(dockerfile).items():
+        dockerfile = dockerfile.replace(f"FROM {reference}", f"FROM {images[stage]}")
+    outputs = {
+        DOCKERFILE: dockerfile,
+        WORKFLOW: read(WORKFLOW).replace(buildkit_image(), images["buildkit"]),
+        SOURCES: (debian / "snapshot.sources").read_text(encoding="ascii"),
+        PACKAGES: packages_text(derived["debian"]),
+        LOCK: derived["lock"],
+        INPUTS: inputs_text(derived["platforms"], derived["wheels"]),
+    }
+    shutil.rmtree(debian)
+    for path, text in outputs.items():
+        (proposed / path.name).write_text(text, encoding="utf-8")
+        run.compare(str(path), read(path), text)
+    # A difference from the checkout is the proposal itself, not a failure.
+    run.failures = 0
+    run.line(f"proposed files in {proposed}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    resolve_parser = commands.add_parser("resolve")
+    resolve_parser.add_argument("--run", type=Path, required=True)
+    resolve_parser.add_argument("--snapshot", default=None, help="snapshot stamp such as 20261214T000000Z")
+    resolve_parser.add_argument("--web", default="node:22-bookworm-slim")
+    resolve_parser.add_argument("--runtime", default="python:3.13-slim-bookworm")
+    resolve_parser.add_argument("--buildkit", default="moby/buildkit:v0.35.2")
+    resolve_parser.add_argument("--unconstrained", action="store_true",
+                                help="resolve transitive versions afresh instead of keeping the lock's versions")
+    check_parser = commands.add_parser("check")
+    check_parser.add_argument("--run", type=Path, required=True)
+    commands.add_parser("static")
+    args = parser.parse_args()
+    try:
+        if args.command == "static":
+            for line in static():
+                print(line)
+            print("image inputs: static checks passed")
+            return 0
+        run = Run(args.run)
+        if args.command == "check":
+            check(run)
+        else:
+            if args.snapshot is None or re.fullmatch(r"\d{8}T\d{6}Z", args.snapshot) is None:
+                raise InputError("resolve needs --snapshot in the form 20261214T000000Z")
+            resolve(run, args)
+    except InputError as error:
+        print(f"image inputs: {error}", file=sys.stderr)
+        return 1
+    run.line(f"image inputs {args.command}: {'failed' if run.failures else 'passed'} ({run.failures} failures)")
+    return 1 if run.failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

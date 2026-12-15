@@ -3,6 +3,11 @@ services:
     image: ghcr.io/simonliu99/portsnplugs:edge
     restart: unless-stopped
     init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
     environment:
       PORTSNPLUGS_SITE: /app/fixtures/generic/site.json
       # PORTSNPLUGS_ORIGIN: https://inventory.example.net:8443

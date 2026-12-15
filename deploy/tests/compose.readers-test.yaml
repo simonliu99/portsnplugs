@@ -1,5 +1,7 @@
 # The readers case: a hub, Debian's upsd and a second simulated UPS on one internal network.
 # The hub publishes no port; the driver container calls its API from inside the network.
+# The case layers this file over deploy/compose.yaml, so the hub keeps the shipped runtime policy. The
+# nut-other and driver helpers run the staged image outside that service and are not policy evidence.
 x-staged-image: &staged-image
   image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
   pull_policy: never
@@ -9,6 +11,8 @@ x-staged-image: &staged-image
 services:
   hub:
     <<: *staged-image
+    restart: "no"
+    ports: !reset []
     environment:
       PORTSNPLUGS_ORIGIN: https://hub:8443
       PORTSNPLUGS_SITE: /app/fixtures/generic/site.json

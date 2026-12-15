@@ -59,6 +59,17 @@ def maintenance_network(project, overrides, mount, readonly):
         failures = json.loads(output)
         if mode != "none":
             failures["engine-network-mode"] = mode
+        # The maintenance one-off inherits the shipped runtime policy; its only addition is the declared bind.
+        last = overrides if isinstance(overrides, str) else overrides[-1]
+        policy = subprocess.run(
+            ["python3", str(Path(__file__).with_name("runtime-policy.py")), "container", name,
+             str(Path(ARTIFACT) / Path(last).stem), "Event().wait", "/data:rw",
+             f"{mount}:{'ro' if readonly else 'rw'}"],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        print(policy.stdout + policy.stderr, end="", flush=True)
+        if policy.returncode:
+            failures["runtime-policy"] = policy.stderr.strip().splitlines()[-1:]
         return failures
     finally:
         subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, check=True, timeout=15)

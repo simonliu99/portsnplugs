@@ -68,6 +68,7 @@ assert not record["HostConfig"]["PortBindings"], record["HostConfig"]["PortBindi
 assert all(not bindings for bindings in (record["NetworkSettings"]["Ports"] or {}).values())
 ' "$network"
 printf 'hub on %s only (internal), no published port\n' "$network"
+assert_runtime_policy hub hub.serve /data:rw
 
 if [[ "$kind" == pdu ]]; then
     drive pdu > "$artifact/pdu.json"
