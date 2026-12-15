@@ -143,7 +143,6 @@ async def document_error(request: Request, error: HTTPException) -> Response:
     response: Response
     if (
         error.status_code != 404 or request.method not in {"GET", "HEAD"}
-        or request.scope.get("route") is not None
         or request.url.path.removeprefix("/").partition("/")[0] in _RESERVED
     ):
         return await http_exception_handler(request, error)

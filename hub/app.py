@@ -187,6 +187,7 @@ def create_app(
     if (static / "index.html").is_file():
         shell = Shell(static / "index.html")
         app.mount("/assets", BrowserAssets(static), name="assets")
+        app.exception_handler(HTTPException)(document_error)
 
         def node_page(request: Request, node_id: str) -> Response:
             return shell.respond(request)
