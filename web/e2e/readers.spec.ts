@@ -260,3 +260,58 @@ test.describe('live Sentry reader configuration', () => {
     await expect(panel(page)).toContainText('Set an SNMP community');
   });
 });
+
+test.describe('live switch reader configuration', () => {
+  test.use({ live: true });
+
+  test('confirms a Dell OS9 bridge address and reads mapped switch ports', async ({ page, fixtureServer }) => {
+    test.setTimeout(75_000);
+    const { editor } = fixtureServer.accounts;
+    const port = fixtureServer.switchPort;
+    if (!editor || !port) throw new Error('The switch fixture did not start');
+    const name = 'Synthetic browser switch';
+    const community = 'SYNTH-RO-COMMUNITY-42';
+    await signIn(page, '/sources', editor);
+    await panel(page).getByRole('button', { name: 'Add reader source' }).click();
+    const add = page.getByRole('dialog', { name: 'Add reader source' });
+    await add.getByLabel('Reader type').selectOption('snmp-switch');
+    await expect(add.getByLabel('Port')).toHaveValue('161');
+    await add.getByLabel('Switch display name').fill(name);
+    await add.getByLabel('IP address').fill('127.0.0.1');
+    await add.getByLabel('Port').fill(String(port));
+    const input = add.getByLabel('SNMP community');
+    await expect(input).toHaveAttribute('type', 'password');
+    await input.fill(community);
+    await add.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(add).toBeHidden();
+    const row = panel(page).getByRole('row').filter({ hasText: name });
+    await expect(row).toContainText('Dell OS9 switch over SNMP');
+    await expect(row).toContainText('Community set');
+    const { sources: [source] } = await read<Schema['ReaderSources']>(page, readerPath);
+    expect(source).toMatchObject({ adapter: 'snmp-switch', credential_set: true });
+    expect(JSON.stringify(source)).not.toContain(community);
+
+    await row.getByRole('button', { name: 'Enable', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Confirm device identity' });
+    await expect(confirmation).toContainText('bridge MAC address');
+    await expect(confirmation.getByLabel('Device identity')).toHaveValue('02:15:00:00:00:01');
+    await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(row).toContainText('2 added');
+    await expect(row).toContainText('2 skipped');
+    await expect.poll(async () => {
+      const data = await read<Schema['Networking']>(page, '/api/v1/networking');
+      return data.switches.find((item) => item.asset.id === source.asset_id)?.ports.map((port) =>
+        [port.label, port.speed.value, port.vlans.value, port.macs.value]);
+    }).toEqual([
+      ['Ethernet 1/1', 10000, [10], ['02:15:00:00:01:10', '02:15:00:00:01:11', '02:15:00:00:01:12']],
+      ['Ethernet 1/2', 1000, [], ['02:15:00:00:01:10']],
+    ]);
+
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit reader source' });
+    await expect(edit.getByLabel('SNMP community')).toHaveValue('');
+    await edit.getByLabel('Clear the stored community').check();
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(row).toContainText('Community needed');
+  });
+});

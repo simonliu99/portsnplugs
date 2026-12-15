@@ -24,7 +24,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     dependency-advisories) steps=(checkout dependency-advisories) ;;
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
@@ -43,11 +43,12 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
         steps=(checkout python-env python-deps hub-tests) ;;
-    reader-config|reader-schedule|reader-identity|reader-bounds|reader-egress|reader-discovery|reader-restore|reader-site-file|reader-mapping|reader-secrets|nut-read|nut-commands|nut-malformed|snmp-client|pdu-read|schema-upgrade-reader)
+    reader-config|reader-schedule|reader-identity|reader-bounds|reader-egress|reader-discovery|reader-restore|reader-site-file|reader-mapping|reader-secrets|nut-read|nut-commands|nut-malformed|snmp-client|pdu-read|switch-read|switch-same-sample|schema-upgrade-reader)
         steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
     readers-nut) steps=(checkout image readers) ;;
     readers-pdu) steps=(checkout image readers-pdu) ;;
+    readers-switch) steps=(checkout image readers-switch) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-settings|browser-focus|browser-narrow|browser-readers)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
@@ -298,11 +299,14 @@ for phase in "${steps[@]}"; do
                                        hub/tests/test_reader_sources.py::test_enable_refuses_serial_containing_community
                                        hub/tests/test_reader_sources.py::test_outlet_omits_id_containing_community
                                        hub/tests/test_reader_sources.py::test_colliding_serial_logs_only_discovery_status
-                                       hub/tests/test_reader_sources.py::test_single_credential_reader) ;;
+                                       hub/tests/test_reader_sources.py::test_single_credential_reader
+                                       hub/tests/test_switch_reader.py::test_switch_peer_cannot_echo_community) ;;
                 reader-restore) tests=("$live_tests::test_live_restore"
                                         hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential) ;;
                 snmp-client) tests=(hub/tests/test_snmp_client.py) ;;
                 pdu-read) tests=(hub/tests/test_sentry_reader.py) ;;
+                switch-read) tests=(hub/tests/test_switch_reader.py) ;;
+                switch-same-sample) tests=(hub/tests/test_switch_reader.py::test_reader_equals_snapshot_import) ;;
                 reader-site-file) tests=("$live_tests::test_site_file_wins_over_reader_source") ;;
                 audit-hub) tests=(hub/tests/test_audit.py) ;;
                 audit-access) tests=(hub/tests/test_audit.py::test_audit_requires_current_editor) ;;
@@ -382,6 +386,7 @@ for phase in "${steps[@]}"; do
         live) check "$phase" 300 deploy/tests/live-snapshot.sh "$image" "$run" "$project" ;;
         readers) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" ;;
         readers-pdu) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" pdu ;;
+        readers-switch) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" switch ;;
         portability)
             if [[ "$focus" == portability-* ]]; then
                 check "$phase" 160 deploy/tests/portability.sh "$image" "$run" "$project" "${focus#portability-}"

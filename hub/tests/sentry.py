@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from hub.readers.sentry import st4OutletID, st4OutletState, st4UnitProductSN
 from hub.tests.readers import READERS, ReaderCase
-from hub.tests.sim.snmp import COMMUNITY, FIXTURES, Simulator, Walk, load_walk
+from hub.tests.sim.snmp import COMMUNITY, FIXTURES, ReplyRows, Request, Simulator, Walk, load_walk
 
 COLLIDING_SERIAL = f"UNIT-{COMMUNITY}-SERIAL"
 
@@ -37,8 +37,11 @@ def snmp_records() -> Iterator[list[Simulator]]:
 def snmp_server(snmp_records: list[Simulator]) -> Iterator[Callable[..., Simulator]]:
     started: list[Simulator] = []
 
-    def start(walk: Walk, *, mode: str = "ok", community: str = COMMUNITY, host: str = "127.0.0.1") -> Simulator:
-        sim = Simulator(walk, mode=mode, community=community).start(host)
+    def start(
+        walk: Walk, *, mode: str = "ok", community: str = COMMUNITY, host: str = "127.0.0.1",
+        fixed_walk: bool = False, reply: Callable[[Request, ReplyRows], ReplyRows | None] | None = None,
+    ) -> Simulator:
+        sim = Simulator(walk, mode=mode, community=community, fixed_walk=fixed_walk, reply=reply).start(host)
         snmp_records.append(sim)
         started.append(sim)
         return sim

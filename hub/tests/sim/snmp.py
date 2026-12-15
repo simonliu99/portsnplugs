@@ -4,15 +4,27 @@ import argparse
 import json
 import socket
 from bisect import bisect_right
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from threading import Condition, Event, Thread
 from typing import TypeAlias
 
+@dataclass(frozen=True)
+class Gauge:
+    value: int
+
+
+class Missing(Enum):
+    INSTANCE = 0x81
+
+
 OID: TypeAlias = tuple[int, ...]
-Value: TypeAlias = str | int
+Value: TypeAlias = str | int | bytes | Gauge
 Walk: TypeAlias = dict[OID, Value]
+ReplyRows: TypeAlias = list[tuple[OID, Value | Missing | None]]
 Peer: TypeAlias = tuple[str, int] | tuple[str, int, int, int]
 COMMUNITY = "SYNTH-RO-COMMUNITY-42"
 FIXTURES = Path("fixtures/snmp")
@@ -23,7 +35,18 @@ def load_walk(path: Path) -> Walk:
     for line in path.read_text().splitlines():
         oid, value = line.split(" = ", 1)
         kind, raw = value.split(": ", 1)
-        result[tuple(map(int, oid.lstrip(".").split(".")))] = int(raw) if kind == "INTEGER" else str(json.loads(raw))
+        match kind:
+            case "INTEGER":
+                item: Value = int(raw)
+            case "GAUGE":
+                item = Gauge(int(raw))
+            case "OCTET":
+                item = bytes.fromhex(raw)
+            case "STRING":
+                item = str(json.loads(raw))
+            case _:
+                raise ValueError(f"Unknown walk type {kind}")
+        result[tuple(map(int, oid.lstrip(".").split(".")))] = item
     return result
 
 
@@ -101,7 +124,7 @@ def parse(packet: bytes, peer: Peer) -> Request:
 
 
 def response(
-    request_id: int, community: bytes, rows: list[tuple[OID, Value | None]], *, status: int = 0,
+    request_id: int, community: bytes, rows: ReplyRows, *, status: int = 0,
 ) -> bytes:
     bindings = []
     for name, value in rows:
@@ -110,6 +133,12 @@ def response(
                 encoded = integer(value)
             case str():
                 encoded = field(4, value.encode("latin-1"))
+            case bytes():
+                encoded = field(4, value)
+            case Gauge(number):
+                encoded = field(0x42, number.to_bytes((number.bit_length() + 8) // 8, "big"))
+            case Missing.INSTANCE:
+                encoded = field(Missing.INSTANCE.value, b"")
             case None:
                 encoded = field(0x82, b"")
         bindings.append(field(0x30, object_id(name) + encoded))
@@ -118,10 +147,15 @@ def response(
 
 
 class Simulator:
-    def __init__(self, walk: Walk, *, community: str = COMMUNITY, mode: str = "ok") -> None:
+    def __init__(
+        self, walk: Walk, *, community: str = COMMUNITY, mode: str = "ok", fixed_walk: bool = False,
+        reply: Callable[[Request, ReplyRows], ReplyRows | None] | None = None,
+    ) -> None:
         self.walk = walk
         self.community = community.encode("ascii")
         self.mode = mode
+        self.fixed_names = sorted(walk) if fixed_walk else None
+        self.reply = reply
         self.requests: list[Request] = []
         self.changed = Condition()
         self.hold = Event()
@@ -178,11 +212,11 @@ class Simulator:
         mode, walk = self.mode, self.walk
         if mode == "silent" or request.community != self.community:
             return
-        names = sorted(walk)
-        rows: list[tuple[OID, Value | None]] = []
+        names = sorted(walk) if self.fixed_names is None else self.fixed_names
+        rows: ReplyRows = []
         for start in request.names:
             if request.tag == 0xA0:
-                rows.append((start, walk.get(start)))
+                rows.append((start, walk.get(start, Missing.INSTANCE)))
                 continue
             offset = bisect_right(names, start)
             count = request.repetitions if request.tag == 0xA5 else 1
@@ -199,10 +233,17 @@ class Simulator:
             rows = [(name, "SYNTH-WRONG" if isinstance(value, str) else value) for name, value in rows]
         if mode == "missing-outlets":
             rows = [(name, value) for name, value in rows if value != "AA2"]
+        status = 5 if mode == "error-status" else 0
+        if self.reply is not None:
+            modified = self.reply(request, rows)
+            if modified is None:
+                status, rows = 5, []
+            else:
+                rows = modified
         payload = response(
             request.identity + int(mode == "wrong-request-id"),
             b"wrong-community" if mode == "wrong-community" else request.community,
-            rows, status=5 if mode == "error-status" else 0,
+            rows, status=status,
         )
         if mode == "forged":
             with closing(socket.socket(self.socket.family, socket.SOCK_DGRAM)) as other:
