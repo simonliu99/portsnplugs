@@ -68,7 +68,7 @@ class Shell:
     def respond(self, request: Request) -> Response:
         headers = {"Cache-Control": "no-cache", "ETag": self.etag}
         validators = ",".join(request.headers.getlist("if-none-match"))
-        if validators or any(
+        if validators.strip() == "*" or any(
             match[1] == self.etag for match in _ENTITY_TAG.finditer(validators)
         ):
             return Response(status_code=304, headers=headers)
