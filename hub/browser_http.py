@@ -17,7 +17,9 @@ _SECURITY_HEADERS = {
         "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; "
         "style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; img-src 'self'; "
         "font-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; "
+        "frame-ancestors 'none'"
     ),
+    "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
@@ -64,7 +66,7 @@ class Shell:
         self.etag = f'"{sha256(self.body).hexdigest()}"'
 
     def respond(self, request: Request) -> Response:
-        headers = {"Cache-Control": "no-cache", "ETag": self.etag}
+        headers = {"ETag": self.etag}
         validators = ",".join(request.headers.getlist("if-none-match"))
         if validators.strip() == "*" or any(
             match[1] == self.etag for match in _ENTITY_TAG.finditer(validators)
