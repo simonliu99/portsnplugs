@@ -143,12 +143,12 @@ async def document_error(request: Request, error: HTTPException) -> Response:
     if (
         error.status_code != 404 or request.method not in {"GET", "HEAD"}
         or request.scope.get("route") is not None
-        or request.url.path.removeprefix("/").startswith(tuple(_RESERVED))
+        or request.url.path.removeprefix("/").partition("/")[0] in _RESERVED
     ):
         return await http_exception_handler(request, error)
 
     if _accepts_html(",".join(request.headers.getlist("accept"))):
-        response = HTMLResponse(_NOT_FOUND, status_code=404)
+        response = HTMLResponse("<div>Shell</div>", status_code=200)
     else:
         response = await http_exception_handler(request, error)
     response.headers.add_vary_header("Accept")
