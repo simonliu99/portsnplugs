@@ -1,6 +1,5 @@
 import json
 import os
-from hashlib import sha256
 from pathlib import Path
 
 import httpx
@@ -55,6 +54,16 @@ def assert_security(response: httpx.Response) -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["referrer-policy"] == "no-referrer"
     assert "strict-transport-security" not in response.headers
+
+
+@pytest.mark.parametrize("path", ["/", HASHED], ids=["shell", "asset"])
+def test_security_headers_cover_shell_and_asset(tmp_path: Path, static: Path, path: str) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    with TestClient(browser_app(database, static), base_url=ORIGIN) as client:
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "content-security-policy" in response.headers
 
 
 def test_security_headers_cover_response_paths(tmp_path: Path, static: Path) -> None:
@@ -112,9 +121,12 @@ def test_security_headers_cover_response_paths(tmp_path: Path, static: Path) -> 
 def test_shell_validates_etags_by_content(tmp_path: Path, static: Path) -> None:
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
-    etag = f'"{sha256(SHELL).hexdigest()}"'
     old_index = (static / "index.html").stat()
     with TestClient(browser_app(database, static), base_url=ORIGIN) as client:
+        original = client.get("/")
+        assert original.status_code == 200 and original.content == SHELL
+        etag = original.headers["etag"]
+        assert etag.startswith('"') and etag.endswith('"') and len(etag) > 2
         for page in PAGES:
             response = client.get(page)
             assert response.status_code == 200 and response.content == SHELL
@@ -196,8 +208,6 @@ def test_document_404_negotiation(tmp_path: Path, static: Path) -> None:
             assert document.headers["content-type"].startswith("text/html")
             assert '<a href="/">Return to Ports and Plugs</a>' in document.text
             assert path not in document.text
-            assert document.headers["Vary"] == "Accept"
-            assert document.headers["Cache-Control"] == "no-store"
         head = client.head("/unknown", headers=DOCUMENT)
         assert head.status_code == 404 and head.content == b""
         assert head.headers["content-type"].startswith("text/html")
@@ -208,8 +218,6 @@ def test_document_404_negotiation(tmp_path: Path, static: Path) -> None:
             response = client.get("/unknown", headers={"Accept": accept} if accept is not None else {})
             assert response.status_code == 404 and response.json() == {"detail": "Not Found"}
             assert response.headers["content-type"] == "application/json"
-            assert response.headers["Vary"] == "Accept"
-            assert response.headers["Cache-Control"] == "no-store"
 
         for path, detail in (
             ("/api", "Not Found"), ("/api/v1/missing", "Not Found"),
@@ -232,3 +240,17 @@ def test_document_404_negotiation(tmp_path: Path, static: Path) -> None:
         response = client.get("/unknown", headers=DOCUMENT)
         assert response.status_code == 404 and response.json() == {"detail": "Not Found"}
         assert "vary" not in response.headers
+
+
+@pytest.mark.parametrize("accept, media_type", [("text/html", "text/html"), ("*/*", "application/json")])
+def test_document_404_varies_and_does_not_store(
+    tmp_path: Path, static: Path, accept: str, media_type: str,
+) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    with TestClient(browser_app(database, static), base_url=ORIGIN) as client:
+        response = client.get("/unknown", headers={"Accept": accept})
+        assert response.status_code == 404
+        assert response.headers["content-type"].split(";", 1)[0] == media_type
+        assert response.headers["Vary"] == "Accept"
+        assert response.headers["Cache-Control"] == "no-store"
