@@ -70,10 +70,11 @@ async function login(page, origin, { username, password }, role) {
     return csrf;
 }
 
-async function withBrowser(artifact, check) {
+async function withBrowser(artifact, check, args = []) {
     const browserHome = join(artifact, "browser-home");
     mkdirSync(browserHome, { mode: 0o700 });
     const browser = await chromium.launch({
+        args,
         timeout: 20_000,
         env: { ...process.env, HOME: browserHome, TMPDIR: browserHome },
     });
