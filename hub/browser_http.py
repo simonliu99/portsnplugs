@@ -66,9 +66,9 @@ class Shell:
         self.etag = f'"{sha256(self.body).hexdigest()}"'
 
     def respond(self, request: Request) -> Response:
-        headers = {"Cache-Control": "public, max-age=31536000", "ETag": self.etag}
+        headers = {"Cache-Control": "no-cache", "ETag": self.etag}
         validators = ",".join(request.headers.getlist("if-none-match"))
-        if validators.strip() == "*" or any(
+        if validators or any(
             match[1] == self.etag for match in _ENTITY_TAG.finditer(validators)
         ):
             return Response(status_code=304, headers=headers)
