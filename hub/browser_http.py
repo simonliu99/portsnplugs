@@ -103,8 +103,11 @@ class BrowserAssets(StaticFiles):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def send_with_cache_policy(message: Message) -> None:
             # FileResponse decides the status of range requests when it sends the response.
-            if message["type"] == "http.response.start" and message["status"] in {200, 304}:
+            if message["type"] == "http.response.start" and message["status"] in {200, 206, 304}:
                 path = self.get_path(scope)
+                if f"assets/{path}" not in self.hashed:
+                    await send(message)
+                    return
                 MutableHeaders(scope=message)["Cache-Control"] = (
                     "public, max-age=31536000, immutable" if f"assets/{path}" in self.hashed else "no-cache"
                 )
