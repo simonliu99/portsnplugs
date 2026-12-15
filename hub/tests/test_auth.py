@@ -420,6 +420,7 @@ def test_device_cookie_is_bound_to_account_credential_and_time(
         assert lane(account, cookie) == "known"
         assert lane(account, None) == "ordinary"
         assert lane(account, f"{expires}.{'0' * 64}") == "ordinary"
+        assert lane(account, f"{int(expires) + 1}.{mac}") == "ordinary"
         assert lane(other, cookie) == "ordinary"
         # Kept at sign-out.
         session = sign_in(client, account.username, account.password, cookie)
