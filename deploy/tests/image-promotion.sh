@@ -14,13 +14,9 @@ artifact="$run/image-promotion"
 mkdir "$artifact"
 registry_image=registry:3@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 name="$project-registry"
-local_tag=
 cleanup() {
     local status=$?
     trap - EXIT
-    if [[ -n "$local_tag" ]] && docker image inspect "$local_tag" > /dev/null 2>&1; then
-        docker image rm "$local_tag" > /dev/null || status=1
-    fi
     if docker container inspect "$name" > /dev/null 2>&1; then
         docker rm --force --volumes "$name" > /dev/null || status=1
     fi
@@ -64,12 +60,53 @@ while True:
         time.sleep(0.2)
 PY
 
-# Stage: the staged image's single native-platform manifest, pushed and resolved by digest.
+# Stage: the staged image's single native-platform manifest, pushed and resolved by digest. The client uploads
+# the saved image's blobs and manifest bytes itself: Docker Desktop's daemon cannot reach the host loopback.
 platform="linux/$(docker image inspect --format '{{.Architecture}}' "$image")"
-local_tag="$repository:staged"
-docker tag "$image" "$local_tag"
-docker push --quiet --platform "$platform" "$local_tag" > "$artifact/push.log"
-staged=$(digest_of "$local_tag")
+docker image save --platform "$platform" --output "$artifact/staged.tar" "$image"
+python3 - "$artifact/staged.tar" "http://127.0.0.1:$port/v2/portsnplugs" "$platform" > "$artifact/push.log" <<'PY'
+import hashlib
+import json
+import sys
+import tarfile
+import urllib.parse
+import urllib.request
+
+archive, base, platform = sys.argv[1:]
+INDEXES = {"application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json"}
+with tarfile.open(archive) as tar:
+    def blob(digest):
+        return tar.extractfile(f"blobs/{digest.replace(':', '/')}").read()
+
+    def manifests(descriptor):
+        if descriptor["mediaType"] not in INDEXES:
+            return [descriptor]
+        children = json.loads(blob(descriptor["digest"]))["manifests"]
+        return [found for child in children
+                if f"{child.get('platform', {}).get('os')}/{child.get('platform', {}).get('architecture')}" == platform
+                for found in manifests(child)]
+
+    found = [found for top in json.loads(tar.extractfile("index.json").read())["manifests"] for found in manifests(top)]
+    assert len({entry["digest"] for entry in found}) == 1, found
+    descriptor = found[0]
+    raw = blob(descriptor["digest"])
+    manifest = json.loads(raw)
+    for entry in (manifest["config"], *manifest["layers"]):
+        data = blob(entry["digest"])
+        assert "sha256:" + hashlib.sha256(data).hexdigest() == entry["digest"], entry
+        start = urllib.request.urlopen(urllib.request.Request(f"{base}/blobs/uploads/", method="POST"), timeout=30)
+        location = urllib.parse.urljoin(base, start.headers["Location"])
+        separator = "&" if "?" in location else "?"
+        urllib.request.urlopen(urllib.request.Request(
+            f"{location}{separator}digest={entry['digest']}", data=data, method="PUT",
+            headers={"Content-Type": "application/octet-stream"}), timeout=120).close()
+    urllib.request.urlopen(urllib.request.Request(
+        f"{base}/manifests/staged", data=raw, method="PUT",
+        headers={"Content-Type": descriptor["mediaType"]}), timeout=30).close()
+print(f"pushed {descriptor['digest']} ({descriptor['mediaType']}) with {len(manifest['layers'])} layers")
+PY
+rm -- "$artifact/staged.tar"
+staged=$(digest_of "$repository:staged")
 docker buildx imagetools inspect --raw "$repository@$staged" > "$artifact/staged-manifest.json"
 media_type=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["mediaType"])' "$artifact/staged-manifest.json")
 case "$media_type" in

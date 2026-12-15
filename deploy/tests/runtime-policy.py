@@ -20,7 +20,8 @@ from pathlib import Path
 SERVICE_ID = 10001
 TMPFS_OPTIONS = {"size=64m", "mode=1777", "noexec", "nosuid", "nodev"}
 TMPFS_SIZE = 64 * 1024 * 1024
-ENGINE_FILES = {"/etc/resolv.conf", "/etc/hostname", "/etc/hosts", "/sbin/docker-init"}
+# The Engine binds its init at /sbin/docker-init or, in newer releases, /usr/sbin/docker-init.
+ENGINE_FILES = {"/etc/resolv.conf", "/etc/hostname", "/etc/hosts", "/sbin/docker-init", "/usr/sbin/docker-init"}
 ENGINE_TREES = ("/proc", "/sys", "/dev")
 ROOT_PROBE = "/usr/local/lib/portsnplugs-policy-probe"
 
