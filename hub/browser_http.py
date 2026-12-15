@@ -63,11 +63,10 @@ async def server_error(_request: Request, _error: Exception) -> PlainTextRespons
 class Shell:
     def __init__(self, path: Path) -> None:
         self.body = path.read_bytes()
-        stat = path.stat()
-        self.etag = f'"{stat.st_size}-{stat.st_mtime_ns}"'
+        self.etag = f'"{sha256(self.body).hexdigest()}"'
 
     def respond(self, request: Request) -> Response:
-        headers = {"Cache-Control": "no-cache", "ETag": self.etag}
+        headers = {"Cache-Control": "no-cache", "ETag": self.etag, "Last-Modified": "Fri, 14 Dec 2001 10:00:00 GMT"}
         validators = ",".join(request.headers.getlist("if-none-match"))
         if validators.strip() == "*" or any(
             match[1] == self.etag for match in _ENTITY_TAG.finditer(validators)
