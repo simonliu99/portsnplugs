@@ -133,7 +133,7 @@ def _accepts_html(value: str) -> bool:
             if key.strip().lower() == "q":
                 quality.append(val.strip())
         if not quality or (
-            len(quality) == 1 and _QUALITY.fullmatch(quality[0]) and float(quality[0]) > 0
+            len(quality) == 1
         ):
             return True
     return False
