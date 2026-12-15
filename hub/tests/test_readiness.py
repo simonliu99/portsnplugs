@@ -7,8 +7,9 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from concurrent.futures import Executor
 from contextlib import asynccontextmanager, closing
 from contextvars import Context
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import httpx
 import pytest
@@ -21,7 +22,7 @@ from hub.db import MIGRATIONS, connect, initialize
 from hub.demo import fixture_initialize
 from hub.live import LiveVolume, load_site
 from hub.readers.fixture import Reply, Source, packaged_transport
-from hub.readers.refresh import Refresh
+from hub.readers.refresh import Job, Refresh
 from hub.tests.support import ORIGIN, seeded
 from hub.tests.test_generic_site import site_copy
 
@@ -33,9 +34,15 @@ def make_app(database: Path, *, live: bool = False, schedule: bool = False) -> F
         site = site_copy(database.parent)
         volume = LiveVolume(load_site(site))
         initialize(database, volume.site.site_id, volume.site.name, volume.profile)
-        return create_app(database=database, fixture="", site=site, origin=ORIGIN, schedule=schedule)
+        return create_app(
+            database=database, fixture="", site=site, origin=ORIGIN, schedule=schedule,
+            announce=lambda _line: None,
+        )
     fixture_initialize(database, "dual")
-    return create_app(database=database, fixture="dual", origin=ORIGIN, schedule=schedule)
+    return create_app(
+        database=database, fixture="dual", origin=ORIGIN, schedule=schedule,
+        announce=lambda _line: None,
+    )
 
 
 def expect(response: httpx.Response, status: int) -> None:
@@ -70,15 +77,15 @@ def test_readiness_healthy_profiles(
     async def watch_scheduler(refresh: Refresh) -> None:
         nonlocal starts
         starts += 1
+        refresh.plan = replace(refresh.plan, read=unexpected_read)
         await original_run(refresh)
 
-    async def unexpected_read(*_args: object) -> None:
+    async def unexpected_read(_job: Job) -> Never:
         nonlocal reads
         reads += 1
         pytest.fail("A fresh volume dispatched a reader during readiness")
 
     monkeypatch.setattr(Refresh, "run", watch_scheduler)
-    monkeypatch.setattr(Refresh, "read_source", unexpected_read)
 
     async def exercise() -> None:
         async with app.router.lifespan_context(app), client_for(app) as client:
@@ -147,12 +154,11 @@ def test_readiness_outside_lifespan(tmp_path: Path) -> None:
 def test_readiness_read_only_wal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     database = tmp_path / "inventory.db"
     app = make_app(database)
-    original_connect = readiness.connect
     observed = 0
 
     def check_write_refusal(path: Path, **kwargs: Any) -> sqlite3.Connection:
         nonlocal observed
-        conn = original_connect(path, **kwargs)
+        conn = connect(path, **kwargs)
         try:
             with pytest.raises(sqlite3.OperationalError, match="readonly database") as blocked:
                 conn.execute("UPDATE site SET name = name WHERE singleton = 1")
@@ -181,11 +187,10 @@ def test_readiness_read_only_wal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 
 def test_readiness_connection_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original_connect = readiness.connect
     budgets: list[int] = []
 
     def measure(path: Path, **kwargs: Any) -> sqlite3.Connection:
-        conn = original_connect(path, **kwargs)
+        conn = connect(path, **kwargs)
         budgets.append(conn.execute("PRAGMA busy_timeout").fetchone()[0])
         return conn
 
@@ -246,7 +251,7 @@ def test_readiness_deadline_retains_worker(
             deadline: float, callback: Callable[..., None], *args: object, context: Context | None = None,
         ) -> asyncio.TimerHandle:
             handle = schedule_at(deadline, callback, *args, context=context)
-            if isinstance(getattr(callback, "__self__", None), asyncio.Future) and args == (False,):
+            if args == (False,):
                 timers.append((handle, lambda: callback(*args)))
             return handle
 
@@ -271,8 +276,9 @@ def test_readiness_deadline_retains_worker(
                 active = await waiters.get()
                 first = requests.create_task(client.get(READY))
                 second = requests.create_task(client.get(READY))
-                assert await waiters.get() is active
-                assert await waiters.get() is active
+                peers = [await waiters.get(), await waiters.get()]
+                assert len(workers) == 1, "Concurrent requests submitted multiple SQLite probes"
+                assert all(peer is active for peer in peers)
                 abandoned.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await abandoned
@@ -282,8 +288,12 @@ def test_readiness_deadline_retains_worker(
                 handle, expire = timers[0]
                 handle.cancel()
                 expire()
-                expect(await first, 503)
-                expect(await second, 503)
+                try:
+                    async with asyncio.timeout(10):
+                        expect(await first, 503)
+                        expect(await second, 503)
+                except TimeoutError:
+                    pytest.fail("The deadline did not return HTTP 503 while the worker was held")
                 expect(await client.get(READY), 503)
                 assert held.calls == 1 and not completed.is_set()
 
@@ -377,7 +387,10 @@ def test_readiness_while_reader_is_pending(tmp_path: Path, monkeypatch: pytest.M
                 pending.remove(source.id)
 
         monkeypatch.setattr(readiness, "PROBE_TIMEOUT", 0.75)
-        app = create_app(database=database, fixture="dual", origin=ORIGIN, transport=transport)
+        app = create_app(
+            database=database, fixture="dual", origin=ORIGIN, transport=transport,
+            announce=lambda _line: None,
+        )
         async with app.router.lifespan_context(app), client_for(app) as client:
             try:
                 await entered.wait()
