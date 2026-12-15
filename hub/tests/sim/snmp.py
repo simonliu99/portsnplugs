@@ -148,19 +148,24 @@ def response(
 
 class Simulator:
     def __init__(
-        self, walk: Walk, *, community: str = COMMUNITY, mode: str = "ok", fixed_walk: bool = False,
+        self, walk: Walk, *, community: str = COMMUNITY, mode: str = "ok",
         reply: Callable[[Request, ReplyRows], ReplyRows | None] | None = None,
     ) -> None:
         self.walk = walk
         self.community = community.encode("ascii")
         self.mode = mode
-        self.fixed_names = sorted(walk) if fixed_walk else None
+        self._fixed_names: list[OID] | None = None
         self.reply = reply
         self.requests: list[Request] = []
         self.changed = Condition()
         self.hold = Event()
         self.stop = Event()
         self.error: BaseException | None = None
+
+    def use_fixed_walk(self, walk: Walk) -> None:
+        """Install a large table whose keys stay fixed during the test."""
+        self.walk = walk
+        self._fixed_names = sorted(walk)
 
     def start(self, host: str = "127.0.0.1", port: int = 0) -> "Simulator":
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -212,7 +217,7 @@ class Simulator:
         mode, walk = self.mode, self.walk
         if mode == "silent" or request.community != self.community:
             return
-        names = sorted(walk) if self.fixed_names is None else self.fixed_names
+        names = sorted(walk) if self._fixed_names is None else self._fixed_names
         rows: ReplyRows = []
         for start in request.names:
             if request.tag == 0xA0:

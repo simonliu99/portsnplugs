@@ -39,9 +39,9 @@ def snmp_server(snmp_records: list[Simulator]) -> Iterator[Callable[..., Simulat
 
     def start(
         walk: Walk, *, mode: str = "ok", community: str = COMMUNITY, host: str = "127.0.0.1",
-        fixed_walk: bool = False, reply: Callable[[Request, ReplyRows], ReplyRows | None] | None = None,
+        reply: Callable[[Request, ReplyRows], ReplyRows | None] | None = None,
     ) -> Simulator:
-        sim = Simulator(walk, mode=mode, community=community, fixed_walk=fixed_walk, reply=reply).start(host)
+        sim = Simulator(walk, mode=mode, community=community, reply=reply).start(host)
         snmp_records.append(sim)
         started.append(sim)
         return sim

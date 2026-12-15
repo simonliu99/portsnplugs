@@ -235,22 +235,16 @@ def bulk_table(variant: str) -> Walk:
     "exact", "port-exact", "port-overflow",
 ])
 def test_table_bounds(readers: ReaderCase, snmp_server: Callable[..., Simulator], variant: str) -> None:
-    sim = snmp_server(table.switch_walk())
+    complete = bulk_table(variant)
+    # Commission the fixture's Ethernet names, then exercise table limits on a scheduled read.
+    sim = snmp_server({oid: value for oid, value in complete.items() if not any(
+        oid[:len(prefix)] == prefix for prefix in (*table.Q_COLUMNS, *table.BRIDGE_COLUMNS)
+    )})
     with readers.app() as client:
         security = readers.signed_in(client)
         source = add_switch(client, security, sim)
         enable(client, security, source["id"], 1, table.IDENTITY)
-        # Re-enable to reconcile the bulk fixture's different Ethernet names.
-        # Seed only the interface rows for this enable so later table failures exercise the scheduler.
-        complete = bulk_table(variant)
-        sim.walk = {oid: value for oid, value in complete.items() if not any(
-            oid[:len(prefix)] == prefix for prefix in (*table.Q_COLUMNS, *table.BRIDGE_COLUMNS)
-        )}
-        sim.fixed_names = sorted(sim.walk)
-        assert client.post(f"{READERS}/{source['id']}/disable", headers=security).status_code == 200
-        enable(client, security, source["id"], 1, None)
-        sim.walk = complete
-        sim.fixed_names = sorted(complete)
+        sim.use_fixed_walk(complete)
         overflow = "-column-" in variant
         column = table.BRIDGE_COLUMNS[1 if variant.startswith("status-") else 0]
         last = (*column, 2, 21, *(32768).to_bytes(4, "big"))
@@ -280,8 +274,10 @@ def test_table_bounds(readers: ReaderCase, snmp_server: Callable[..., Simulator]
         assert len(tail) == (10 if variant.endswith("-short") else 11)
         if len(tail) == 11:
             assert tail[10][0][:len(column)] != column
-        assert (row["failure"], row["sample_json"] is None) == ("too_large", True)
-        assert not any(request.names == (last,) for request in sim.requests)
+        resumed = any(request.names == (last,) for request in sim.requests)
+        stored_count = sum(len(port["macs"]) for port in stored_ports(readers, source).values()) if row["sample_json"] else 0
+        assert (row["failure"], row["sample_json"] is None) == ("too_large", True), (stored_count, resumed)
+        assert not resumed
         assert not any(request.names == (table.CURRENT_VLAN,) for request in sim.requests)
         if variant.startswith("port-column"):
             assert not any(request.names == (table.BRIDGE_COLUMNS[1],) for request in sim.requests)
@@ -295,7 +291,8 @@ def test_table_bounds(readers: ReaderCase, snmp_server: Callable[..., Simulator]
         assert (row["failure"], row["sample_json"] is None) == (None, False)
         assert empty == set(table.BRIDGE_COLUMNS)
         ports = stored_ports(readers, source)
-        assert len(ports) == 9 and sum(len(port["macs"]) for port in ports.values()) == 32768
+        counts = [len(port["macs"]) for port in ports.values()]
+        assert len(counts) == 9 and max(counts) <= 4096 and sum(counts) == 32768
 
 
 def add_link(client: TestClient, security: dict[str, str], switch: str, port: str) -> tuple[str, str]:
@@ -335,7 +332,8 @@ def test_port_discovery(readers: ReaderCase, snmp_server: Callable[..., Simulato
         revision = client.get(INVENTORY).json()["revision"]
         enabled = enable(client, security, source["id"], 1, table.IDENTITY)
         assert client.get(INVENTORY).json()["revision"] == revision + 1
-        rows = query(readers.database, "SELECT id, kind, label, device_key FROM components ORDER BY label")
+        component_query = "SELECT id, kind, label, device_key FROM components WHERE asset_id = ? ORDER BY label"
+        rows = query(readers.database, component_query, source["asset_id"])
         assert [tuple(row)[1:] for row in rows] == [("port", name, name) for name in (table.PORT_A, table.PORT_B)]
         assert (enabled["created"], enabled["adopted"], enabled["skipped"]) == (2, 0, 2)
         port_id = rows[0]["id"]
@@ -345,7 +343,9 @@ def test_port_discovery(readers: ReaderCase, snmp_server: Callable[..., Simulato
             del sim.walk[(*table.IF_NAME, 100)]
             again = enable(client, security, source["id"], 1, None)
             assert (again["created"], again["missing"]) == (0, 1)
-            assert [tuple(row) for row in query(readers.database, "SELECT id, kind, label, device_key FROM components ORDER BY label")] == [tuple(row) for row in rows]
+            assert [tuple(row) for row in query(readers.database, component_query, source["asset_id"])] == [
+                tuple(row) for row in rows
+            ]
             node_view = client.get(f"/api/v1/nodes/{node}").json()["node"]
             assigned, = [port for switch in node_view["switches"] for port in switch["ports"]]
             assert (assigned["id"], assigned["link"]["id"]) == (port_id, link)
@@ -364,7 +364,7 @@ def test_port_discovery(readers: ReaderCase, snmp_server: Callable[..., Simulato
 
 
 def test_switch_peer_cannot_echo_community(readers: ReaderCase, snmp_server: Callable[..., Simulator]) -> None:
-    community = "FAKE-RW-SECRET"
+    community = "FAKE-COMMUNITY"
     walk = table.switch_walk()
     walk[(*table.IF_NAME, 100)] = f"Ethernet {community} suffix"
     sim = snmp_server(walk, community=community)
