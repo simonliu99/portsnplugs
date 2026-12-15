@@ -10,6 +10,8 @@ source deploy/tests/support.sh
 kind=${4:-nut}
 if [[ "$kind" == pdu ]]; then
     configure_test readers "$1" "$2/readers-pdu" "$3-readers-pdu"
+elif [[ "$kind" == redfish ]]; then
+    configure_test readers "$1" "$2/readers-redfish" "$3-readers-redfish"
 else
     configure_test readers "$1" "$2/readers" "$3-readers"
 fi
@@ -21,6 +23,8 @@ test_images=()
 if [[ "$kind" == pdu ]]; then
     export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
+elif [[ "$kind" == redfish ]]; then
+    compose+=(-f deploy/tests/compose.redfish-test.yaml)
 fi
 
 run_cli() {
@@ -31,6 +35,7 @@ run_cli() {
 drive() {
     "${compose[@]}" run --rm --no-deps -T --pull never \
         -e PORTSNPLUGS_TEST_USERNAME="$username" -e PORTSNPLUGS_TEST_PASSWORD="$password" \
+        -e PORTSNPLUGS_TEST_VIEWER_USERNAME="${viewer_username:-}" -e PORTSNPLUGS_TEST_VIEWER_PASSWORD="${viewer_password:-}" \
         driver python /driver/readers-driver.py "$@"
 }
 
@@ -41,16 +46,23 @@ if [[ "$kind" == nut ]]; then
     docker build --file deploy/tests/nut/Dockerfile --tag "$PORTSNPLUGS_NUT_IMAGE" . > "$artifact/nut-build.log" 2>&1
     test_images+=("$PORTSNPLUGS_NUT_IMAGE")
     services=(nut nut-other hub)
-else
+elif [[ "$kind" == pdu ]]; then
     docker build --file deploy/tests/snmp/Dockerfile --tag "$PORTSNPLUGS_SNMP_IMAGE" . > "$artifact/snmp-build.log" 2>&1
     test_images+=("$PORTSNPLUGS_SNMP_IMAGE")
     services=(sentry4 sentry3 other snmp-sim hub)
+else
+    services=(redfish hub)
 fi
 
 run_cli init
 username="readers-editor-$(python3 -c 'from secrets import token_hex; print(token_hex(6))')"
 password=$(python3 -c 'from secrets import token_hex; print(token_hex(24))')
 printf '%s\n' "$password" | run_cli accounts create "$username" --role editor --operator "$operator"
+if [[ "$kind" == redfish ]]; then
+    viewer_username="readers-viewer-$(python3 -c 'from secrets import token_hex; print(token_hex(6))')"
+    viewer_password=$(python3 -c 'from secrets import token_hex; print(token_hex(24))')
+    printf '%s\n' "$viewer_password" | run_cli accounts create "$viewer_username" --role viewer --operator "$operator"
+fi
 
 "${compose[@]}" up --detach --wait --wait-timeout 60 --no-build --pull never "${services[@]}"
 
@@ -81,6 +93,25 @@ if [[ "$kind" == pdu ]]; then
     fi
     printf 'SNMP community scan passed for service logs and API driver output\n'
     result='1 case passed: Sentry4 and Sentry3 net-snmp agents, unsupported agent, linked outlet, and independent net-snmp client'
+elif [[ "$kind" == redfish ]]; then
+    drive redfish > "$artifact/redfish.json"
+    "${compose[@]}" logs --no-color --no-log-prefix redfish > "$artifact/redfish-wire.jsonl"
+    python3 - "$artifact/redfish-wire.jsonl" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+records = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+preview, *reads = records
+assert preview["application_bytes"] == 0 and preview["method"] is None
+paths = ["/redfish/v1/", "/redfish/v1/", "/redfish/v1/Systems", "/redfish/v1/Systems/synthetic"]
+assert len(reads) >= 12 and len(reads) % len(paths) == 0
+for index, record in enumerate(reads):
+    offset = index % len(paths)
+    assert record["method"] == "GET" and record["target"] == paths[offset]
+    assert record["authenticated"] == (offset > 0)
+PY
+    result='1 case passed: pinned Redfish source, fresh viewer node observation and read-only HTTPS traffic'
 else
 drive first > "$artifact/first.json"
 collected_at=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["collected_at"])' "$artifact/first.json")

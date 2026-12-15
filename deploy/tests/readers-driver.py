@@ -60,13 +60,14 @@ class Hub:
         finally:
             connection.close()
 
-    def sign_in(self) -> None:
+    def sign_in(self, *, viewer: bool = False) -> None:
+        prefix = "PORTSNPLUGS_TEST_VIEWER" if viewer else "PORTSNPLUGS_TEST"
         status, bootstrap = self.request("GET", "/auth/bootstrap")
         assert status == 200, status
         status, session = self.request(
             "POST", "/auth/login", {
-                "username": os.environ["PORTSNPLUGS_TEST_USERNAME"],
-                "password": os.environ["PORTSNPLUGS_TEST_PASSWORD"],
+                "username": os.environ[prefix + "_USERNAME"],
+                "password": os.environ[prefix + "_PASSWORD"],
             },
             {"X-CSRF-Token": bootstrap["csrf_token"]},
         )
@@ -200,6 +201,44 @@ def pdu(hub: Hub) -> None:
     print(json.dumps({"sentry4": "fresh", "sentry3": "fresh", "other": "unsupported", "linked_outlet": "energized"}))
 
 
+def test_packaged_redfish_source(editor: Hub) -> None:
+    from hub.tests.sim.redfish import PASSWORD, USERNAME, UUID
+
+    address = socket.gethostbyname("redfish")
+    created = editor.expect("POST", READERS, 201, {
+        "adapter": "bmc", "name": "Synthetic Redfish BMC", "host": address, "port": 8444,
+        "options": {"protocol": "redfish"}, "credential": {"redfish": {"username": USERNAME, "password": PASSWORD}},
+    })
+    path = f"{READERS}/{created['id']}"
+    preview = editor.expect("POST", path + "/discover", 200)
+    assert preview["identities"] == []
+    pin = preview["presented_certificate_sha256"]
+    assert isinstance(pin, str) and len(pin) == 64
+    edit = editor.expect("PATCH", path, 200, {"options": {"protocol": "redfish", "redfish_sha256": pin}},
+                         **{"If-Match": f'"reader-{preview["revision"]}"'})
+    found = editor.expect("POST", path + "/discover", 200)
+    assert found["identities"] == [f"redfish:{UUID}"]
+    editor.expect("POST", path + "/enable", 200, {"identity": found["identities"][0]},
+                  **{"If-Match": f'"reader-{edit["revision"]}"'})
+    viewer = Hub()
+    viewer.sign_in(viewer=True)
+    viewer.expect("GET", READERS, 403)
+    deadline = time.monotonic() + 60
+    while True:
+        response = viewer.expect("GET", f"/api/v1/nodes/{created['asset_id']}", 200)
+        payload = json.dumps(response)
+        for marker in (UUID, address, pin, USERNAME, PASSWORD, '"credential"', '"secret_json"'):
+            assert marker not in payload, "Reader configuration visible in the authenticated viewer response"
+        bmc = response["node"]["bmc"]
+        if bmc and bmc["observation"]["quality"] == "fresh":
+            break
+        assert time.monotonic() < deadline, "The packaged hub did not collect a fresh Redfish observation"
+        time.sleep(0.25)
+    assert (bmc["power"]["value"], bmc["health"]["value"]) == ("on", "ok")
+    assert (bmc["observation"]["identity"], bmc["observation"]["provenance"]) == ("verified", "Redfish")
+    print(json.dumps({"power": "on", "health": "ok", "quality": "fresh"}))
+
+
 def main() -> None:
     hub = Hub()
     hub.sign_in()
@@ -207,6 +246,8 @@ def main() -> None:
         first(hub)
     elif sys.argv[1] == "pdu":
         pdu(hub)
+    elif sys.argv[1] == "redfish":
+        test_packaged_redfish_source(hub)
     else:
         restart(hub, sys.argv[2])
 

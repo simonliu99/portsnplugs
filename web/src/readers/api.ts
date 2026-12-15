@@ -12,8 +12,11 @@ const details: Record<string, string> = {
   asset_kind: 'Select an asset that matches this reader type.',
   asset_unavailable: 'The asset is no longer active.',
   auth_failed: 'The device refused access to its readings.',
+  bmc_host_in_use: 'This IP address already has a BMC reader.',
+  certificate_mismatch: 'The Redfish certificate differs from the saved fingerprint.',
+  certificate_unconfirmed: 'Verify and save the Redfish certificate fingerprint first.',
   clock_uncertain: 'The device reported an uncertain reading time.',
-  credential_missing: 'Set an SNMP community before enabling this reader.',
+  credential_missing: 'Enter the credentials required by this reader.',
   duplicate_label: 'Rename or retire the duplicate outlet labels, then enable the reader again.',
   identity_in_use: 'Another reader source is bound to this device identity.',
   identity_mismatch: 'The device did not report the expected identity.',
@@ -29,7 +32,7 @@ const details: Record<string, string> = {
   timeout: 'The device did not respond before the read timed out.',
   too_large: 'The device reply exceeded the reader limit.',
   unavailable: 'The device is unavailable. Check its address and port.',
-  unsupported: 'This device did not report either supported Sentry MIB.',
+  unsupported: 'This device did not report a supported configuration.',
 };
 
 const statuses: Record<number, string> = {
@@ -64,7 +67,7 @@ export async function readReaderSources(signal: AbortSignal): Promise<ReaderSour
 
 type ReaderMutation =
   | { action: 'create'; body: Schema['SourceCreate'] }
-  | { action: 'edit'; source: ReaderSource; body: ReaderSettings }
+  | { action: 'edit'; source: ReaderSource; body: Schema['SourceUpdate'] }
   | { action: 'enable'; source: ReaderSource; identity?: string }
   | { action: 'disable' | 'delete'; source: ReaderSource };
 
@@ -84,7 +87,7 @@ export async function discoverReader(source: ReaderSource, csrf: string): Promis
 export async function writeReader(mutation: ReaderMutation, csrf: string) {
   const headers = new Headers({ 'X-CSRF-Token': csrf });
   let method = 'POST';
-  let body: ReaderSettings | Schema['EnableRequest'] | undefined;
+  let body: Schema['SourceUpdate'] | Schema['EnableRequest'] | undefined;
   let path = mutation.action === 'create' ? readerPath : sourcePath(mutation.source);
   switch (mutation.action) {
     case 'create':

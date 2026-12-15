@@ -1,0 +1,13 @@
+# A synthetic Redfish peer on the shared internal readers network.
+services:
+  redfish:
+    image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
+    pull_policy: never
+    init: true
+    networks: [readers]
+    command: ["python", "-m", "hub.tests.sim.redfish"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8444), 2).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

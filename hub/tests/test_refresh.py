@@ -35,6 +35,40 @@ class Driver:
         await self.refresh.drain()
 
 
+def test_ups_identity_mismatch_during_clock_rollback(tmp_path: Path) -> None:
+    database = seeded(tmp_path)
+
+    class RollbackDriver(Driver):
+        async def read(self, source: Source) -> Reply:
+            if source.kind == "ups" and source.id in self.replies:
+                self.clock.advance(-120)
+            return await super().read(source)
+
+    driver = RollbackDriver(database)
+    with fixture_client(database, clock=driver.clock) as client:
+        login(client, provision(database))
+
+        async def exercise() -> None:
+            await driver.tick()
+            original = client.get("/api/v1/power").json()["ups"][0]
+            ups = next(source for source in driver.refresh.settings.sources if source.kind == "ups")
+            reply = await packaged_transport(ups)
+            driver.replies[ups.id] = reply.model_copy(update={"identity": "replacement-ups"})
+            await driver.tick(60)
+            current = client.get("/api/v1/power").json()["ups"][0]
+            state = current["observation"]
+            assert (state["failure"], state["quality"], state["identity"]) == ("clock_uncertain", "uncertain", "mismatch")
+            assert state["collected_at"] == original["observation"]["collected_at"]
+            assert current["charge"] == original["charge"]
+            with closing(connect(database)) as conn:
+                stored = conn.execute(
+                    "SELECT failure, time_uncertain, identity_mismatch FROM observations WHERE source_id = ?", (ups.id,),
+                ).fetchone()
+            assert tuple(stored) == ("clock_uncertain", 1, 1)
+
+        asyncio.run(exercise())
+
+
 def test_identity_mismatch_keeps_verified_reading(tmp_path: Path) -> None:
     database = seeded(tmp_path)
     driver = Driver(database)

@@ -15,13 +15,18 @@ import uvicorn
 from hub.app import create_app
 from hub.auth.store import create_account
 from hub.db import initialize
-from hub.demo import fixture_import, fixture_initialize
+from hub.demo import fixture_import, fixture_initialize, fixture_open
 from hub.live import LiveVolume, load_site
+from hub.readers import store
+from hub.readers.device import Found, Target
 from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
+from hub.readers.refresh import Refresh, live_plan
 from hub.readers.sentry import st4UnitProductSN
+from hub.tests.bmc import AUTHORIZATION
 from hub.tests.sentry import COLLIDING_SERIAL
 from hub.tests.sim.nut import NutSimulator
+from hub.tests.sim.redfish import Certificate, Peer
 from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
 from hub.tests.sim.snmp import Simulator, load_walk
 from hub.tests.support import CAPTURED, cli
@@ -39,7 +44,7 @@ class BrowserServer(uvicorn.Server):
             self.ready.set()
 
 
-async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
+async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: bool) -> None:
     database = run_dir / "inventory.db"
     site = Path("fixtures/generic/site.json") if profile == "live" else None
     if site is not None:
@@ -60,6 +65,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
     control = run_dir / "conditions.json"
     control.write_text('{"seconds": 1, "lost": []}')
     offset = 0
+    bmc_timeout = ups_timeout = ups_mismatch = False
 
     def conditions() -> dict[str, Any]:
         result: dict[str, Any] = json.loads(control.read_text())
@@ -72,15 +78,37 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
         return str(address) == "127.0.0.1"
 
     async def transport(source: Source) -> Reply:
+        if source.kind == "ups" and ups_timeout:
+            raise TimeoutError
         if source.id in conditions()["lost"]:
             raise OSError("Synthetic transport loss")
-        return await packaged_transport(source)
+        reply = await packaged_transport(source)
+        if source.kind == "ups" and ups_mismatch:
+            return reply.model_copy(update={"identity": "Synthetic replacement UPS"})
+        return reply
+
+    async def bmc_read(target: Target, identity: str | None) -> Found:
+        if bmc_timeout:
+            raise TimeoutError
+        return await store.READERS["bmc"](target, identity)
+
+    readers = {**store.READERS, "bmc": bmc_read}
+
+    async def tick() -> None:
+        if site is None:
+            refresh = Refresh(database, fixture_open(database, "dual"), clock=clock, transport=transport)
+        else:
+            live = LiveVolume(load_site(site))
+            refresh = Refresh(database, live, clock=clock, plan=live_plan(database, live, readers))
+        refresh.tick()
+        await refresh.drain()
 
     @asynccontextmanager
     async def running(listener: socket.socket, origin: str) -> AsyncIterator[None]:
         app = create_app(
             database=database, fixture="" if site else "dual", site=site, origin=origin, clock=clock,
             transport=transport, egress=loopback if site else production_policy,
+            schedule=not manual_bmc, readers=readers,
             static=Path(os.environ["PORTSNPLUGS_BROWSER_STATIC"]),
             # Stdout carries the harness protocol; the harness creates its accounts directly.
             announce=lambda _line: None,
@@ -109,11 +137,17 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
         if simulator is not None:
             await stack.enter_async_context(await simulator.serve("127.0.0.1", 0))
         pdu = None
+        bmc = None
+        other_leaf = None
         if site is not None:
             walk = load_walk(SNMP_FIXTURES / "sentry4.walk")
             walk[(*st4UnitProductSN, 3)] = COLLIDING_SERIAL
             pdu = Simulator(walk).start()
             stack.callback(pdu.close)
+            if manual_bmc:
+                bmc = Peer(Certificate.make(run_dir / "bmc-leaf"), authorization=AUTHORIZATION)
+                stack.callback(bmc.close)
+                other_leaf = Certificate.make(run_dir / "bmc-other-leaf")
         async with running(listener, origin):
             accounts = {}
             roles: list[tuple[str, Literal["viewer", "editor"]]] = [("viewer", "viewer")]
@@ -128,13 +162,31 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
                 "origin": origin, "control": str(control), "accounts": accounts,
                 "nutPort": simulator.port if simulator else None,
                 "snmpPort": pdu.port if pdu else None,
+                "bmcPort": bmc.port if bmc else None,
+                "bmcFingerprint": bmc.leaf.fingerprint if bmc else None,
                 "exportFile": str(export_file) if export_file else None,
             }), flush=True)
-            while (command := await asyncio.to_thread(sys.stdin.readline)) in {"mismatch\n", "restore-identity\n"}:
-                if simulator is None:
-                    raise ValueError("This browser case has no NUT simulator")
-                simulator.mode = "wrong-identity" if command == "mismatch\n" else "ok"
-                offset += 600
+            commands = {
+                "mismatch\n", "restore-identity\n", "poll\n", "bmc-mismatch\n",
+                "bmc-timeout\n", "bmc-uncertain\n", "ups-mismatch\n", "ups-timeout\n",
+            }
+            while (command := await asyncio.to_thread(sys.stdin.readline)) in commands:
+                if command in {"mismatch\n", "restore-identity\n"}:
+                    if simulator is None:
+                        raise ValueError("This browser case has no NUT simulator")
+                    simulator.mode = "wrong-identity" if command == "mismatch\n" else "ok"
+                    offset += 600
+                else:
+                    if not manual_bmc:
+                        raise ValueError("Manual poll requires the BMC browser fixture")
+                    if command == "bmc-mismatch\n":
+                        assert bmc is not None and other_leaf is not None
+                        bmc.leaf = other_leaf
+                    bmc_timeout = command in {"bmc-timeout\n", "bmc-uncertain\n"}
+                    ups_mismatch = command == "ups-mismatch\n"
+                    ups_timeout = command == "ups-timeout\n"
+                    offset += -120 if command == "bmc-uncertain\n" else 60
+                    await tick()
                 print("ready", flush=True)
 
         while command == "restart\n":
@@ -166,6 +218,8 @@ async def run(run_dir: Path, extra: list[str]) -> int:
 
 if __name__ == "__main__":
     if sys.argv[1] == "--serve":
-        asyncio.run(serve_case(Path(sys.argv[2]), sys.argv[3], "--web-export" in sys.argv[4:]))
+        asyncio.run(serve_case(
+            Path(sys.argv[2]), sys.argv[3], "--web-export" in sys.argv[4:], "--manual-bmc" in sys.argv[4:],
+        ))
     else:
         raise SystemExit(asyncio.run(run(Path(sys.argv[1]), sys.argv[2:])))

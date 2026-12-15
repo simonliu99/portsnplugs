@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from ipaddress import IPv6Address, ip_address
 from secrets import token_hex
 from types import MappingProxyType
 from typing import Annotated, Literal
@@ -18,14 +19,14 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError, model
 from hub.audit import write as audit
 from hub.inventory import write
 from hub.models import ID, Label
-from hub.readers import nut, sentry, snmp
+from hub.readers import bmc, nut, redfish, sentry, snmp
 from hub.readers.device import Found, Reader, Target
 from hub.readers.egress import Policy, TargetRefused, checked_target
 
-Adapter = Literal["nut", "snmp-sentry", "snmp-switch"]
-DeviceKind = Literal["switch", "pdu", "ups"]
-ADAPTER_KINDS: dict[str, DeviceKind] = {"nut": "ups", "snmp-sentry": "pdu", "snmp-switch": "switch"}
-READERS: dict[str, Reader] = {"nut": nut.read, "snmp-sentry": sentry.read}
+Adapter = Literal["nut", "snmp-sentry", "snmp-switch", "bmc"]
+DeviceKind = Literal["switch", "pdu", "ups", "node"]
+ADAPTER_KINDS: dict[str, DeviceKind] = {"nut": "ups", "snmp-sentry": "pdu", "snmp-switch": "switch", "bmc": "node"}
+READERS: dict[str, Reader] = {"nut": nut.read, "snmp-sentry": sentry.read, "bmc": bmc.read}
 SOURCE_LIMIT = 64
 PREFIX = "rs-"
 DeviceText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[\x20-\x7e]{1,64}$")]
@@ -34,7 +35,11 @@ Port = Annotated[int, Field(ge=1, le=65535)]
 Interval = Annotated[int, Field(ge=30, le=600)]
 Timeout = Annotated[int, Field(ge=1, le=60)]
 Freshness = Annotated[int, Field(ge=60, le=86400)]
-Options = nut.NutOptions | sentry.SentryOptions
+Options = nut.NutOptions | sentry.SentryOptions | bmc.BmcOptions
+_OPTIONS: dict[str, type[Options]] = {
+    "nut": nut.NutOptions, "snmp-sentry": sentry.SentryOptions,
+    "snmp-switch": sentry.SentryOptions, "bmc": bmc.BmcOptions,
+}
 Community = Annotated[str, StringConstraints(pattern=r'^[\x21\x23-\x5b\x5d-\x7e]{1,64}$')]
 _COLUMNS = """
     SELECT r.*, a.kind AS asset_kind, a.retired_at, b.id AS binding_id, b.object_id, b.generation,
@@ -57,8 +62,18 @@ class Credential(write.EditInput):
 
 
 def options_check(adapter: str, options: Options) -> None:
-    if (adapter == "nut") != isinstance(options, nut.NutOptions):
+    if not isinstance(options, _OPTIONS[adapter]):
         raise ValueError("Options do not match the reader adapter")
+
+
+ReaderCredential = Credential | bmc.BmcCredential
+
+
+def credential_check(adapter: str, credential: ReaderCredential | None) -> None:
+    if adapter not in {"snmp-sentry", "bmc"}:
+        raise ValueError("NUT does not use a credential")
+    if credential is not None and ((adapter == "bmc") != isinstance(credential, bmc.BmcCredential)):
+        raise ValueError("Credential does not match the reader adapter")
 
 
 class SourceSettings(write.EditInput):
@@ -77,18 +92,18 @@ class SourceSettings(write.EditInput):
 
 
 class SourceCreate(SourceSettings):
-    adapter: Literal["nut", "snmp-sentry"]
+    adapter: Literal["nut", "snmp-sentry", "bmc"]
     name: Label | None = None
     asset_id: ID | None = None
-    credential: Credential | None = Field(default=None, repr=False)
+    credential: ReaderCredential | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def one_asset(self) -> "SourceCreate":
         if (self.name is None) == (self.asset_id is None):
             raise ValueError("Supply exactly one of name and asset_id")
         options_check(self.adapter, self.options)
-        if self.adapter == "nut" and self.credential is not None:
-            raise ValueError("NUT does not use a credential")
+        if self.credential is not None:
+            credential_check(self.adapter, self.credential)
         return self
 
 
@@ -99,7 +114,7 @@ class SourceUpdate(write.EditInput):
     interval_seconds: Interval | None = None
     timeout_seconds: Timeout | None = None
     freshness_seconds: Freshness | None = None
-    credential: Credential | None = Field(default=None, repr=False)
+    credential: ReaderCredential | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def some_change(self) -> "SourceUpdate":
@@ -124,6 +139,7 @@ class ReaderSourceView(BaseModel):
     enabled: bool
     restore_inhibited: bool
     credential_set: bool
+    redfish_credential_set: bool
 
 
 @dataclass(frozen=True)
@@ -186,8 +202,7 @@ def scheduled(conn: sqlite3.Connection) -> list[tuple[str, int, int]]:
 
 
 def options_of(row: sqlite3.Row) -> Options:
-    model = nut.NutOptions if row["adapter"] == "nut" else sentry.SentryOptions
-    return model.model_validate_json(row["options_json"])
+    return _OPTIONS[row["adapter"]].model_validate_json(row["options_json"])
 
 
 def source_row(conn: sqlite3.Connection, source_id: str) -> sqlite3.Row:
@@ -202,12 +217,16 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool =
     if row is None or (not for_probe and not eligible(row)):
         return None
     community = None
+    credentials = None
     component_ids: dict[str, str] = {}
-    if row["adapter"] == "snmp-sentry":
+    if row["adapter"] in {"snmp-sentry", "bmc"}:
         secret = conn.execute("SELECT secret_json FROM reader_credentials WHERE source_id = ?", (source_id,)).fetchone()
         if secret is not None:
-            community = Credential.model_validate_json(secret["secret_json"]).community
-        if not for_probe:
+            if row["adapter"] == "bmc":
+                credentials = bmc.BmcCredential.model_validate_json(secret["secret_json"])
+            else:
+                community = Credential.model_validate_json(secret["secret_json"]).community
+        if row["adapter"] == "snmp-sentry" and not for_probe:
             component_ids = {
                 part["device_key"]: part["id"] for part in conn.execute(
                     """
@@ -218,7 +237,8 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool =
                 )
             }
     return Dispatch(
-        row["id"], row["asset_id"], row["adapter"], Target(row["host"], row["port"], options_of(row), community),
+        row["id"], row["asset_id"], row["adapter"],
+        Target(row["host"], row["port"], options_of(row), community, credentials),
         row["object_id"], row["generation"], row["timeout_seconds"], row["interval_seconds"],
         MappingProxyType(component_ids),
     )
@@ -237,11 +257,23 @@ def advance(conn: sqlite3.Connection, source_id: str, *, enable: bool) -> int | 
     return int(row[0]) if row is not None else None
 
 
-def checked_host(host: str, policy: Policy) -> str:
+def checked_host(host: str, policy: Policy, *, adapter: str | None = None) -> str:
     try:
-        return checked_target(host, policy)
+        canonical = checked_target(host, policy)
     except TargetRefused:
         raise write.MutationError("target_refused") from None
+    if adapter == "bmc":
+        address = ip_address(canonical)
+        if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+    return canonical
+
+
+def require_bmc_host(conn: sqlite3.Connection, host: str, source_id: str = "") -> None:
+    if conn.execute(
+        "SELECT 1 FROM reader_sources WHERE adapter = 'bmc' AND host = ? AND id <> ?", (host, source_id),
+    ).fetchone() is not None:
+        raise write.Conflict("bmc_host_in_use")
 
 
 def require_asset(context: Context, asset_id: str, adapter: str) -> None:
@@ -264,6 +296,7 @@ def views(conn: sqlite3.Connection) -> list[ReaderSourceView]:
             interval_seconds=row["interval_seconds"], timeout_seconds=row["timeout_seconds"],
             freshness_seconds=row["freshness_seconds"], revision=row["revision"], enabled=eligible(row),
             restore_inhibited=bool(row["restore_inhibited"]), credential_set=bool(row["credential_set"]),
+            redfish_credential_set=row["adapter"] == "bmc" and bool(row["credential_set"]),
         )
         for row in conn.execute(_VIEW + " ORDER BY r.id")
     ]
@@ -279,7 +312,7 @@ def bound_sources(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def write_credential(conn: sqlite3.Connection, source_id: str, credential: Credential | None) -> None:
+def write_credential(conn: sqlite3.Connection, source_id: str, credential: ReaderCredential | None) -> None:
     if credential is None:
         conn.execute("DELETE FROM reader_credentials WHERE source_id = ?", (source_id,))
     else:
@@ -294,9 +327,11 @@ def write_credential(conn: sqlite3.Connection, source_id: str, credential: Crede
 
 def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
     conn = context.conn
-    host = checked_host(draft.host, context.policy)
+    host = checked_host(draft.host, context.policy, adapter=draft.adapter)
     if conn.execute("SELECT count(*) FROM reader_sources").fetchone()[0] >= SOURCE_LIMIT:
         raise write.Conflict("source_limit")
+    if draft.adapter == "bmc":
+        require_bmc_host(conn, host)
     if draft.name is not None:
         edit = write.Edit(conn, context.actor, context.now, context.site["revision"] + 1)
         asset_id = write.create_asset(edit, write.AssetDraft(kind=ADAPTER_KINDS[draft.adapter], name=draft.name))
@@ -307,7 +342,8 @@ def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
         if conn.execute("SELECT 1 FROM reader_sources WHERE asset_id = ?", (asset_id,)).fetchone() is not None:
             raise write.Conflict("asset_has_source")
     source_id = PREFIX + token_hex(6)
-    port = snmp.PORT if draft.adapter == "snmp-sentry" and "port" not in draft.model_fields_set else draft.port
+    defaults = {"snmp-sentry": snmp.PORT, "bmc": redfish.PORT}
+    port = draft.port if "port" in draft.model_fields_set else defaults.get(draft.adapter, draft.port)
     conn.execute(
         """
         INSERT INTO reader_sources (
@@ -338,16 +374,23 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
         "freshness_seconds": row["freshness_seconds"],
     }
     credential_changed = "credential" in draft.model_fields_set
-    if credential_changed and row["adapter"] != "snmp-sentry":
-        raise write.MutationError("NUT does not use a credential")
+    if credential_changed:
+        try:
+            credential_check(row["adapter"], draft.credential)
+        except ValueError as exc:
+            raise write.MutationError(str(exc)) from None
     changes = {name: getattr(draft, name) for name in draft.model_fields_set - {"credential"}}
     try:
         settings = SourceSettings.model_validate({**current, **changes}, strict=False)
     except ValidationError:
         raise write.MutationError("Freshness must cover at least two intervals") from None
-    if (row["adapter"] == "nut") != isinstance(settings.options, nut.NutOptions):
-        raise write.MutationError("Options do not match the reader adapter")
-    host = checked_host(settings.host, context.policy)
+    try:
+        options_check(row["adapter"], settings.options)
+    except ValueError as exc:
+        raise write.MutationError(str(exc)) from None
+    host = checked_host(settings.host, context.policy, adapter=row["adapter"])
+    if row["adapter"] == "bmc":
+        require_bmc_host(conn, host, source_id)
     changed = tuple(sorted(name for name, value in changes.items() if current[name] != value))
     conn.execute(
         """
@@ -416,6 +459,13 @@ def load_probe(
     assert dispatch is not None
     if dispatch.adapter == "snmp-sentry" and dispatch.target.community is None:
         raise write.Conflict("credential_missing")
+    if dispatch.adapter == "bmc" and enable:
+        options = dispatch.target.options
+        assert isinstance(options, bmc.BmcOptions)
+        if options.redfish_sha256 is None:
+            raise write.Conflict("certificate_unconfirmed")
+        if dispatch.target.credentials is None:
+            raise write.Conflict("credential_missing")
     required = row["object_id"]
     if enable:
         bound = row["object_id"]

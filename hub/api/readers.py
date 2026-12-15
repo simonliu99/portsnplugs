@@ -17,7 +17,7 @@ from hub.auth.store import Session
 from hub.db import connect, transaction
 from hub.demo import FixtureUnavailable
 from hub.inventory import write
-from hub.readers import store
+from hub.readers import bmc, store
 from hub.readers.device import Found, Reader, failure_code
 from hub.readers.egress import Policy
 
@@ -41,6 +41,7 @@ class DiscoverResult(BaseModel):
     provenance: str
     bound_identity: str | None
     revision: int
+    presented_certificate_sha256: str | None = None
 
 
 class EnableRequest(write.EditInput):
@@ -161,27 +162,30 @@ def reader_router(
         finally:
             in_flight.discard(source_id)
 
-    async def read_device(probe: store.Probe, identity: str | None) -> Found:
+    async def read_device(probe: store.Probe, identity: str | None, *, discover: bool = False) -> Found:
         try:
             async with asyncio.timeout(probe.timeout_seconds):
+                if discover and probe.adapter == "bmc":
+                    return await bmc.discover(probe.target, probe.identity)
                 return await readers[probe.adapter](probe.target, identity)
         except Exception as exc:
             code = failure_code(exc)
-            raise HTTPException(409 if code == "identity_mismatch" else 502, code) from None
+            conflict = code in {"identity_mismatch", "certificate_mismatch"}
+            raise HTTPException(409 if conflict else 502, code) from None
 
     @router.post("/{source_id}/discover")
     async def discover_source(request: Request, source_id: SourceID) -> DiscoverResult:
         try:
             probe = await run_in_threadpool(check, request, source_id, None, enable=False)
             async with claimed(source_id):
-                found = await read_device(probe, None)
+                found = await read_device(probe, None, discover=True)
         except HTTPException as exc:
             logger.info("Reader source %s discover: %s", source_id, exc.status_code)
             raise
         logger.info("Reader source %s discover: ok", source_id)
         return DiscoverResult(
             identities=list(found.identities), provenance=found.provenance, bound_identity=probe.identity,
-            revision=probe.revision,
+            revision=probe.revision, presented_certificate_sha256=found.presented_certificate_sha256,
         )
 
     @router.post("/{source_id}/enable")
