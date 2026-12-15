@@ -7,8 +7,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException
 
 from hub.api.audit import audit_router
 from hub.api.inventory import inventory_router
@@ -19,6 +19,7 @@ from hub.audit.write import host_actor
 from hub.auth.http import AuthHTTP, canonical_origin
 from hub.auth.setup import Announce, Setup, print_line, setup_router
 from hub.auth.store import Store
+from hub.browser_http import BrowserAssets, BrowserSecurityHeaders, Shell, document_error, server_error
 from hub.db import connect, open_site, transaction
 from hub.demo import FixtureVolume, fixture_open
 from hub.live import LiveVolume, ReadSource, load_site, reconcile
@@ -147,6 +148,8 @@ def create_app(
     app.state.setup = setup
     app.state.readiness = readiness
     app.middleware("http")(auth.guard)
+    app.add_middleware(BrowserSecurityHeaders)
+    app.add_exception_handler(Exception, server_error)
     app.include_router(auth.router())
     app.include_router(setup_router(auth, setup))
 
@@ -176,15 +179,14 @@ def create_app(
         )
 
     if (static / "index.html").is_file():
-        app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+        shell = Shell(static / "index.html")
+        app.mount("/assets", BrowserAssets(static), name="assets")
+        app.add_exception_handler(HTTPException, document_error)
 
-        def page() -> FileResponse:
-            return FileResponse(static / "index.html")
-
-        def node_page(node_id: str) -> FileResponse:
-            return page()
+        def node_page(request: Request, node_id: str) -> Response:
+            return shell.respond(request)
 
         for route in ("/", "/networking", "/power", "/nodes", "/sources", "/audit", "/settings"):
-            app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
+            app.add_api_route(route, shell.respond, methods=["GET"], include_in_schema=False)
         app.add_api_route("/nodes/{node_id}", node_page, methods=["GET"], include_in_schema=False)
     return app
