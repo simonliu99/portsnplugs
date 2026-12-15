@@ -52,7 +52,8 @@ case "$focus" in
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-settings|browser-focus|browser-narrow|browser-readers)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
-    container-start|container-setup) steps=(checkout web-deps image browser-install container) ;;
+    container-start|container-setup|container-browser-http|container-browser-upgrade)
+        steps=(checkout web-deps image browser-install container) ;;
     deploy) steps=(checkout web-deps image browser-install deploy) ;;
     container-tls|container-address|container-mode|container-readiness) steps=(checkout image container) ;;
     profile-demo) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
