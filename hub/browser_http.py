@@ -25,7 +25,7 @@ _SECURITY_HEADERS = {
 }
 _SECURITY_HEADERS['Content-Security-Policy'] = '; '.join(
     item for item in _SECURITY_HEADERS['Content-Security-Policy'].split('; ')
-    if not item.startswith('style-src ')
+    if not item.startswith('style-src-elem ')
 )
 _HASHED_ASSET = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[^/.]+")
 _ENTITY_TAG = re.compile(r'(?:^|,)[ \t]*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")[ \t]*(?=,|$)')
