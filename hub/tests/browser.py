@@ -109,11 +109,14 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
         if simulator is not None:
             await stack.enter_async_context(await simulator.serve("127.0.0.1", 0))
         pdu = None
+        switch = None
         if site is not None:
             walk = load_walk(SNMP_FIXTURES / "sentry4.walk")
             walk[(*st4UnitProductSN, 3)] = COLLIDING_SERIAL
             pdu = Simulator(walk).start()
             stack.callback(pdu.close)
+            switch = Simulator(load_walk(SNMP_FIXTURES / "switch.walk")).start()
+            stack.callback(switch.close)
         async with running(listener, origin):
             accounts = {}
             roles: list[tuple[str, Literal["viewer", "editor"]]] = [("viewer", "viewer")]
@@ -128,6 +131,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
                 "origin": origin, "control": str(control), "accounts": accounts,
                 "nutPort": simulator.port if simulator else None,
                 "snmpPort": pdu.port if pdu else None,
+                "switchPort": switch.port if switch else None,
                 "exportFile": str(export_file) if export_file else None,
             }), flush=True)
             while (command := await asyncio.to_thread(sys.stdin.readline)) in {"mismatch\n", "restore-identity\n"}:

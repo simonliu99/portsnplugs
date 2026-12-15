@@ -1232,7 +1232,7 @@ export interface components {
              * Adapter
              * @enum {string}
              */
-            adapter: "nut" | "snmp-sentry";
+            adapter: "nut" | "snmp-sentry" | "snmp-switch";
             /** Name */
             name?: string | null;
             /** Asset Id */

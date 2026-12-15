@@ -10,6 +10,7 @@ type FixtureInfo = {
   control: string;
   nutPort: number | null;
   snmpPort: number | null;
+  switchPort: number | null;
   accounts: { viewer: Credentials; editor?: Credentials; otherEditor?: Credentials };
   exportFile: string | null;
 };
