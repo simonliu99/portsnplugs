@@ -101,7 +101,12 @@ def test_site_description_upgrades_existing_volume(tmp_path: Path) -> None:
             assert tuple(conn.execute("SELECT id, profile, inventory_populated, seed_sha256 FROM site").fetchone()) == (
                 original[1], original[3], original[5], original[6],
             )
-        assert snapshot(database, *tables) == before
+            assert conn.execute("SELECT count(*) FROM components WHERE device_key IS NOT NULL").fetchone()[0] == 0
+            components = [tuple(row) for row in conn.execute(
+                "SELECT asset_id, id, kind, label, bank_id, retired_at FROM components ORDER BY rowid"
+            )]
+        after = snapshot(database, *tables)
+        assert {**after, "components": components} == before
 
 
 def import_fixture() -> bytes:
