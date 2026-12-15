@@ -321,6 +321,7 @@ for phase in "${steps[@]}"; do
                 redfish-read) tests=(hub/tests/test_redfish_reader.py::test_redfish_identity_and_system_shape
                                      hub/tests/test_bmc_reader.py::test_redfish_required_identity_missing_on_enable
                                      hub/tests/test_bmc_reader.py::test_redfish_identity_mismatch_retains_marked_sample
+                                     hub/tests/test_bmc_reader.py::test_redfish_late_reply_keeps_the_prior_sample
                                      hub/tests/test_bmc_reader.py::test_redfish_certificate_mismatch_retains_marked_sample
                                      hub/tests/test_bmc_reader.py::test_redfish_certificate_mismatch_survives_clock_rollback
                                      hub/tests/test_refresh.py::test_ups_identity_mismatch_during_clock_rollback) ;;
