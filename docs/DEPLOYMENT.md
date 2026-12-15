@@ -125,6 +125,10 @@ On first start the hub generates a self-signed server certificate and key in `/d
 
 Accept the exception in each browser for this site only. Do not import the generated certificate into a browser or system trust store as a certificate authority. For a page browsers open without an exception, use a certificate issued for the name or address the browser uses.
 
+The hub leaves HTTP Strict Transport Security (HSTS) off so browsers can use the per-site exception for the generated certificate. Its browser policy restricts scripts, network requests, images, and fonts to the hub's own origin and prevents other pages from framing the dashboard.
+
+Browsers revalidate the dashboard HTML on navigation. Bundled assets with content hashes can stay cached across upgrades, and the new HTML points to new filenames when the asset content changes. An unknown page displays a 404 with a link back to the dashboard. API, sign-in, and asset errors retain their existing response formats.
+
 To regenerate the pair, remove `/data/tls` and restart. To use a certificate issued for the access name, place `cert.pem` and `key.pem` in `/data/tls`, or set the two absolute host file paths and enable the serving override. It mounts the files read-only at `/data/tls/cert.pem` and `/data/tls/key.pem`. UID 10001 must be able to read both files. When `/data/tls` exists, the hub uses that pair and refuses to start if it cannot load it.
 
 ```sh

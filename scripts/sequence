@@ -36,7 +36,7 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-action|audit-links|recovery-hub|auth-known-browser-restore|auth-attempt-migration|backup-plain|backup-credentials|backup-schema|backup-rotation|backup-lock|backup-sync|restore-occupancy|recovery-reset|restore-schema|restore-wal|restore-volume-lock|restore-backup-lock|restore-plain)
         steps=(checkout python-env python-deps hub-tests) ;;
-    inventory-export|site-settings|site-import|readiness-hub) steps=(checkout python-env python-deps hub-tests) ;;
+    inventory-export|site-settings|site-import|readiness-hub|browser-http-hub) steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
         steps=(checkout python-env python-deps hub-tests) ;;
     setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
@@ -52,7 +52,8 @@ case "$focus" in
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
-    container-start|container-setup) steps=(checkout web-deps image browser-install container) ;;
+    container-start|container-setup|container-browser-http|container-browser-upgrade)
+        steps=(checkout web-deps image browser-install container) ;;
     deploy) steps=(checkout web-deps image browser-install deploy) ;;
     container-tls|container-address|container-mode|container-readiness) steps=(checkout image container) ;;
     profile-demo) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
@@ -202,6 +203,7 @@ for phase in "${steps[@]}"; do
                 site-settings) tests=(hub/tests/test_site_settings.py) ;;
                 site-import) tests=(hub/tests/test_site_import.py) ;;
                 readiness-hub) tests=(hub/tests/test_readiness.py) ;;
+                browser-http-hub) tests=(hub/tests/test_browser_http.py) ;;
                 origin-any) tests=(hub/tests/test_auth.py::test_unset_origin_accepts_any_host_and_requires_matching_origin) ;;
                 origin-exact) tests=(hub/tests/test_auth.py::test_set_origin_refuses_other_hosts) ;;
                 origin-mutation) tests=(hub/tests/test_auth.py::test_unset_origin_mutation_binds_to_connected_origin) ;;
