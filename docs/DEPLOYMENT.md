@@ -27,6 +27,8 @@ hub_compose up -d --wait
 
 The hub publishes port 8443 on every host interface. On first start it creates the database and a self-signed certificate in the data volume.
 
+Docker marks the hub unhealthy when its HTTPS readiness check keeps failing. If the hub process is running, review its logs with the `hub_compose` helper and check whether it can read the data volume and whether the reader scheduler is still running. The Compose restart policy acts on process exit. After resolving any storage problem, restart the hub. A stalled volume read can keep the hub process alive during shutdown. Docker may send its final kill signal after the stop grace period.
+
 ## Open the page
 
 Open `https://<host>:8443`, where `<host>` is the name or address of the machine running the container. The browser warns that it does not trust the generated certificate. Accept a certificate exception for this site in the browser. Do not install the generated certificate as a trusted certificate authority. For a page that opens without an exception, use a certificate issued for the access name, as described in [Certificate](#certificate). The inventory is empty under the site name `Site`, and the page header reads `Site · Revision 0`. Until the first account exists, the page shows Setup instead of sign-in.

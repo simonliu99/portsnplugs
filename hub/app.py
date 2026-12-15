@@ -28,6 +28,7 @@ from hub.readers.device import Reader
 from hub.readers.egress import Policy, production_policy
 from hub.readers.fixture import Transport, packaged_settings, packaged_transport
 from hub.readers.refresh import Clock, Refresh, live_plan
+from hub.readiness import Readiness
 
 STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
 
@@ -100,6 +101,7 @@ def create_app(
     store = Store(database, clock, verify_volume)
     auth = AuthHTTP(store, browser_origin)
     setup = Setup(store, announce=announce)
+    readiness = Readiness(database, verify_volume, schedule=schedule)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -127,9 +129,11 @@ def create_app(
         store.prepare()
         setup.arm()
         task = asyncio.create_task(refresh.run()) if schedule else None
+        readiness.start(task)
         try:
             yield
         finally:
+            readiness.stop()
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -141,6 +145,7 @@ def create_app(
         max_body_size=16_384,
     )
     app.state.setup = setup
+    app.state.readiness = readiness
     app.middleware("http")(auth.guard)
     app.include_router(auth.router())
     app.include_router(setup_router(auth, setup))
@@ -162,8 +167,13 @@ def create_app(
         )
 
     @app.get("/readyz", include_in_schema=False)
-    def ready() -> dict[str, str]:
-        return {"status": "ready"}
+    async def ready() -> JSONResponse:
+        available = await readiness.check()
+        return JSONResponse(
+            {"status": "ready" if available else "unavailable"},
+            status_code=200 if available else 503,
+            headers={"Cache-Control": "no-store"},
+        )
 
     if (static / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")

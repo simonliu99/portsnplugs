@@ -35,10 +35,13 @@ def data_volume_lock(directory: Path, *, restore: bool = False) -> Iterator[int]
         yield descriptor
 
 
-def connect(database: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
-    uri = database.resolve().as_uri() + "?mode=rw"
+def connect(
+    database: Path, *, check_same_thread: bool = True, read_only: bool = False, timeout: float = 3,
+) -> sqlite3.Connection:
+    mode = "ro" if read_only else "rw"
+    uri = database.resolve().as_uri() + f"?mode={mode}"
     conn = sqlite3.connect(
-        uri, uri=True, isolation_level=None, timeout=3, check_same_thread=check_same_thread,
+        uri, uri=True, isolation_level=None, timeout=timeout, check_same_thread=check_same_thread,
     )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
