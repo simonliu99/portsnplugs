@@ -47,11 +47,7 @@ class BrowserSecurityHeaders:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                headers = MutableHeaders(scope=message)
-                _set_security_headers(headers)
-                cookies = headers.getlist("set-cookie")
-                if len(cookies) > 1:
-                    headers["set-cookie"] = cookies[0]
+                _set_security_headers(MutableHeaders(scope=message))
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

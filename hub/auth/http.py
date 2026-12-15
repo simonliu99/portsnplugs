@@ -156,8 +156,6 @@ class AuthHTTP:
         if request.method not in _SAFE_METHODS and request.headers.get("origin") != origin.url:
             return JSONResponse({"detail": "Invalid Origin"}, 403)
         response = await call_next(request)
-        if request.url.path.startswith(("/api/v1/", "/auth/")):
-            response.headers["Cache-Control"] = "no-store"
         return response
 
     def session_token(self, request: Request) -> str | None:
