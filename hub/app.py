@@ -19,7 +19,13 @@ from hub.audit.write import host_actor
 from hub.auth.http import AuthHTTP, canonical_origin
 from hub.auth.setup import Announce, Setup, print_line, setup_router
 from hub.auth.store import Store
-from hub.browser_http import BrowserAssets, BrowserSecurityHeaders, Shell, document_error, server_error
+from hub.browser_http import (
+    BrowserAssets,
+    BrowserSecurityHeaders,
+    Shell,
+    document_error,
+    server_error,
+)
 from hub.db import connect, open_site, transaction
 from hub.demo import FixtureVolume, fixture_open
 from hub.live import LiveVolume, ReadSource, load_site, reconcile
@@ -181,7 +187,7 @@ def create_app(
     if (static / "index.html").is_file():
         shell = Shell(static / "index.html")
         app.mount("/assets", BrowserAssets(static), name="assets")
-        app.add_exception_handler(HTTPException, document_error)
+        app.exception_handler(HTTPException)(document_error)
 
         def node_page(request: Request, node_id: str) -> Response:
             return shell.respond(request)

@@ -140,6 +140,7 @@ def _accepts_html(value: str) -> bool:
 
 
 async def document_error(request: Request, error: HTTPException) -> Response:
+    response: Response
     if (
         error.status_code != 404 or request.method not in {"GET", "HEAD"}
         or request.scope.get("route") is not None
