@@ -19,6 +19,8 @@ from hub.demo import fixture_import, fixture_initialize
 from hub.live import LiveVolume, load_site
 from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
+from hub.readers.sentry import st4UnitProductSN
+from hub.tests.sentry import COLLIDING_SERIAL
 from hub.tests.sim.nut import NutSimulator
 from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
 from hub.tests.sim.snmp import Simulator, load_walk
@@ -106,8 +108,11 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool) -> None:
         simulator = NutSimulator() if site else None
         if simulator is not None:
             await stack.enter_async_context(await simulator.serve("127.0.0.1", 0))
-        pdu = Simulator(load_walk(SNMP_FIXTURES / "sentry4.walk")).start() if site else None
-        if pdu is not None:
+        pdu = None
+        if site is not None:
+            walk = load_walk(SNMP_FIXTURES / "sentry4.walk")
+            walk[(*st4UnitProductSN, 3)] = COLLIDING_SERIAL
+            pdu = Simulator(walk).start()
             stack.callback(pdu.close)
         async with running(listener, origin):
             accounts = {}

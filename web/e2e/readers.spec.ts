@@ -235,6 +235,11 @@ test.describe('live Sentry reader configuration', () => {
     const identities = confirmation.getByLabel('Device identity');
     await expect(identities).toHaveValue('');
     await expect(identities.getByRole('option', { name: 'SYNTH-S4-0001' })).toBeAttached();
+    const options = await identities.getByRole('option').evaluateAll((items) =>
+      items.map((item) => [item.textContent, (item as HTMLOptionElement).value]),
+    );
+    expect(JSON.stringify(options), 'The identity selector must omit serials containing the community')
+      .not.toContain(community);
     await identities.selectOption('SYNTH-S4-0002');
     await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(row).toContainText('SYNTH-S4-0002');

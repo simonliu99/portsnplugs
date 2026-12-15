@@ -30,8 +30,8 @@ from hub.models import utc_now
 from hub.readers.fixture import FIXTURES, Reply, Source, demo_seed, packaged_transport
 from hub.readers.refresh import Refresh
 from hub.tests.compat import materialize, provenance, provision_v2
-from hub.tests.readers import SITE_ID, ReaderCase, Simulators, change, create, enable, reader_site
-from hub.tests.sentry import add_pdu, poll
+from hub.tests.readers import SITE_ID, ReaderCase, Simulators, change, create, enable, query, reader_site
+from hub.tests.sentry import add_pdu, community_echo_walk, poll
 from hub.tests.sim.snmp import COMMUNITY, Simulator, load_walk
 from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
 from hub.tests.support import (
@@ -602,6 +602,22 @@ def test_restored_reader_sources_need_enable(tmp_path: Path, staged_files: None,
     assert dispatch is not None and dispatch.generation == 2
     asyncio.run(ticks(restored, 1))
     assert simulator.peer_count() == 4
+
+
+def test_staged_backup_omits_outlet_id_containing_community(
+    readers: ReaderCase, staged_files: None, snmp_server: Callable[..., Simulator], tmp_path: Path,
+) -> None:
+    sim = snmp_server(community_echo_walk())
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+    artifact = recovery.backup(
+        readers.database, directory(tmp_path, "staging"), RECIPIENT, SITE_ID, f"live:{SITE_ID}",
+    )
+    rows = query(artifact, "SELECT device_key, label FROM components WHERE kind = 'outlet'")
+    assert ("AA1", "AA1") in [tuple(row) for row in rows]
+    assert COMMUNITY.encode("ascii") not in artifact.read_bytes(), "Staged backup contains the community"
 
 
 def test_restore_requires_a_new_snmp_community(

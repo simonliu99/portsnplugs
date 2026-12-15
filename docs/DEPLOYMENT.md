@@ -92,7 +92,7 @@ Saving a change to the source or changing the UPS asset's management address dis
 
 ### Server Technology PDUs
 
-1. On the PDU, configure an SNMP v2c community whose effective permissions allow reads and deny writes. Restrict it to the hub's IP address. Use the site's approved authorization check to verify that a write attempt with this community is refused before commissioning. The community travels in clear text under SNMP v2c.
+1. On the PDU, configure an SNMP v2c community whose effective permissions allow reads and deny writes. Choose a read-only community that does not occur in the PDU's serial number or outlet IDs. Restrict it to the hub's IP address. Use the site's approved authorization check to verify that a write attempt with this community is refused before commissioning. The community travels in clear text under SNMP v2c.
 2. Read the unit's serial number from its label or management page. If the address serves multiple units, record each serial separately.
 3. In **Sources**, select **Add reader source**, then **Server Technology PDU over SNMP**. Enter the device IP address, port (161 by default), and the read-only community. Name a new PDU or select an existing PDU from inventory. Save the source. Add one source per unit when an address serves multiple units.
 4. Select **Enable**. Compare the reported serial with the one on the unit, then select it and confirm. The hub checks the serial and adds its outlets. The confirmation and the Sources page identify the answering MIB. The hub tries **Sentry4-MIB** first and reads **Sentry3-MIB** when the Sentry4 serial table is empty.
