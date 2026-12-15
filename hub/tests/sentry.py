@@ -7,8 +7,21 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from hub.readers.sentry import st4OutletID, st4OutletState, st4UnitProductSN
 from hub.tests.readers import READERS, ReaderCase
-from hub.tests.sim.snmp import COMMUNITY, Simulator, Walk
+from hub.tests.sim.snmp import COMMUNITY, FIXTURES, Simulator, Walk, load_walk
+
+COLLIDING_SERIAL = f"UNIT-{COMMUNITY}-SERIAL"
+
+
+def community_echo_walk() -> Walk:
+    walk = load_walk(FIXTURES / "sentry-both.walk")
+    walk[(*st4UnitProductSN, 2)] = COLLIDING_SERIAL
+    walk[(*st4OutletID, 1, 1, 2)] = f"{COMMUNITY}-OUTLET"
+    walk[(*st4OutletID, 1, 1, 3)] = f"OUTLET-{COMMUNITY}"
+    walk[(*st4OutletState, 1, 1, 2)] = 1
+    walk[(*st4OutletState, 1, 1, 3)] = 1
+    return walk
 
 
 @pytest.fixture(scope="module")

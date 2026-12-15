@@ -15,7 +15,7 @@ from hub.audit import write as audit
 from hub.db import connect, transaction
 from hub.inventory.seed import export_seed
 from hub.live import LiveVolume, load_site
-from hub.readers.sentry import st4OutletID, st4OutletState
+from hub.readers.sentry import st4OutletID, st4OutletState, st4UnitProductSN
 from hub.tests.readers import (
     READERS,
     ReaderCase,
@@ -25,10 +25,10 @@ from hub.tests.readers import (
     enable,
     query,
 )
-from hub.tests.sentry import add_pdu, outlets, poll
+from hub.tests.sentry import COLLIDING_SERIAL, add_pdu, community_echo_walk, outlets, poll
 from hub.tests.sim.nut import DEFAULT_SERIAL
+from hub.tests.sim.snmp import COMMUNITY, Simulator, load_walk
 from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
-from hub.tests.sim.snmp import Simulator, load_walk
 from hub.tests.support import (
     INVENTORY,
     fixture_client,
@@ -386,6 +386,103 @@ def test_credential_never_leaves_the_store(
         assert all((method, route.replace("{source_id}", created["id"])) in seen for method, route in ROUTES)
     assert all(canary not in str(tuple(event)) for event in query(readers.database, "SELECT * FROM audit_events"))
     assert canary not in caplog.text
+
+
+@pytest.mark.parametrize("community", [COMMUNITY, "a"], ids=["sentinel", "single-byte"])
+def test_discovery_omits_serial_containing_community(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], community: str,
+) -> None:
+    walk = community_echo_walk()
+    walk[(*st4UnitProductSN, 2)] = f"UNIT-{community}-SERIAL"
+    walk[(*st4UnitProductSN, 3)] = f"UNIT-{community.swapcase()}-SERIAL"
+    sim = snmp_server(walk, community=community)
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        response = client.post(f"{READERS}/{source['id']}/discover", headers=security)
+        assert response.status_code == 200
+        assert COMMUNITY not in response.text, "Discovery returned the community in a serial"
+        identities = response.json()["identities"]
+        assert "SYNTH-DUAL-S4" in identities
+        assert walk[(*st4UnitProductSN, 3)] in identities
+        assert all(community not in identity for identity in identities), "Discovery accepted a colliding serial"
+
+
+@pytest.mark.parametrize("boundary", ["response", "stored"])
+def test_enable_refuses_serial_containing_community(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], boundary: str,
+) -> None:
+    sim = snmp_server(community_echo_walk())
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        response = client.post(
+            f"{READERS}/{source['id']}/enable", headers={**security, "If-Match": '"reader-1"'},
+            json={"identity": COLLIDING_SERIAL},
+        )
+        if boundary == "response":
+            assert COMMUNITY not in response.text, "Enable returned the community as the bound serial"
+        else:
+            bindings = query(readers.database, "SELECT object_id FROM source_bindings")
+            assert all(COMMUNITY not in row["object_id"] for row in bindings), "Stored binding contains the community"
+            assert not bindings
+        assert (response.status_code, response.json()) == (409, {"detail": "identity_mismatch"})
+        enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+        (bound,) = query(readers.database, "SELECT object_id FROM source_bindings")
+        assert bound["object_id"] == "SYNTH-DUAL-S4"
+
+
+@pytest.mark.parametrize("boundary", ["device_key", "label", "inventory", "seed", "skipped"])
+def test_outlet_omits_id_containing_community(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], tmp_path: Path, boundary: str,
+) -> None:
+    sim = snmp_server(community_echo_walk())
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        enabled = enable(client, security, source["id"], 1, "SYNTH-DUAL-S4")
+        if boundary in {"device_key", "label"}:
+            rows = query(readers.database, "SELECT device_key, label FROM components WHERE kind = 'outlet'")
+            identifiers = [row[boundary] for row in rows]
+            assert "AA1" in identifiers
+            assert all(COMMUNITY not in value for value in identifiers), f"Stored outlet {boundary} contains the community"
+        elif boundary == "inventory":
+            inventory = client.get(INVENTORY)
+            assert inventory.status_code == 200
+            components = inventory.json()["assets"][0]["components"]
+            assert any(row["kind"] == "outlet" and row["label"] == "AA1" for row in components)
+            assert COMMUNITY not in inventory.text, "Inventory returned the community in an outlet"
+        elif boundary == "seed":
+            exported = tmp_path / "export.yaml"
+            volume = LiveVolume(load_site(readers.site))
+            export_seed(readers.database, exported, "synthetic operator", readers.clock(), volume.verify)
+            seed = exported.read_text()
+            assert "label: AA1\n" in seed
+            assert COMMUNITY not in seed, "Seed export contains the community in an outlet label"
+        else:
+            poll(readers)
+            assert outlets(client, source["asset_id"])["AA1"]["energized"]["value"] is True
+            assert enabled["skipped"] == 2, "Enable did not skip both colliding outlets"
+
+
+def test_colliding_serial_logs_only_discovery_status(
+    readers: ReaderCase, snmp_server: Callable[..., Simulator], caplog: pytest.LogCaptureFixture,
+) -> None:
+    sim = snmp_server(community_echo_walk())
+    caplog.set_level("INFO")
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = add_pdu(client, security, sim)
+        path = f"{READERS}/{source['id']}/discover"
+        assert client.post(path, headers=security).status_code == 200
+        del sim.walk[(*st4UnitProductSN, 1)]
+        response = client.post(path, headers=security)
+    assert COMMUNITY not in caplog.text, "The reader log contains the community in a serial"
+    messages = [record.getMessage() for record in caplog.records if record.name == "hub.api.readers"]
+    assert messages == [
+        f"Reader source {source['id']} discover: ok", f"Reader source {source['id']} discover: 502",
+    ], "A discovery with no usable serial must log a fixed failure status"
+    assert (response.status_code, response.json()) == (502, {"detail": "invalid_reply"})
 
 
 def test_single_credential_reader() -> None:

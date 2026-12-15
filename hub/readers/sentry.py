@@ -51,9 +51,10 @@ def text(row: snmp.Binding, community: str | None) -> str | None:
         raise ReaderFailure("invalid_reply")
     if any(byte < 0x20 or byte > 0x7E for byte in row.value):
         return None
-    value = device_text(row.value.decode("ascii"))
-    # Device-controlled data can echo the request. Keep an echoed community out of inventory.
-    return None if value == community else value
+    # A peer can echo the community inside a device identifier.
+    if community is not None and community.encode("ascii") in row.value:
+        return None
+    return device_text(row.value.decode("ascii"))
 
 
 def outlet_index(row: snmp.Binding, prefix: OID, mib: Mib) -> tuple[int, int]:
@@ -83,6 +84,8 @@ async def read(target: Target, identity: str | None) -> Found:
                     raise ReaderFailure("invalid_reply")
                 units[serial] = index[0]
         if identity is None:
+            if not units:
+                raise ReaderFailure("invalid_reply")
             return Found(tuple(units), mib.name)
         if identity not in units:
             raise ReaderFailure("identity_mismatch")

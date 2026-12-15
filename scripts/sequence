@@ -293,6 +293,11 @@ for phase in "${steps[@]}"; do
                 reader-discovery) tests=(hub/tests/test_reader_discovery.py) ;;
                 reader-mapping) tests=(hub/tests/test_reader_sources.py::test_key_mapping) ;;
                 reader-secrets) tests=(hub/tests/test_reader_sources.py::test_credential_never_leaves_the_store
+                                       hub/tests/test_reader_sources.py::test_discovery_omits_serial_containing_community
+                                       hub/tests/test_reader_sources.py::test_enable_refuses_serial_containing_community
+                                       hub/tests/test_reader_sources.py::test_outlet_omits_id_containing_community
+                                       hub/tests/test_reader_sources.py::test_colliding_serial_logs_only_discovery_status
+                                       hub/tests/test_backup.py::test_staged_backup_omits_outlet_id_containing_community
                                        hub/tests/test_reader_sources.py::test_single_credential_reader) ;;
                 reader-restore) tests=(hub/tests/test_backup.py::test_restored_reader_sources_need_enable
                                         hub/tests/test_backup.py::test_restore_requires_a_new_snmp_community) ;;
