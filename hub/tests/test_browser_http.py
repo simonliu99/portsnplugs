@@ -118,6 +118,17 @@ def test_security_headers_cover_response_paths(tmp_path: Path, static: Path) -> 
         ]
 
 
+def test_security_headers_cover_oversized_requests(tmp_path: Path, static: Path) -> None:
+    database = tmp_path / "inventory.db"
+    fixture_initialize(database, "dual")
+    with TestClient(browser_app(database, static), base_url=ORIGIN) as client:
+        response = client.post("/auth/login", content=b"x" * 20_000)
+        assert response.status_code == 413
+        assert response.headers["content-type"] == "text/plain; charset=utf-8"
+        assert response.text == "Content Too Large"
+        assert_security(response)
+
+
 def test_shell_validates_etags_by_content(tmp_path: Path, static: Path) -> None:
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
