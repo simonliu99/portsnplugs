@@ -1,3 +1,4 @@
+import hmac
 import re
 import sqlite3
 from collections.abc import Callable
@@ -25,8 +26,9 @@ AccountAction = Literal["enable", "disable", "role", "reset"]
 SESSION_SECONDS = 8 * 60 * 60
 WINDOW_SECONDS = 60
 ACCOUNT_LIMIT = 5
-GLOBAL_LIMIT = 40
+DEVICE_SECONDS = 90 * 24 * 60 * 60
 _TOKEN = re.compile(r"[0-9a-f]{64}")
+_DEVICE = re.compile(r"([1-9][0-9]{0,11})\.([0-9a-f]{64})")
 _HASHER = PasswordHasher(parallelism=1)
 _ANONYMOUS = audit.Actor("unauthenticated", None, "Unauthenticated")
 
@@ -48,6 +50,7 @@ class LoginResult:
     session: Session | None = None
     token: str | None = None
     throttled: bool = False
+    device: str | None = None
 
 
 @dataclass(frozen=True)
@@ -223,28 +226,54 @@ def reenable_login(
     return password
 
 
-def reserve_attempt(conn: sqlite3.Connection, account_id: str | None, now: datetime) -> bool:
+def reserve_attempt(
+    conn: sqlite3.Connection, bucket: str, now: datetime,
+) -> Literal["admitted", "refused", "repeated"]:
     second = int(now.timestamp())
-    buckets = (("global", GLOBAL_LIMIT), (account_id or "unknown", ACCOUNT_LIMIT))
-    updates: list[tuple[str, int, int]] = []
-    for bucket, limit in buckets:
-        row = conn.execute(
-            "SELECT window_start, count FROM login_attempts WHERE bucket = ?", (bucket,)
-        ).fetchone()
-        start, count = second, 0
-        if row is not None and second < row["window_start"] + WINDOW_SECONDS:
-            start, count = row["window_start"], row["count"]
-        if count >= limit:
-            return False
-        updates.append((bucket, start, count + 1))
-    conn.executemany(
+    row = conn.execute(
+        "SELECT window_start, count FROM login_attempts WHERE bucket = ?", (bucket,)
+    ).fetchone()
+    start, count = second, 0
+    if row is not None and second < row["window_start"] + WINDOW_SECONDS:
+        start, count = row["window_start"], row["count"]
+    # The first refusal stores ACCOUNT_LIMIT + 1; later refusals in the window write nothing.
+    if count > ACCOUNT_LIMIT:
+        return "repeated"
+    conn.execute(
         """
         INSERT INTO login_attempts VALUES (?, ?, ?)
         ON CONFLICT (bucket) DO UPDATE SET window_start = excluded.window_start, count = excluded.count
         """,
-        updates,
+        (bucket, start, count + 1),
     )
-    return True
+    return "admitted" if count < ACCOUNT_LIMIT else "refused"
+
+
+def restore_generation(conn: sqlite3.Connection) -> str:
+    row = conn.execute("SELECT generation FROM auth_restore_state WHERE singleton = 1").fetchone()
+    if row is None:
+        raise sqlite3.DatabaseError("Restore generation is missing")
+    return str(row["generation"])
+
+
+def device_mac(credential_hash: str, generation: str, expires: int) -> str:
+    key = sha256(b"pp-device-v1\0" + credential_hash.encode("utf-8")).digest()
+    return hmac.new(key, f"{generation}\0{expires}".encode("ascii"), "sha256").hexdigest()
+
+
+def issue_device(credential_hash: str, generation: str, now: datetime) -> str:
+    expires = int(now.timestamp()) + DEVICE_SECONDS
+    return f"{expires}.{device_mac(credential_hash, generation, expires)}"
+
+
+def device_matches(cookie: str | None, credential_hash: str, generation: str, now: datetime) -> bool:
+    match = _DEVICE.fullmatch(cookie) if cookie is not None else None
+    if match is None:
+        return False
+    second, expires = int(now.timestamp()), int(match[1])
+    if not second < expires <= second + DEVICE_SECONDS:
+        return False
+    return hmac.compare_digest(device_mac(credential_hash, generation, expires), match[2])
 
 
 class Store:
@@ -258,14 +287,23 @@ class Store:
     def prepare(self) -> None:
         self.dummy_hash = hash_password(token_hex(32))
 
-    def login(self, username: str, password: str, previous_token: str | None) -> LoginResult:
+    def login(
+        self, username: str, password: str, previous_token: str | None, device: str | None,
+    ) -> LoginResult:
         with closing(connect(self.database)) as conn, transaction(conn, write=True):
             self.verify_site(conn)
             candidate = lookup_account(conn, username)
             candidate_id = candidate["id"] if candidate is not None else None
             now = self.clock()
-            if not reserve_attempt(conn, candidate_id, now):
-                audit.append(conn, _ANONYMOUS, now, audit.LoginEvent(candidate_id, "throttled"))
+            bucket = candidate_id or "unknown"
+            if candidate is not None and candidate["enabled"] and device is not None:
+                generation = restore_generation(conn)
+                if device_matches(device, candidate["credential_hash"], generation, now):
+                    bucket = f"known:{candidate_id}"
+            outcome = reserve_attempt(conn, bucket, now)
+            if outcome != "admitted":
+                if outcome == "refused":
+                    audit.append(conn, _ANONYMOUS, now, audit.LoginEvent(candidate_id, "throttled"))
                 return LoginResult(throttled=True)
 
         active = candidate is not None and bool(candidate["enabled"])
@@ -297,7 +335,8 @@ class Store:
                 ),
             )
             audit.append(conn, session.actor, now, audit.LoginEvent(session.account_id, "success"))
-            return LoginResult(session, token)
+            device = issue_device(current["credential_hash"], restore_generation(conn), now)
+            return LoginResult(session, token, device=device)
 
     def resolve(self, conn: sqlite3.Connection, token: str | None) -> Session | None:
         if token is None or _TOKEN.fullmatch(token) is None:

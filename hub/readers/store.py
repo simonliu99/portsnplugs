@@ -19,14 +19,17 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError, model
 from hub.audit import write as audit
 from hub.inventory import write
 from hub.models import ID, Label
-from hub.readers import bmc, nut, redfish, sentry, snmp
+from hub.readers import bmc, nut, redfish, sentry, snmp, switch
 from hub.readers.device import Found, Reader, Target
 from hub.readers.egress import Policy, TargetRefused, checked_target
 
 Adapter = Literal["nut", "snmp-sentry", "snmp-switch", "bmc"]
 DeviceKind = Literal["switch", "pdu", "ups", "node"]
 ADAPTER_KINDS: dict[str, DeviceKind] = {"nut": "ups", "snmp-sentry": "pdu", "snmp-switch": "switch", "bmc": "node"}
-READERS: dict[str, Reader] = {"nut": nut.read, "snmp-sentry": sentry.read, "bmc": bmc.read}
+READERS: dict[str, Reader] = {
+    "nut": nut.read, "snmp-sentry": sentry.read, "snmp-switch": switch.read, "bmc": bmc.read,
+}
+SNMP_COMPONENT_KINDS: dict[str, Literal["outlet", "port"]] = {"snmp-sentry": "outlet", "snmp-switch": "port"}
 SOURCE_LIMIT = 64
 PREFIX = "rs-"
 DeviceText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[\x20-\x7e]{1,64}$")]
@@ -70,7 +73,7 @@ ReaderCredential = Credential | bmc.BmcCredential
 
 
 def credential_check(adapter: str, credential: ReaderCredential | None) -> None:
-    if adapter not in {"snmp-sentry", "bmc"}:
+    if adapter not in SNMP_COMPONENT_KINDS and adapter != "bmc":
         raise ValueError("NUT does not use a credential")
     if credential is not None and ((adapter == "bmc") != isinstance(credential, bmc.BmcCredential)):
         raise ValueError("Credential does not match the reader adapter")
@@ -92,7 +95,7 @@ class SourceSettings(write.EditInput):
 
 
 class SourceCreate(SourceSettings):
-    adapter: Literal["nut", "snmp-sentry", "bmc"]
+    adapter: Adapter
     name: Label | None = None
     asset_id: ID | None = None
     credential: ReaderCredential | None = Field(default=None, repr=False)
@@ -219,21 +222,22 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool =
     community = None
     credentials = None
     component_ids: dict[str, str] = {}
-    if row["adapter"] in {"snmp-sentry", "bmc"}:
+    kind = SNMP_COMPONENT_KINDS.get(row["adapter"])
+    if kind is not None or row["adapter"] == "bmc":
         secret = conn.execute("SELECT secret_json FROM reader_credentials WHERE source_id = ?", (source_id,)).fetchone()
         if secret is not None:
             if row["adapter"] == "bmc":
                 credentials = bmc.BmcCredential.model_validate_json(secret["secret_json"])
             else:
                 community = Credential.model_validate_json(secret["secret_json"]).community
-        if row["adapter"] == "snmp-sentry" and not for_probe:
+        if kind is not None and not for_probe:
             component_ids = {
                 part["device_key"]: part["id"] for part in conn.execute(
                     """
                     SELECT id, device_key FROM components
-                    WHERE asset_id = ? AND kind = 'outlet' AND retired_at IS NULL AND device_key IS NOT NULL
+                    WHERE asset_id = ? AND kind = ? AND retired_at IS NULL AND device_key IS NOT NULL
                     """,
-                    (row["asset_id"],),
+                    (row["asset_id"], kind),
                 )
             }
     return Dispatch(
@@ -342,8 +346,8 @@ def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
         if conn.execute("SELECT 1 FROM reader_sources WHERE asset_id = ?", (asset_id,)).fetchone() is not None:
             raise write.Conflict("asset_has_source")
     source_id = PREFIX + token_hex(6)
-    defaults = {"snmp-sentry": snmp.PORT, "bmc": redfish.PORT}
-    port = draft.port if "port" in draft.model_fields_set else defaults.get(draft.adapter, draft.port)
+    default = redfish.PORT if draft.adapter == "bmc" else snmp.PORT if draft.adapter in SNMP_COMPONENT_KINDS else None
+    port = draft.port if default is None or "port" in draft.model_fields_set else default
     conn.execute(
         """
         INSERT INTO reader_sources (
@@ -457,7 +461,7 @@ def load_probe(
     checked_host(row["host"], context.policy)
     dispatch = load_dispatch(context.conn, source_id, for_probe=True)
     assert dispatch is not None
-    if dispatch.adapter == "snmp-sentry" and dispatch.target.community is None:
+    if dispatch.adapter in SNMP_COMPONENT_KINDS and dispatch.target.community is None:
         raise write.Conflict("credential_missing")
     if dispatch.adapter == "bmc" and enable:
         options = dispatch.target.options
@@ -504,9 +508,10 @@ def enable(context: Context, probe: Probe, found: Found) -> tuple[int, write.Dis
     ).fetchone() is not None:
         raise write.Conflict("identity_in_use")
     discovery = write.Discovery()
-    if probe.adapter == "snmp-sentry":
+    kind = SNMP_COMPONENT_KINDS.get(probe.adapter)
+    if kind is not None:
         edit = write.Edit(conn, context.actor, context.now, context.site["revision"] + 1)
-        discovery = write.discover_components(edit, probe.asset_id, found.components, ("outlet",))
+        discovery = write.discover_components(edit, probe.asset_id, found.components, (kind,))
     pinned = row["binding_id"] is None
     if pinned:
         conn.execute(

@@ -52,6 +52,12 @@ hub_cli accounts create admin --role editor --operator setup
 
 Enter the password twice at the prompts. `--operator` names the person running the command in the audit log. Use another username for each account, and `--role viewer` or `--role editor`.
 
+## Sign-in limits
+
+Each account accepts five sign-in attempts a minute. Usernames that match no account share one allowance of five attempts a minute. Once an allowance is spent, sign-in is refused until the minute ends, and the Audit page records one refusal for that allowance in that minute.
+
+Browsers that have signed in to an account successfully share a separate allowance of five attempts a minute for that account, so they can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. A browser needs another successful sign-in within the ordinary allowance after the account's password changes, after a restore, on a new browser or profile, or after its cookies are cleared. A browser remembers one account at a time.
+
 ## Fill the inventory
 
 Sign in as an editor and open Settings to save a site name and optional description. The name and description appear in the inventory headers and Audit records each save.
@@ -103,6 +109,18 @@ Saving a change to the source or changing the UPS asset's management address dis
 
 Saving a source or changing the PDU's management address disables it. Enable it again to check the bound serial and discover newly reported outlets. To rediscover while the source is enabled, select **Disable**, then **Enable**. An outlet the unit stops reporting stays in inventory with its assignment and reads **Not observed**. Renaming an outlet in inventory preserves its device ID and assignment.
 
+### Dell OS9 switches
+
+1. Configure a read-only SNMP v2c community restricted to the hub's IP address. Confirm that the community can read the required tables and that the site's approved authorization check refuses a write. SNMP v2c sends the community in clear text. Choose a community that does not occur in the switch's interface names.
+2. Record the bridge MAC address from the switch. Check the port and status columns in both forwarding tables with the read-only community. Verify a known learned address on the default VLAN in `dot1dTpFdbPort` and `dot1dTpFdbStatus` and another on a nondefault VLAN in `dot1qTpFdbPort` and `dot1qTpFdbStatus`. Where [Dell KB 000140453](https://www.dell.com/support/kbdoc/en-sg/000140453/force10-how-to-view-mac-address-table-entries-via-snmp-from-dell-force10-switches) applies, follow its steps to enable and save the BRIDGE-MIB walk setting, then check the default-VLAN read again.
+3. In **Sources**, select **Add reader source** and choose **Dell OS9 switch over SNMP**. Enter the device IP address, port (161 by default), and community. Name a new switch or choose an existing switch without a source. Save it, select **Enable**, and compare the reported bridge MAC address with the one you recorded before confirming.
+4. Verify that the switch reports the intended physical ports as Ethernet, with stable interface names and explicit `dot1dBasePortIfIndex` mappings. In **Networking**, check the discovered ports, speeds, memberships by VLAN ID, and learned MACs against known connections. The hub reads current VLAN egress membership at time mark 0. When that subtree is empty, it reads static egress membership. Each membership requires a VLAN ID from 1 to 4094 and an explicit mapping to the Ethernet port. MAC addresses learned on a link aggregation group are outside member-port attribution.
+5. In **Nodes**, add each system and its network interfaces. Use **Add link** to assign each interface to the corresponding switch port and record how you verified it. Check **Sources** for `fresh` quality and `verified` identity.
+
+A switch can report VLAN membership using a local index instead of the VLAN ID. The live reader skips those rows and logs `vlan_local_index_unsupported`. If every reported VLAN has a local index, live VLAN lists are empty even when port speeds and MAC addresses are available. To record those memberships, configure a `switch-snapshot` source in the site file for that switch. The site file takes precedence for the asset, and each imported snapshot supplies its speed, VLANs, and MAC addresses.
+
+Saving a source or changing the switch's management address disables it. Enable it again to check the bound bridge MAC address and discover newly reported ports. A port the switch stops reporting stays in inventory with its assignment. Renaming a port in inventory preserves its device key and assignment.
+
 ### Node BMCs over Redfish
 
 1. Provision a dedicated account with effective read-only access to the Redfish service root, Systems collection and one physical ComputerSystem. Restrict HTTPS access to the hub's management network. Obtain the SHA-256 fingerprint of the current leaf certificate from the BMC console, host local management access or a vendor tool running on that host.
@@ -127,6 +145,10 @@ The generated certificate names the origin from the first start. If you set `POR
 On first start the hub generates a self-signed server certificate and key in `/data/tls` (`cert.pem` and `key.pem`), valid for 825 days. The certificate's subject alternative name is the host name or IP address in `PORTSNPLUGS_ORIGIN`, or `localhost` when the origin is unset. Browsers do not trust it, so each browser shows a warning until you accept a certificate exception for this site.
 
 Accept the exception in each browser for this site only. Do not import the generated certificate into a browser or system trust store as a certificate authority. For a page browsers open without an exception, use a certificate issued for the name or address the browser uses.
+
+The hub leaves HTTP Strict Transport Security (HSTS) off so browsers can use the per-site exception for the generated certificate. Its browser policy restricts scripts, network requests, images, and fonts to the hub's own origin and prevents other pages from framing the dashboard.
+
+Browsers revalidate the dashboard HTML on navigation. Bundled assets with content hashes can stay cached across upgrades, and the new HTML points to new filenames when the asset content changes. An unknown page displays a 404 with a link back to the dashboard. API, sign-in, and asset errors retain their existing response formats.
 
 To regenerate the pair, remove `/data/tls` and restart. To use a certificate issued for the access name, place `cert.pem` and `key.pem` in `/data/tls`, or set the two absolute host file paths and enable the serving override. It mounts the files read-only at `/data/tls/cert.pem` and `/data/tls/key.pem`. UID 10001 must be able to read both files. When `/data/tls` exists, the hub uses that pair and refuses to start if it cannot load it.
 
@@ -244,7 +266,7 @@ serving_compose up -d --wait --pull never hub
 )
 ```
 
-Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, and enabled state, along with stored reader settings and credentials. Restore clears sessions. Sign in again with your existing password. Restore keeps the target's own TLS files and records the operation in Audit.
+Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, and enabled state, along with stored reader settings and credentials. Restore clears sessions and every browser's remembered sign-in status. Sign in again with your existing password. Restore keeps the target's own TLS files and records the operation in Audit.
 
 ## Local build
 
@@ -279,7 +301,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 
 | Source | Synthetic fixture | Captured snapshot | Live qualification |
 | --- | --- | --- | --- |
-| Switch | Synthetic switch response | Manual switch snapshot import exercised with synthetic data | Pending separate commissioning |
+| Switch | Synthetic Dell OS9 tables served by an isolated net-snmp agent | Manual switch snapshot import exercised with synthetic data | Pending commissioning on the operator's switch, including bridge identity, read-only permissions, forwarding tables, and VLAN port attribution |
 | PDU | Synthetic Sentry3 and Sentry4 SNMP walks | No device capture | Pending commissioning on the operator's PDU. The packaged suite uses isolated net-snmp agents. |
 | UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |

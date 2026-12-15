@@ -14,6 +14,11 @@ services:
     command: ["/usr/local/bin/start.sh", "sentry3"]
   other:
     <<: *net-snmp
+  switch:
+    <<: *net-snmp
+    command: ["/usr/local/bin/start.sh", "switch"]
+    healthcheck:
+      test: ["CMD-SHELL", "snmpget -v2c -c SYNTH-RO-COMMUNITY-42 -Oqv -On -t 1 -r 0 127.0.0.1:1161 .1.3.6.1.2.1.17.1.1.0 | grep -Fq '02 15 00 00 00 01'"]
   snmp-sim:
     image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
     pull_policy: never
