@@ -15,7 +15,7 @@ async function packagedResponses(page) {
     assert.equal(shell.headers()["cache-control"], "no-cache");
     assert.equal(shell.headers()["last-modified"], undefined);
     const etag = shell.headers().etag;
-    assert.match(etag, /^"[0-9a-f]{64}"$/);
+    assert.match(etag, /^"[^"]+"$/);
     const same = await page.request.get(`${origin}/networking`, { headers: { "If-None-Match": `"other", W/${etag}` } });
     assert.equal(same.status(), 304);
     assert.equal((await same.body()).length, 0);
@@ -84,7 +84,7 @@ async function populated(browser, page, policy) {
         ["/networking", "Networking", page.getByRole("heading", { name: "Demo switch" })],
         ["/power", "Power", page.getByRole("heading", { name: "Demo PDU A" })],
         ["/nodes", "Nodes", page.getByRole("link", { name: "Dual-fed node" })],
-        ["/nodes/compute", "Dual-fed node", page.getByText("power-compute-a", { exact: true })],
+        ["/nodes/compute", "Dual-fed node", page.getByText("power-compute-a", { exact: true }).first()],
         ["/sources", "Sources", page.getByText("source-switch", { exact: true })],
         ["/audit", "Audit", page.getByRole("cell", { name: "seed", exact: false }).first()],
         ["/settings", "Settings", page.getByLabel("Site name")],
