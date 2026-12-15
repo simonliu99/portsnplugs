@@ -51,16 +51,9 @@ def index(row: snmp.Binding, prefix: OID, maximum: int) -> int:
     return indices[0]
 
 
-def mac_address(raw: bytes, community: str | None) -> str | None:
-    address = raw.hex(":")
-    if community is not None and (community.encode("ascii") in raw or community in address):
-        return None
-    return address
-
-
 def learned_macs(
     ports: tuple[snmp.Binding, ...], statuses: tuple[snmp.Binding, ...],
-    port_prefix: OID, status_prefix: OID, bridge: dict[int, int], community: str | None,
+    port_prefix: OID, status_prefix: OID, bridge: dict[int, int],
     result: dict[int, set[str]],
 ) -> None:
     width = 7 if port_prefix == Q_FDB_PORT else 6
@@ -72,11 +65,9 @@ def learned_macs(
         interface = bridge.get(integer(row))
         if interface is None or status_by_index.get(instance) != 3:
             continue
-        mac = mac_address(bytes(instance[-6:]), community)
-        if mac is not None:
-            result[interface].add(mac)
-            if len(result[interface]) > MAC_LIMIT:
-                raise ReaderFailure("too_large")
+        result[interface].add(bytes(instance[-6:]).hex(":"))
+        if len(result[interface]) > MAC_LIMIT:
+            raise ReaderFailure("too_large")
 
 
 async def membership(client: snmp.Client, bridge: dict[int, int]) -> dict[int, set[int]]:
@@ -117,8 +108,8 @@ async def read(target: Target, identity: str | None) -> Found:
             raise ReaderFailure("identity_mismatch")
         if address.tag != ber.OCTETS or len(address.value) != 6:
             raise ReaderFailure("invalid_reply")
-        actual = mac_address(address.value, target.community)
-        if actual is None or (identity is not None and identity != actual):
+        actual = address.value.hex(":")
+        if identity is not None and identity != actual:
             raise ReaderFailure("identity_mismatch")
         if identity is None:
             return Found((actual,), PROVENANCE)
@@ -150,8 +141,8 @@ async def read(target: Target, identity: str | None) -> Found:
         ports = await client.walk(BRIDGE_FDB_PORT, FDB_LIMIT - len(q_ports))
         statuses = await client.walk(BRIDGE_FDB_STATUS, FDB_LIMIT - len(q_statuses))
         macs: dict[int, set[str]] = defaultdict(set)
-        learned_macs(q_ports, q_statuses, Q_FDB_PORT, Q_FDB_STATUS, bridge, target.community, macs)
-        learned_macs(ports, statuses, BRIDGE_FDB_PORT, BRIDGE_FDB_STATUS, bridge, target.community, macs)
+        learned_macs(q_ports, q_statuses, Q_FDB_PORT, Q_FDB_STATUS, bridge, macs)
+        learned_macs(ports, statuses, BRIDGE_FDB_PORT, BRIDGE_FDB_STATUS, bridge, macs)
         vlans = await membership(client, bridge)
 
     return Found(
