@@ -10,13 +10,16 @@ def oid(value: str) -> tuple[int, ...]:
     return tuple(map(int, value.strip().lstrip(".").split(".")))
 
 
-def main(path: Path) -> None:
+def main(path: Path, subtree: tuple[int, ...] = ()) -> None:
     rows = {}
     for line in path.read_text().splitlines():
         name, entry = line.split(" = ", 1)
         kind, raw = entry.split(": ", 1)
-        value = json.loads(raw) if kind == "STRING" else int(raw)
-        rows[oid(name)] = name, kind.lower(), value
+        key = oid(name)
+        if key[:len(subtree)] != subtree:
+            continue
+        value = json.loads(raw) if kind == "STRING" else raw
+        rows[key] = name, kind.lower(), value
     keys = sorted(rows)
     for action in sys.stdin:
         action = action.strip()
@@ -35,4 +38,4 @@ def main(path: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), oid(sys.argv[2]) if len(sys.argv) > 2 else ())

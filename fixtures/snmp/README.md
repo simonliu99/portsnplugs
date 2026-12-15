@@ -19,3 +19,23 @@ Server Technology publishes its MIBs on the [MIB and OID downloads page](https:/
 | `outletStatus` | `::= { outletEntry 5 }` | `1.3.6.1.4.1.1718.3.2.3.1.5` |
 
 Sentry4 appends the unit index to the serial column and the unit, cord, and outlet indexes to the outlet columns. Its state values are 0 for unknown, 1 for on, and 2 for off. Sentry3 uses the tower index for serials and tower, infeed, and outlet indexes for outlets. Its state values are 0 for off and 1 for on. Pending and error states remain unset in the reading.
+
+## Dell OS9 switch
+
+`hub.tests.sim.switch_table` generates `switch.walk` and the corresponding synthetic offline snapshot. The walk includes Ethernet and non-Ethernet interfaces, duplicate interface names, both forwarding databases, and VLAN bitmaps with a mixture of standard VLAN IDs and local indexes. The snapshot contains the expected speed, VLANs, and deduplicated MACs per Ethernet port.
+
+| Object | Assignment | OID | Source |
+| --- | --- | --- | --- |
+| `ifType` | `ifEntry 3` | `1.3.6.1.2.1.2.2.1.3` | [RFC 2863](https://www.rfc-editor.org/rfc/rfc2863.html) |
+| `ifName` | `ifXEntry 1` | `1.3.6.1.2.1.31.1.1.1.1` | [RFC 2863](https://www.rfc-editor.org/rfc/rfc2863.html) |
+| `ifHighSpeed` | `ifXEntry 15` | `1.3.6.1.2.1.31.1.1.1.15` | [RFC 2863](https://www.rfc-editor.org/rfc/rfc2863.html) |
+| `dot1dBaseBridgeAddress.0` | `dot1dBase 1`, scalar instance 0 | `1.3.6.1.2.1.17.1.1.0` | [RFC 4188](https://www.rfc-editor.org/rfc/rfc4188.html) |
+| `dot1dBasePortIfIndex` | `dot1dBasePortEntry 2` | `1.3.6.1.2.1.17.1.4.1.2` | [RFC 4188](https://www.rfc-editor.org/rfc/rfc4188.html) |
+| `dot1dTpFdbPort` | `dot1dTpFdbEntry 2` | `1.3.6.1.2.1.17.4.3.1.2` | [RFC 4188](https://www.rfc-editor.org/rfc/rfc4188.html) |
+| `dot1dTpFdbStatus` | `dot1dTpFdbEntry 3` | `1.3.6.1.2.1.17.4.3.1.3` | [RFC 4188](https://www.rfc-editor.org/rfc/rfc4188.html) |
+| `dot1qTpFdbPort` | `dot1qTpFdbEntry 2` | `1.3.6.1.2.1.17.7.1.2.2.1.2` | [RFC 4363](https://www.rfc-editor.org/rfc/rfc4363.html) |
+| `dot1qTpFdbStatus` | `dot1qTpFdbEntry 3` | `1.3.6.1.2.1.17.7.1.2.2.1.3` | [RFC 4363](https://www.rfc-editor.org/rfc/rfc4363.html) |
+| `dot1qVlanCurrentEgressPorts.0` | `dot1qVlanCurrentEntry 4`, time mark 0 | `1.3.6.1.2.1.17.7.1.4.2.1.4.0` | [RFC 4363](https://www.rfc-editor.org/rfc/rfc4363.html) |
+| `dot1qVlanStaticEgressPorts` | `dot1qVlanStaticEntry 2` | `1.3.6.1.2.1.17.7.1.4.3.1.2` | [RFC 4363](https://www.rfc-editor.org/rfc/rfc4363.html) |
+
+Interface rows use an `ifIndex` and the bridge mapping uses a bridge-port index. BRIDGE-MIB forwarding rows use six MAC octets. Q-BRIDGE-MIB adds the forwarding database ID before the MAC octets. Both status columns use `learned(3)` for dynamically learned rows. Current and static egress `PortList` values place the first port in the high bit of the first octet.

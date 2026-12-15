@@ -18,14 +18,15 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError, model
 from hub.audit import write as audit
 from hub.inventory import write
 from hub.models import ID, Label
-from hub.readers import nut, sentry, snmp
+from hub.readers import nut, sentry, snmp, switch
 from hub.readers.device import Found, Reader, Target
 from hub.readers.egress import Policy, TargetRefused, checked_target
 
 Adapter = Literal["nut", "snmp-sentry", "snmp-switch"]
 DeviceKind = Literal["switch", "pdu", "ups"]
 ADAPTER_KINDS: dict[str, DeviceKind] = {"nut": "ups", "snmp-sentry": "pdu", "snmp-switch": "switch"}
-READERS: dict[str, Reader] = {"nut": nut.read, "snmp-sentry": sentry.read}
+READERS: dict[str, Reader] = {"nut": nut.read, "snmp-sentry": sentry.read, "snmp-switch": switch.read}
+SNMP_COMPONENT_KINDS: dict[str, Literal["outlet", "port"]] = {"snmp-sentry": "outlet", "snmp-switch": "port"}
 SOURCE_LIMIT = 64
 PREFIX = "rs-"
 DeviceText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[\x20-\x7e]{1,64}$")]
@@ -77,7 +78,7 @@ class SourceSettings(write.EditInput):
 
 
 class SourceCreate(SourceSettings):
-    adapter: Literal["nut", "snmp-sentry"]
+    adapter: Adapter
     name: Label | None = None
     asset_id: ID | None = None
     credential: Credential | None = Field(default=None, repr=False)
@@ -203,7 +204,8 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool =
         return None
     community = None
     component_ids: dict[str, str] = {}
-    if row["adapter"] == "snmp-sentry":
+    kind = SNMP_COMPONENT_KINDS.get(row["adapter"])
+    if kind is not None:
         secret = conn.execute("SELECT secret_json FROM reader_credentials WHERE source_id = ?", (source_id,)).fetchone()
         if secret is not None:
             community = Credential.model_validate_json(secret["secret_json"]).community
@@ -212,9 +214,9 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool =
                 part["device_key"]: part["id"] for part in conn.execute(
                     """
                     SELECT id, device_key FROM components
-                    WHERE asset_id = ? AND kind = 'outlet' AND retired_at IS NULL AND device_key IS NOT NULL
+                    WHERE asset_id = ? AND kind = ? AND retired_at IS NULL AND device_key IS NOT NULL
                     """,
-                    (row["asset_id"],),
+                    (row["asset_id"], kind),
                 )
             }
     return Dispatch(
@@ -307,7 +309,7 @@ def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
         if conn.execute("SELECT 1 FROM reader_sources WHERE asset_id = ?", (asset_id,)).fetchone() is not None:
             raise write.Conflict("asset_has_source")
     source_id = PREFIX + token_hex(6)
-    port = snmp.PORT if draft.adapter == "snmp-sentry" and "port" not in draft.model_fields_set else draft.port
+    port = snmp.PORT if draft.adapter in SNMP_COMPONENT_KINDS and "port" not in draft.model_fields_set else draft.port
     conn.execute(
         """
         INSERT INTO reader_sources (
@@ -338,7 +340,7 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
         "freshness_seconds": row["freshness_seconds"],
     }
     credential_changed = "credential" in draft.model_fields_set
-    if credential_changed and row["adapter"] != "snmp-sentry":
+    if credential_changed and row["adapter"] not in SNMP_COMPONENT_KINDS:
         raise write.MutationError("NUT does not use a credential")
     changes = {name: getattr(draft, name) for name in draft.model_fields_set - {"credential"}}
     try:
@@ -414,7 +416,7 @@ def load_probe(
     checked_host(row["host"], context.policy)
     dispatch = load_dispatch(context.conn, source_id, for_probe=True)
     assert dispatch is not None
-    if dispatch.adapter == "snmp-sentry" and dispatch.target.community is None:
+    if dispatch.adapter in SNMP_COMPONENT_KINDS and dispatch.target.community is None:
         raise write.Conflict("credential_missing")
     required = row["object_id"]
     if enable:
@@ -454,9 +456,10 @@ def enable(context: Context, probe: Probe, found: Found) -> tuple[int, write.Dis
     ).fetchone() is not None:
         raise write.Conflict("identity_in_use")
     discovery = write.Discovery()
-    if probe.adapter == "snmp-sentry":
+    kind = SNMP_COMPONENT_KINDS.get(probe.adapter)
+    if kind is not None:
         edit = write.Edit(conn, context.actor, context.now, context.site["revision"] + 1)
-        discovery = write.discover_components(edit, probe.asset_id, found.components, ("outlet",))
+        discovery = write.discover_components(edit, probe.asset_id, found.components, (kind,))
     pinned = row["binding_id"] is None
     if pinned:
         conn.execute(
