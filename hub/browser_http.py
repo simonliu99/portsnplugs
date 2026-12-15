@@ -24,7 +24,7 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 _HASHED_ASSET = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[^/.]+")
-_ENTITY_TAG = re.compile(r'(?:^|,)[ \t]*("[\x21\x23-\x7e\x80-\xff]*")[ \t]*(?=,|$)')
+_ENTITY_TAG = re.compile(r'(?:^|,)[ \t]*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")[ \t]*(?=,|$)')
 _ACCEPT_PART = re.compile(r'"(?:[^"\\]|\\.)*"|[,;]')
 _QUALITY = re.compile(r"0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?")
 _RESERVED = {"api", "auth", "assets", "readyz"}
@@ -69,7 +69,7 @@ class Shell:
         headers = {"Cache-Control": "no-cache", "ETag": self.etag}
         validators = ",".join(request.headers.getlist("if-none-match"))
         if validators.strip() == "*" or any(
-            match[1] == self.etag for match in _ENTITY_TAG.finditer(validators)
+            match[1] == self.etag for match in (_ENTITY_TAG.fullmatch(validators),) if match is not None
         ):
             return Response(status_code=304, headers=headers)
         return HTMLResponse(self.body, headers=headers)
