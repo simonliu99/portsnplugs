@@ -200,3 +200,63 @@ test.describe('fixture Sources', () => {
     await expect(panel(page)).toHaveCount(0);
   });
 });
+
+test.describe('live Sentry reader configuration', () => {
+  test.use({ live: true });
+
+  test('chooses a unit, reads its outlets, and keeps the community write-only', async ({ page, fixtureServer }) => {
+    test.setTimeout(75_000);
+    const { editor } = fixtureServer.accounts;
+    const port = fixtureServer.snmpPort;
+    if (!editor || !port) throw new Error('The Sentry test fixture did not start');
+    const community = 'SYNTH-RO-COMMUNITY-42';
+    const asset = 'Synthetic browser PDU';
+    await signIn(page, '/sources', editor);
+    await panel(page).getByRole('button', { name: 'Add reader source' }).click();
+    const form = page.getByRole('dialog', { name: 'Add reader source' });
+    await form.getByLabel('Reader type').selectOption('snmp-sentry');
+    await expect(form.getByLabel('Port')).toHaveValue('161');
+    await form.getByLabel('PDU display name').fill(asset);
+    await form.getByLabel('IP address').fill('127.0.0.1');
+    await form.getByLabel('Port').fill(String(port));
+    const input = form.getByLabel('SNMP community');
+    await expect(input).toHaveAttribute('type', 'password');
+    await input.fill(community);
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(form).toBeHidden();
+    const row = panel(page).getByRole('row').filter({ hasText: asset });
+    await expect(row).toContainText('Community set');
+    const { sources: [source] } = await read<Schema['ReaderSources']>(page, readerPath);
+    expect(JSON.stringify(source)).not.toContain(community);
+
+    await row.getByRole('button', { name: 'Enable', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Confirm device identity' });
+    await expect(confirmation).toContainText('Sentry4-MIB');
+    const identities = confirmation.getByLabel('Device identity');
+    await expect(identities).toHaveValue('');
+    await expect(identities.getByRole('option', { name: 'SYNTH-S4-0001' })).toBeAttached();
+    const options = await identities.getByRole('option').evaluateAll((items) =>
+      items.map((item) => [item.textContent, (item as HTMLOptionElement).value]),
+    );
+    expect(JSON.stringify(options), 'The identity selector must omit serials containing the community')
+      .not.toContain(community);
+    await identities.selectOption('SYNTH-S4-0002');
+    await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(row).toContainText('SYNTH-S4-0002');
+    await expect(row).toContainText('10 added');
+    await expect.poll(async () => {
+      const data = await read<Schema['Power']>(page, '/api/v1/power');
+      return data.pdus.find((pdu) => pdu.asset.id === source.asset_id)?.banks
+        .flatMap((bank) => bank.outlets).find((outlet) => outlet.label === 'AA1')?.energized.value;
+    }).toBe(false);
+
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit reader source' });
+    await expect(edit.getByLabel('SNMP community')).toHaveValue('');
+    await edit.getByLabel('Clear the stored community').check();
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(row).toContainText('Community needed');
+    await row.getByRole('button', { name: 'Enable', exact: true }).click();
+    await expect(panel(page)).toContainText('Set an SNMP community');
+  });
+});

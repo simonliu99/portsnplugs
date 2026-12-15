@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -252,6 +253,91 @@ def create_component(edit: Edit, asset_id: str, draft: ComponentDraft) -> str:
         audit.ComponentState(draft.kind, draft.label, draft.bank_id, False), (asset_id,),
     ))
     return identity
+
+
+@dataclass(frozen=True)
+class DiscoveredComponent:
+    kind: Literal["outlet", "port"]
+    key: str
+    bank_key: str | None = None
+    bank_label: str | None = None
+
+
+@dataclass(frozen=True)
+class Discovery:
+    created: tuple[str, ...] = ()
+    adopted: tuple[str, ...] = ()
+    missing: int = 0
+    revision: int | None = None
+
+
+def discover_components(
+    edit: Edit, asset_id: str, rows: tuple[DiscoveredComponent, ...], kinds: tuple[str, ...],
+) -> Discovery:
+    active = edit.conn.execute(
+        "SELECT id, kind, label, device_key FROM components WHERE asset_id = ? AND retired_at IS NULL",
+        (asset_id,),
+    )
+    keyed: dict[tuple[str, str], str] = {}
+    unkeyed: dict[tuple[str, str], list[str]] = {}
+    for part in active:
+        if part["device_key"] is None:
+            unkeyed.setdefault((part["kind"], part["label"]), []).append(part["id"])
+        else:
+            keyed[(part["kind"], part["device_key"])] = part["id"]
+    reported = {(row.kind, row.key) for row in rows}
+    missing = sum(kind in kinds and (kind, key) not in reported for kind, key in keyed)
+    created: list[str] = []
+    adopted: list[str] = []
+
+    def insert(kind: str, key: str, label: str, bank_id: str | None = None) -> str:
+        identity = token_hex(16)
+        edit.conn.execute(
+            "INSERT INTO components (asset_id, id, kind, label, bank_id, device_key) VALUES (?, ?, ?, ?, ?, ?)",
+            (asset_id, identity, kind, label, bank_id, key),
+        )
+        created.append(identity)
+        return identity
+
+    for row in rows:
+        pair = (row.kind, row.key)
+        if pair in keyed:
+            continue
+        matches = unkeyed.get(pair, [])
+        if len(matches) > 1:
+            raise Conflict("duplicate_label")
+        if matches:
+            identity = matches[0]
+            edit.conn.execute(
+                "UPDATE components SET device_key = ? WHERE asset_id = ? AND id = ?",
+                (row.key, asset_id, identity),
+            )
+            adopted.append(identity)
+        else:
+            bank_id = None
+            if row.bank_key is not None:
+                assert row.bank_label is not None
+                bank = ("bank", row.bank_key)
+                bank_id = keyed.get(bank)
+                if bank_id is None:
+                    bank_id = keyed[bank] = insert("bank", row.bank_key, row.bank_label)
+            identity = insert(row.kind, row.key, row.key, bank_id)
+        keyed[pair] = identity
+    revision = None
+    if created or adopted:
+        edit.conn.execute("UPDATE site SET revision = ?, inventory_populated = 1", (edit.revision,))
+        revision = edit.revision
+    return Discovery(tuple(created), tuple(adopted), missing, revision)
+
+
+def component_order(row: sqlite3.Row) -> tuple[str, tuple[tuple[int, str], ...], str]:
+    label: str = row["label"]
+    # Length and lexical order compare arbitrary digit runs without integer conversion.
+    parts = tuple(
+        (len(part.lstrip("0") or "0"), part.lstrip("0") or "0") if index % 2 else (0, part)
+        for index, part in enumerate(re.split(r"([0-9]+)", label))
+    )
+    return row["asset_id"], parts, row["id"]
 
 
 def change_component(

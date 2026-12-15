@@ -8,13 +8,19 @@ import { Panel } from '@/components/ui/panel';
 import type { Schema } from '../api';
 import { useSession } from '../auth';
 import { InventoryError, readInventory, type InventoryAsset } from '../inventory/api';
-import { discoverReader, ReaderError, readReaderSources, writeReader, type ReaderSource } from './api';
+import { discoverReader, ReaderError, readReaderSources, writeReader, type ReaderSettings, type ReaderSource } from './api';
 
 type Configuration = { sources: ReaderSource[]; assets: InventoryAsset[] };
 type Dialog =
   | { action: 'create'; opener: HTMLButtonElement }
   | { action: 'edit' | 'delete'; opener: HTMLButtonElement; source: ReaderSource }
-  | { action: 'enable'; opener: HTMLButtonElement; source: ReaderSource; identities: string[] };
+  | { action: 'enable'; opener: HTMLButtonElement; source: ReaderSource; identities: string[]; provenance: string };
+
+type Adapter = Schema['SourceCreate']['adapter'];
+const readerTypes = {
+  nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493 },
+  'snmp-sentry': { title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161 },
+} as const;
 
 function target(source: ReaderSource) {
   const host = source.host.includes(':') ? '[' + source.host + ']' : source.host;
@@ -23,34 +29,59 @@ function target(source: ReaderSource) {
 
 function SettingsFields({ source, availableAssets }: { source?: ReaderSource; availableAssets: InventoryAsset[] }) {
   const [existing, setExisting] = useState(false);
+  const [adapter, setAdapter] = useState<Adapter>(source?.adapter === 'snmp-sentry' ? 'snmp-sentry' : 'nut');
+  const [clear, setClear] = useState(false);
+  const type = readerTypes[adapter];
+  const matching = availableAssets.filter((asset) => asset.kind === type.kind);
+  const ups = source?.options && 'ups_name' in source.options ? source.options.ups_name : undefined;
   return (
     <>
       {!source && (
         <>
-          <Field as="select" label="Reader type" name="adapter" defaultValue="nut">
-            <option value="nut">UPS over NUT</option>
+          <Field as="select" label="Reader type" name="adapter" value={adapter}
+            onChange={(event) => {
+              setAdapter(event.target.value === 'snmp-sentry' ? 'snmp-sentry' : 'nut');
+              setExisting(false);
+            }}>
+            <option value="nut">{readerTypes.nut.title}</option>
+            <option value="snmp-sentry">{readerTypes['snmp-sentry'].title}</option>
           </Field>
           <Field as="select" label="Inventory asset" value={existing ? 'existing' : 'new'}
             onChange={(event) => setExisting(event.target.value === 'existing')}>
-            <option value="new">Create a UPS</option>
-            <option value="existing" disabled={!availableAssets.length}>Use an existing UPS</option>
+            <option value="new">Create a {type.asset}</option>
+            <option value="existing" disabled={!matching.length}>Use an existing {type.asset}</option>
           </Field>
           {existing ? (
-            <Field as="select" label="UPS asset" name="asset_id" defaultValue="" required>
-              <option value="" disabled>Select a UPS</option>
-              {availableAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+            <Field as="select" label={type.asset + ' asset'} name="asset_id" defaultValue="" required>
+              <option value="" disabled>Select a {type.asset}</option>
+              {matching.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
             </Field>
           ) : (
-            <Field label="UPS display name" name="name" maxLength={120} required />
+            <Field label={type.asset + ' display name'} name="name" maxLength={120} required />
           )}
         </>
       )}
       <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
         <Field label="IP address" name="host" defaultValue={source?.host} maxLength={64} spellCheck={false} required mono />
-        <Field label="Port" name="port" defaultValue={source?.port ?? 3493} type="number" min={1} max={65535} required />
+        <Field key={adapter} label="Port" name="port" defaultValue={source?.port ?? type.port}
+          type="number" min={1} max={65535} required />
       </div>
-      <Field label="NUT UPS name" name="ups_name" defaultValue={source?.options.ups_name}
-        pattern="[A-Za-z0-9._\x2d]{1,64}" maxLength={64} spellCheck={false} required mono />
+      {adapter === 'nut' ? (
+        <Field label="NUT UPS name" name="ups_name" defaultValue={ups}
+          pattern="[A-Za-z0-9._\x2d]{1,64}" maxLength={64} spellCheck={false} required mono />
+      ) : (
+        <>
+          <Field label="SNMP community" name="community" type="password" maxLength={64} autoComplete="new-password"
+            spellCheck={false} disabled={clear} />
+          {source?.credential_set && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="clear_credential" checked={clear}
+                onChange={(event) => setClear(event.target.checked)} />
+              Clear the stored community
+            </label>
+          )}
+        </>
+      )}
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Interval (seconds)" name="interval" type="number" defaultValue={source?.interval_seconds ?? 60}
           min={30} max={600} required />
@@ -77,6 +108,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
   const [dialog, setDialog] = useState<Dialog>();
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
+  const [discoveries, setDiscoveries] = useState<Record<string, Schema['EnableResult']>>({});
   const formId = useId();
 
   useEffect(() => {
@@ -147,7 +179,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
 
   async function enable(source: ReaderSource, opener: HTMLButtonElement) {
     if (source.identity !== null) {
-      await run(() => writeReader({ action: 'enable', source }, session.csrf_token));
+      await finishEnable(source);
       return;
     }
     setBusy(true);
@@ -158,12 +190,21 @@ export function ReaderSources({ observations, refresh, onChanged }: {
         throw new ReaderError(412, 'Reader source changed during discovery. Review the latest settings and try again.');
       }
       if (!discovered.identities.length) throw new ReaderError(502, 'The device did not report an identity.');
-      open({ action: 'enable', opener, source, identities: discovered.identities });
+      open({ action: 'enable', opener, source, identities: discovered.identities, provenance: discovered.provenance });
     } catch (failure: unknown) {
       report(failure);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function finishEnable(source: ReaderSource, identity?: string) {
+    await run(async () => {
+      const result = await writeReader({ action: 'enable', source, identity }, session.csrf_token);
+      if (result && source.adapter === 'snmp-sentry') {
+        setDiscoveries((previous) => ({ ...previous, [source.id]: result }));
+      }
+    });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -173,15 +214,20 @@ export function ReaderSources({ observations, refresh, onChanged }: {
     if (dialog.action === 'enable') {
       const identity = String(fields.get('identity') ?? '');
       if (dialog.identities.includes(identity)) {
-        void run(() => writeReader({ action: 'enable', source: dialog.source, identity }, session.csrf_token));
+        void finishEnable(dialog.source, identity);
       }
     } else if (dialog.action === 'delete') {
       void run(() => writeReader({ action: 'delete', source: dialog.source }, session.csrf_token));
     } else {
-      const settings = {
+      const adapter = (dialog.action === 'edit' ? dialog.source.adapter : fields.get('adapter')) === 'snmp-sentry'
+        ? 'snmp-sentry' : 'nut';
+      const community = String(fields.get('community') ?? '');
+      const credential = fields.has('clear_credential') ? null : (community ? { community } : undefined);
+      const settings: ReaderSettings = {
         host: String(fields.get('host')).trim(),
         port: Number(fields.get('port')),
-        options: { ups_name: String(fields.get('ups_name')).trim() },
+        options: adapter === 'nut' ? { ups_name: String(fields.get('ups_name')).trim() } : {},
+        ...(adapter === 'snmp-sentry' && credential !== undefined ? { credential } : {}),
         interval_seconds: Number(fields.get('interval')),
         timeout_seconds: Number(fields.get('timeout')),
         freshness_seconds: Number(fields.get('freshness')),
@@ -191,7 +237,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
       } else {
         const assetId = fields.get('asset_id');
         const asset = assetId ? { asset_id: String(assetId) } : { name: String(fields.get('name')).trim() };
-        const body = { ...settings, ...asset, adapter: 'nut' as const };
+        const body: Schema['SourceCreate'] = { ...settings, ...asset, adapter };
         void run(() => writeReader({ action: 'create', body }, session.csrf_token));
       }
     }
@@ -201,8 +247,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
   const assets = configuration?.assets ?? [];
   const sources = configuration?.sources ?? [];
   const assigned = new Set(sources.map(({ asset_id }) => asset_id));
-  const availableAssets = assets.filter(({ kind, retired_at, id }) =>
-    kind === 'ups' && retired_at === null && !assigned.has(id));
+  const availableAssets = assets.filter(({ retired_at, id }) => retired_at === null && !assigned.has(id));
   const assetById = new Map(assets.map((asset) => [asset.id, asset]));
   const observationById = new Map(observations.map((observation) => [observation.id, observation]));
   const blocked = loading || busy || !!loadError;
@@ -240,18 +285,33 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             {sources.map((source) => {
               const asset = assetById.get(source.asset_id);
               const observation = observationById.get(source.id);
+              const pdu = source.adapter === 'snmp-sentry';
+              const discovery = discoveries[source.id];
               return (
                 <DataTable.Row key={source.id}>
                   <DataTable.Cell>
                     <strong>{asset?.name ?? source.asset_id}</strong>
-                    <div className="link-proof">UPS over NUT · {target(source)} · {source.options.ups_name}</div>
+                    <div className="link-proof">
+                      {pdu ? readerTypes['snmp-sentry'].title : readerTypes.nut.title} · {target(source)}
+                      {'ups_name' in source.options && <> · {source.options.ups_name}</>}
+                    </div>
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {source.enabled ? 'Enabled' : 'Disabled'}
                     {source.restore_inhibited && <div className="link-proof">Needs re-enable after restore</div>}
+                    {pdu && <div className="link-proof">{source.credential_set ? 'Community set' : 'Community needed'}</div>}
                   </DataTable.Cell>
                   <DataTable.Cell>{source.identity ?? 'Unconfirmed'}</DataTable.Cell>
-                  <DataTable.Cell>{observation?.quality ?? 'Unknown'}</DataTable.Cell>
+                  <DataTable.Cell>
+                    {observation?.quality ?? 'Unknown'}
+                    {pdu && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
+                    {discovery && (
+                      <div className="link-proof">
+                        {discovery.created} added · {discovery.adopted} adopted · {discovery.missing} missing
+                        {discovery.skipped > 0 && <> · {discovery.skipped} skipped</>}
+                      </div>
+                    )}
+                  </DataTable.Cell>
                   <DataTable.Cell>
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" disabled={blocked}
@@ -290,8 +350,11 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             )}
             {dialog.action === 'enable' && (
               <>
-                <p>Compare the identity reported by {target(dialog.source)} with the serial number on the UPS.</p>
-                <Field as="select" label="Device identity" name="identity" defaultValue={dialog.identities[0]} required>
+                <p>Compare the identity reported by {target(dialog.source)} with the serial number on the device.</p>
+                {dialog.source.adapter === 'snmp-sentry' && <p>{dialog.provenance}</p>}
+                <Field as="select" label="Device identity" name="identity"
+                  defaultValue={dialog.identities.length === 1 ? dialog.identities[0] : ''} required>
+                  {dialog.identities.length > 1 && <option value="" disabled>Select a serial number</option>}
                   {dialog.identities.map((identity) => <option key={identity} value={identity}>{identity}</option>)}
                 </Field>
                 <p>Confirm to connect this device to its inventory asset and start scheduled reads.</p>

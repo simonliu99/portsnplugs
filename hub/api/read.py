@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from hub.auth.http import AuthHTTP, ReadAccess
+from hub.inventory.write import component_order
 from hub.live import ReadSource, live_eligible
 from hub.models import AssetKind, Mode, SourceKind
 from hub.readers.fixture import (
@@ -240,7 +241,7 @@ class Snapshot:
             )
         }
         self.parts: dict[str, dict[str, sqlite3.Row]] = {asset_id: {} for asset_id in self.assets}
-        for row in conn.execute("SELECT * FROM components WHERE retired_at IS NULL ORDER BY asset_id, id"):
+        for row in sorted(conn.execute("SELECT * FROM components WHERE retired_at IS NULL"), key=component_order):
             if row["asset_id"] in self.parts:
                 self.parts[row["asset_id"]][row["id"]] = row
         self.members: dict[tuple[str, str], list[str]] = {}

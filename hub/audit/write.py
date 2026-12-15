@@ -175,6 +175,7 @@ class ReaderSourceEvent:
     adapter: str
     changed: tuple[str, ...] = ()
     target_changed: bool = False
+    credential_changed: bool = False
     generation: int | None = None
     identity_pinned: bool | None = None
     created_components: tuple[str, ...] = ()
@@ -275,6 +276,7 @@ def append(conn: sqlite3.Connection, actor: Actor, now: datetime, event: Event) 
             after = asdict(event)
         case ReaderSourceEvent():
             action, subject_kind, subject_id = event.action, "readers", event.source_id
+            revision = event.inventory_revision
             assets = (event.asset_id,)
             after = {
                 key: value for key, value in asdict(event).items() if key not in {"action", "source_id", "asset_id"}
