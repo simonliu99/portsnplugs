@@ -159,7 +159,11 @@ def test_timeout_and_identity(
         security = readers.signed_in(client)
         source = add_switch(client, security, sim)
         enable(client, security, source["id"], 1, table.IDENTITY)
+        history = sim.all_requests
         sim.requests.clear()
+        if failure == "identity_mismatch":
+            assert isinstance(history, tuple) and history
+            assert sim.all_requests == history
         if failure == "timeout":
             monkeypatch.setattr(snmp, "WAIT_SECONDS", 0.1)
             sim.mode = "silent"

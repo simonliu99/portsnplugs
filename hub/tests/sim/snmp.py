@@ -158,11 +158,16 @@ class Simulator:
         self._fixed_names: list[OID] | None = None
         self.reply = reply
         self.requests: list[Request] = []
-        self.all_requests: list[Request] = []  # Append-only; tests clear only requests.
+        self._all_requests: list[Request] = []  # Append-only; tests clear only requests.
         self.changed = Condition()
         self.hold = Event()
         self.stop = Event()
         self.error: BaseException | None = None
+
+    @property
+    def all_requests(self) -> tuple[Request, ...]:
+        with self.changed:
+            return tuple(self._all_requests)
 
     def use_fixed_walk(self, walk: Walk) -> None:
         """Install a large table whose keys stay fixed during the test."""
@@ -208,7 +213,7 @@ class Simulator:
                 request = parse(data, peer)
                 with self.changed:
                     self.requests.append(request)
-                    self.all_requests.append(request)
+                    self._all_requests.append(request)
                     self.changed.notify_all()
                 pending.append(request)
         except BaseException as exc:
