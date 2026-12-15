@@ -5,7 +5,14 @@ services:
     pull_policy: never
     init: true
     networks: [readers]
-    command: ["python", "-m", "hub.tests.sim.redfish"]
+    command: ["python", "/sim/redfish.py"]
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_REDFISH_SIM:?Set the Redfish simulator path}"
+        target: /sim/redfish.py
+        read_only: true
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8444), 2).close()"]
       interval: 1s

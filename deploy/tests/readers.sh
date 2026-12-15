@@ -24,6 +24,7 @@ if [[ "$kind" == pdu ]]; then
     export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
 elif [[ "$kind" == redfish ]]; then
+    export PORTSNPLUGS_REDFISH_SIM="$PWD/hub/tests/sim/redfish.py"
     compose+=(-f deploy/tests/compose.redfish-test.yaml)
 fi
 

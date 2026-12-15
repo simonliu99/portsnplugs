@@ -59,6 +59,7 @@ def test_discover_reads_and_writes_nothing(readers: ReaderCase, case: str) -> No
             assert response.status_code == 200, response.text
             assert response.json() == {
                 "identities": [DEFAULT_SERIAL], "provenance": "NUT upsd", "bound_identity": None, "revision": 1,
+                "presented_certificate_sha256": None,
             }
             assert simulator.peer_count() == 1
         elif case == "in-flight":

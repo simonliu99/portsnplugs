@@ -2,6 +2,7 @@
 
 Usage: python readers-driver.py first
        python readers-driver.py restart <collected_at printed by the first phase>
+       python readers-driver.py pdu | redfish
 Standard library only: it runs in the staged image. The account comes from
 PORTSNPLUGS_TEST_USERNAME and PORTSNPLUGS_TEST_PASSWORD.
 """
@@ -21,6 +22,9 @@ OTHER_SERIAL = "SYNTH-UPS-9999"
 READERS = "/api/v1/reader-sources"
 INVENTORY = "/api/v1/inventory"
 COMMUNITY = "SYNTH-RO-COMMUNITY-42"
+REDFISH_USERNAME = "synth-rf-monitor"
+REDFISH_PASSWORD = "synth-rf-reader-key"
+REDFISH_UUID = "b3f1e8d7-19b8-4ac6-b690-760d742d68a3"
 
 
 class Hub:
@@ -202,12 +206,11 @@ def pdu(hub: Hub) -> None:
 
 
 def test_packaged_redfish_source(editor: Hub) -> None:
-    from hub.tests.sim.redfish import PASSWORD, USERNAME, UUID
-
     address = socket.gethostbyname("redfish")
     created = editor.expect("POST", READERS, 201, {
         "adapter": "bmc", "name": "Synthetic Redfish BMC", "host": address, "port": 8444,
-        "options": {"protocol": "redfish"}, "credential": {"redfish": {"username": USERNAME, "password": PASSWORD}},
+        "options": {"protocol": "redfish"},
+        "credential": {"redfish": {"username": REDFISH_USERNAME, "password": REDFISH_PASSWORD}},
     })
     path = f"{READERS}/{created['id']}"
     preview = editor.expect("POST", path + "/discover", 200)
@@ -217,7 +220,7 @@ def test_packaged_redfish_source(editor: Hub) -> None:
     edit = editor.expect("PATCH", path, 200, {"options": {"protocol": "redfish", "redfish_sha256": pin}},
                          **{"If-Match": f'"reader-{preview["revision"]}"'})
     found = editor.expect("POST", path + "/discover", 200)
-    assert found["identities"] == [f"redfish:{UUID}"]
+    assert found["identities"] == [f"redfish:{REDFISH_UUID}"]
     editor.expect("POST", path + "/enable", 200, {"identity": found["identities"][0]},
                   **{"If-Match": f'"reader-{edit["revision"]}"'})
     viewer = Hub()
@@ -227,7 +230,7 @@ def test_packaged_redfish_source(editor: Hub) -> None:
     while True:
         response = viewer.expect("GET", f"/api/v1/nodes/{created['asset_id']}", 200)
         payload = json.dumps(response)
-        for marker in (UUID, address, pin, USERNAME, PASSWORD, '"credential"', '"secret_json"'):
+        for marker in (REDFISH_UUID, address, pin, REDFISH_USERNAME, REDFISH_PASSWORD, '"credential"', '"secret_json"'):
             assert marker not in payload, "Reader configuration visible in the authenticated viewer response"
         bmc = response["node"]["bmc"]
         if bmc and bmc["observation"]["quality"] == "fresh":
