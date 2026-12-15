@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp
 
 from hub.api.audit import audit_router
 from hub.api.inventory import inventory_router
@@ -19,13 +20,7 @@ from hub.audit.write import host_actor
 from hub.auth.http import AuthHTTP, canonical_origin
 from hub.auth.setup import Announce, Setup, print_line, setup_router
 from hub.auth.store import Store
-from hub.browser_http import (
-    BrowserAssets,
-    BrowserSecurityHeaders,
-    Shell,
-    document_error,
-    server_error,
-)
+from hub.browser_http import BrowserAssets, BrowserSecurityHeaders, Shell, document_error
 from hub.db import connect, open_site, transaction
 from hub.demo import FixtureVolume, fixture_open
 from hub.live import LiveVolume, ReadSource, load_site, reconcile
@@ -38,6 +33,12 @@ from hub.readers.refresh import Clock, Refresh, live_plan
 from hub.readiness import Readiness
 
 STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+
+class _BrowserApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        # FastAPI can generate error responses before its user middleware runs.
+        return BrowserSecurityHeaders(super().build_middleware_stack())
 
 
 def create_app(
@@ -146,7 +147,7 @@ def create_app(
                 with suppress(asyncio.CancelledError):
                     await task
 
-    app = FastAPI(
+    app = _BrowserApp(
         title="Ports and Plugs", version="1", lifespan=lifespan,
         docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False,
         max_body_size=16_384,
@@ -154,8 +155,6 @@ def create_app(
     app.state.setup = setup
     app.state.readiness = readiness
     app.middleware("http")(auth.guard)
-    app.add_middleware(BrowserSecurityHeaders)
-    app.add_exception_handler(Exception, server_error)
     app.include_router(auth.router())
     app.include_router(setup_router(auth, setup))
 
