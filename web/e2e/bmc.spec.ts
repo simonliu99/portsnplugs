@@ -20,24 +20,37 @@ test.describe('Redfish BMC commissioning', () => {
     await source.getByLabel('node display name').fill(title);
     await source.getByLabel('IP address').fill('127.0.0.1');
     await source.getByLabel('HTTPS port').fill(String(bmcPort));
-    await source.getByLabel('Redfish username').fill(username);
-    await source.getByLabel('Redfish password').fill(password);
     await source.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(source).toBeHidden();
 
     const row = page.getByRole('row').filter({ hasText: title });
+    const state = row.getByRole('cell').nth(1);
+    await expect(state).toHaveText(/^Disabled\s*Credentials needed · Certificate unconfirmed$/);
     await row.getByRole('button', { name: 'Discover' }).click();
     const certificate = page.getByRole('dialog', { name: 'Verify the Redfish certificate' });
     await expect(certificate.getByText(bmcFingerprint, { exact: true })).toBeVisible();
     await certificate.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(certificate).toBeHidden();
+    await expect(state).toHaveText(/^Disabled\s*Credentials needed · Certificate pin set$/);
+    await row.getByRole('button', { name: 'Discover' }).click();
+    await expect(page.getByRole('region', { name: 'Reader configuration' }))
+      .toContainText('Set a Redfish username and password before enabling this reader.');
+
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    const edit = page.getByRole('dialog', { name: 'Edit reader source' });
+    await expect(edit.getByLabel('Certificate SHA-256 fingerprint')).toHaveValue(bmcFingerprint);
+    await edit.getByLabel('Redfish username').fill(username);
+    await edit.getByLabel('Redfish password').fill(password);
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(edit).toBeHidden();
+    await expect(state).toHaveText(/^Disabled\s*Credentials set · Certificate pin set$/);
     await row.getByRole('button', { name: 'Discover' }).click();
     const identity = page.getByRole('dialog', { name: 'Confirm device identity' });
     const qualifiedId = await identity.getByLabel('Device identity').inputValue();
     expect(qualifiedId).toMatch(/^redfish:[0-9a-f-]{36}$/);
     await identity.getByRole('button', { name: 'Confirm' }).click();
     await expect(identity).toBeHidden();
-    await expect(row.getByText('Enabled', { exact: true })).toBeVisible();
+    await expect(state).toHaveText(/^Enabled\s*Credentials set · Certificate pin set$/);
     const assetId = await page.evaluate(async (assetName) => {
       const response = await fetch('/api/v1/nodes');
       const info = await response.json() as Schema['Nodes'];
