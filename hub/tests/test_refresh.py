@@ -45,8 +45,9 @@ def test_ups_identity_mismatch_during_clock_rollback(tmp_path: Path) -> None:
             return await super().read(source)
 
     driver = RollbackDriver(database)
+    account = provision(database)
     with fixture_client(database, clock=driver.clock) as client:
-        login(client, provision(database))
+        login(client, account)
 
         async def exercise() -> None:
             await driver.tick()

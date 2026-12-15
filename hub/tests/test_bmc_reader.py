@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from typing import Any
 
@@ -12,7 +13,7 @@ from hub.tests.bmc import IDENTITY, create, draft, leaves, peer_at
 from hub.tests.readers import READERS, ReaderCase, change, enable, observation, query
 from hub.tests.sentry import poll
 from hub.tests.sim.redfish import OTHER_UUID, ROOT, Certificate, Peer, Request
-from hub.tests.support import provision
+from hub.tests.support import INVENTORY, fixture_client, login, provision, seeded
 
 __all__ = ["leaves", "peer_at"]
 
@@ -39,7 +40,9 @@ def test_bmc_adapter_admitted(readers: ReaderCase, peer_at: Callable[..., Peer])
     assert source["revision"] == 1
 
 
-def test_bmc_create_attach_and_detect_safe_scope(readers: ReaderCase, peer_at: Callable[..., Peer]) -> None:
+def test_bmc_create_attach_and_detect_safe_scope(
+    readers: ReaderCase, peer_at: Callable[..., Peer], tmp_path: Path,
+) -> None:
     peer = peer_at()
     viewer = provision(readers.database)
     with readers.app() as client, readers.app() as other:
@@ -48,14 +51,34 @@ def test_bmc_create_attach_and_detect_safe_scope(readers: ReaderCase, peer_at: C
         endpoint = draft(peer)
         assert other.post(READERS, headers=viewer_security, json=endpoint).status_code == 403
         assert client.post(READERS, json=endpoint).status_code == 403
+        revision = client.get(INVENTORY).json()["revision"]
+        wrong_kind = client.post(f"{INVENTORY}/assets", headers={
+            **security, "If-Match": f'"inventory-{revision}"',
+        }, json={"kind": "ups", "name": "Synthetic unrelated UPS"})
+        assert wrong_kind.status_code == 201
+        response = client.post(READERS, headers=security, json=draft(peer, asset_id=wrong_kind.json()["id"]))
+        assert (response.status_code, response.json()) == (409, {"detail": "asset_kind"})
         created = create(client, security, peer)
         assert client.delete(f"{READERS}/{created['id']}", headers=security).status_code == 204
         attached = create(client, security, peer, asset_id=created["asset_id"])
         assert attached["asset_id"] == created["asset_id"]
         assert peer.connections == 0
         assert discover(client, security, attached)["identities"] == [IDENTITY]
-        assert query(readers.database, "SELECT kind FROM assets")[0]["kind"] == "node"
+        assert query(readers.database, "SELECT kind FROM assets WHERE id = ?", attached["asset_id"])[0]["kind"] == "node"
         assert not query(readers.database, "SELECT id FROM source_bindings")
+        assert client.delete(f"{READERS}/{attached['id']}", headers=security).status_code == 204
+        revision = client.get(INVENTORY).json()["revision"]
+        retired = client.patch(f"{INVENTORY}/assets/{attached['asset_id']}", headers={
+            **security, "If-Match": f'"inventory-{revision}"',
+        }, json={"retire": True})
+        assert retired.status_code == 200
+        assert client.post(READERS, headers=security, json=draft(peer, asset_id=attached["asset_id"])).status_code == 404
+        assert peer.connections == 4
+    fixture_database = seeded(tmp_path / "fixture")
+    fixture_editor = provision(fixture_database, "editor")
+    with fixture_client(fixture_database) as fixture:
+        security = login(fixture, fixture_editor)
+        assert fixture.post(READERS, headers=security, json=endpoint).status_code == 409
 
 
 def test_bmc_duplicate_host_refused_on_create_and_patch(
@@ -240,8 +263,8 @@ def test_redfish_certificate_mismatch_survives_clock_rollback(
         peer.leaf = leaves[0]
         peer.on_connect = None
         peer.power = "Off"
-        for attempt in ("after-mismatch", "below-high-water"):
-            if attempt == "below-high-water":
+        for verify_peer in (False, True):
+            if verify_peer:
                 poll(readers)
             reading = node(client, source)["bmc"]
             assert (reading["observation"]["quality"], reading["observation"]["identity"]) == ("uncertain", "mismatch")
