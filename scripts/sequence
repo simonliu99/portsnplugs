@@ -60,6 +60,7 @@ case "$focus" in
     readers-pdu) steps=(checkout image readers-pdu) ;;
     readers-switch) steps=(checkout image readers-switch) ;;
     readers-redfish) steps=(checkout image readers-redfish) ;;
+    ipmi-qualification) steps=(checkout python-env python-deps hub-tests ipmi-peer-build ipmi-qualification) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
@@ -202,6 +203,7 @@ for phase in "${steps[@]}"; do
             live_tests=hub/tests/test_live_readers.py
             nut_tests=hub/tests/test_nut_reader.py
             case "$focus" in
+                ipmi-qualification) tests=(hub/tests/test_ipmi_reader.py) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
@@ -444,6 +446,11 @@ for phase in "${steps[@]}"; do
         readers-pdu) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" pdu ;;
         readers-switch) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" switch ;;
         readers-redfish) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" redfish ;;
+        ipmi-peer-build)
+            step "$phase" 240 env GOCACHE="$run/go-cache" GOMODCACHE="$run/go-modules" \
+                go -C deploy/tests/ipmi build -mod=readonly -o "$run/ipmi-peer" . ;;
+        ipmi-qualification)
+            check "$phase" 45 env PYTHONPATH=. "$python" deploy/tests/ipmi-qualification.py "$run/ipmi-peer" ;;
         portability)
             if [[ "$focus" == portability-* ]]; then
                 check "$phase" 160 deploy/tests/portability.sh "$image" "$run" "$project" "${focus#portability-}"
