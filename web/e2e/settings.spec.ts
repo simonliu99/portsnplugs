@@ -163,7 +163,7 @@ test.describe('with a CLI export', () => {
     await expect(page.getByRole('heading', { name: 'Demo switch', exact: true })).toBeVisible();
     await expect(page.getByText('Imported verification · fixture-author', { exact: false })).toBeVisible();
     await page.getByRole('link', { name: 'Audit', exact: true }).click();
-    const change = page.getByRole('row').filter({ hasText: 'inventory.import' });
+    const change = page.getByRole('row').filter({ has: page.getByText('Inventory imported', { exact: true }) });
     await change.getByText('Details', { exact: true }).click();
     await expect(change.getByText(data.site_name, { exact: true })).toBeVisible();
   });

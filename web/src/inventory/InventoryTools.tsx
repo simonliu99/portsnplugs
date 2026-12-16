@@ -28,6 +28,10 @@ function AssetTools({ asset, open }: { asset: InventoryAsset; open: OpenDraft })
         {asset.management_address && <> · {asset.management_address}</>}
       </div>
       <div className="inventory-actions">
+        <Button size="sm" variant="link" asChild>
+          <a href={'/audit?' + new URLSearchParams({ asset_id: asset.id })}
+            aria-label={'View audit history for ' + asset.name}>View audit history</a>
+        </Button>
         <Button size="sm" aria-label={'Edit ' + asset.name}
           onClick={(event) => open({ type: 'editAsset', assetId: asset.id }, event.currentTarget)}>Edit</Button>
         <Button size="sm" aria-label={'Retire ' + asset.name}
