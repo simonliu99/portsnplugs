@@ -53,13 +53,15 @@ test.describe('live reader configuration', () => {
     const anonymous = await request.get(inventoryPath);
     expect(anonymous.status()).toBe(401);
     await page.route(inventoryPath, (route) => route.fulfill({ response: anonymous }), { times: 1 });
-    const readerConfig = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === readerPath && response.request().method() === 'GET');
-    const refused = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === inventoryPath && response.request().method() === 'GET');
-    await page.getByRole('link', { name: 'Sources', exact: true }).click();
-    expect((await readerConfig).status()).toBe(200);
-    expect((await refused).status()).toBe(401);
+    const [readerConfig, refused] = await Promise.all([
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname === readerPath && response.request().method() === 'GET'),
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname === inventoryPath && response.request().method() === 'GET'),
+      page.getByRole('link', { name: 'Sources', exact: true }).click(),
+    ]);
+    expect(readerConfig.status()).toBe(200);
+    expect(refused.status()).toBe(401);
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add reader source' })).toHaveCount(0);
   });

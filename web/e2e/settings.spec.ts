@@ -96,10 +96,11 @@ test.describe('with a CLI export', () => {
     await page.getByLabel('Inventory export').setInputFiles(file);
     await expect(page.getByRole('group', { name: 'Import preview' })).toContainText('Export revision');
     await context.clearCookies();
-    const refused = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === importPath && response.request().method() === 'POST');
-    await page.getByRole('button', { name: /^Import into / }).click();
-    const response = await refused;
+    const [response] = await Promise.all([
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname === importPath && response.request().method() === 'POST'),
+      page.getByRole('button', { name: /^Import into / }).click(),
+    ]);
     expect(response.status()).toBe(401);
     expect(response.request().headers()['content-type']).toBe('application/octet-stream');
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
