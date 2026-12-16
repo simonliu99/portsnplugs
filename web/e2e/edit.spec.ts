@@ -1,14 +1,43 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, type Response } from '@playwright/test';
 import type { Inventory, InventoryAsset, InventoryLink } from '../src/inventory/api';
 import { signIn, test } from './fixtures';
 
 test.use({ seeded: false });
 
 async function startDraft(page: Page, trigger: string, title = trigger) {
-  await page.getByRole('button', { name: trigger, exact: true }).click();
+  return openDraft(page, page.getByRole('button', { name: trigger, exact: true }), title);
+}
+
+async function openDraft(page: Page, trigger: Locator, title: string) {
+  await trigger.click();
+  return readyDraft(page, title);
+}
+
+async function readyDraft(page: Page, title: string) {
   const dialog = page.getByRole('dialog', { name: title, exact: true });
   await expect(dialog.getByText(/Inventory revision \d+/)).toBeVisible();
   return dialog;
+}
+
+const inventoryPath = '/api/v1/inventory';
+const assetsPath = inventoryPath + '/assets';
+
+function inventoryReply(page: Page, method: string, pathname: string) {
+  return page.waitForResponse((response) =>
+    response.request().method() === method && new URL(response.url()).pathname === pathname);
+}
+
+function inventoryStatus(page: Page) {
+  return inventoryFeedback(page).getByRole('status');
+}
+
+function inventoryFeedback(page: Page) {
+  return page.getByRole('group', { name: 'Inventory save feedback', includeHidden: true });
+}
+
+function editRow(page: Page, name: string, region?: string) {
+  const area = region ? page.getByRole('region', { name: region, exact: true }) : page;
+  return area.getByRole('button', { name: 'Edit ' + name, exact: true });
 }
 
 async function addAsset(page: Page, kind: string, name: string) {
@@ -103,7 +132,10 @@ test('edits unseeded inventory, checks shared wiring and history, and enforces v
   expect(empty.inventory.assets).toEqual([]);
   expect(empty.inventory.links).toEqual([]);
 
+  const created = inventoryReply(page, 'POST', assetsPath);
   await addAsset(page, 'switch', 'Workshop switch');
+  expect((await created).status()).toBe(201);
+  await expect(inventoryStatus(page)).toHaveText('Inventory saved.');
   await openDetails(page, 'Manage assets and components');
   await addComponent(page, 'port', 'Uplink');
   const switchPanel = page.getByRole('region', { name: 'Workshop switch', exact: true });
@@ -178,6 +210,7 @@ test('edits unseeded inventory, checks shared wiring and history, and enforces v
   await replace.getByLabel('I verified these endpoints').check();
   await replace.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(replace).toBeHidden();
+  await expect(inventoryStatus(page)).toHaveText('Inventory saved.');
   const replacement = activeLink((await readInventory(page)).inventory);
   expect(replacement.id).not.toBe(firstLink.id);
   expect(replacement.a).toEqual({ asset_id: pdu.id, component_id: secondOutlet.id });
@@ -288,13 +321,15 @@ async function saveEdit(dialog: Locator) {
   await expect(dialog).toBeHidden();
 }
 
-async function reviewStaleEdit(page: Page, dialog: Locator) {
+async function reviewStaleEdit(page: Page, dialog: Locator, openedTag: string) {
   const [response] = await Promise.all([
     page.waitForResponse((reply) => reply.request().method() === 'PATCH'
       && reply.url().includes('/api/v1/inventory/assets/')),
     dialog.getByRole('button', { name: 'Save', exact: true }).click(),
   ]);
   expect(response.status()).toBe(412);
+  expect(response.request().headers()['if-match']).toBe(openedTag);
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Refresh and review' }).click();
   await expect(dialog.getByText(/Review the latest inventory before saving your draft/)).toBeVisible();
 }
@@ -310,17 +345,18 @@ test('keeps a stale draft open while preserving another editor’s changes', asy
     const other = await otherContext.newPage();
     await signIn(page, '/networking', editor);
     await addAsset(page, 'switch', 'Shared switch');
-    await openDetails(page, 'Manage assets and components');
     await signIn(other, '/networking', otherEditor);
-    await openDetails(other, 'Manage assets and components');
+    await addAsset(other, 'switch', 'Other switch');
+    const fresh = await readInventory(other);
 
-    const rename = await startDraft(page, 'Edit Shared switch', 'Edit asset');
+    const rename = await openDraft(page, editRow(page, 'Shared switch', 'Shared switch'), 'Edit asset');
+    await expect(rename.getByText('Inventory revision ' + fresh.inventory.revision, { exact: true })).toBeVisible();
     await rename.getByLabel('Name', { exact: true }).fill('Renamed switch');
-    const address = await startDraft(other, 'Edit Shared switch', 'Edit asset');
+    const address = await openDraft(other, editRow(other, 'Shared switch', 'Shared switch'), 'Edit asset');
     await address.getByLabel('Management address').fill('192.0.2.50');
     await saveEdit(address);
 
-    await reviewStaleEdit(page, rename);
+    await reviewStaleEdit(page, rename, fresh.etag);
     await expect(rename.getByLabel('Name', { exact: true })).toHaveValue('Renamed switch');
     await expect(rename.getByLabel('Overwrite these fields')).toHaveCount(0);
     await saveEdit(rename);
@@ -328,13 +364,13 @@ test('keeps a stale draft open while preserving another editor’s changes', asy
     expect(renamed.management_address).toBe('192.0.2.50');
 
     await other.reload();
-    await openDetails(other, 'Manage assets and components');
-    const sameField = await startDraft(page, 'Edit Renamed switch', 'Edit asset');
+    const overlapping = await readInventory(page);
+    const sameField = await openDraft(page, editRow(page, 'Renamed switch', 'Renamed switch'), 'Edit asset');
     await sameField.getByLabel('Name', { exact: true }).fill('Chosen name');
-    const concurrent = await startDraft(other, 'Edit Renamed switch', 'Edit asset');
+    const concurrent = await openDraft(other, editRow(other, 'Renamed switch', 'Renamed switch'), 'Edit asset');
     await concurrent.getByLabel('Name', { exact: true }).fill('Concurrent name');
     await saveEdit(concurrent);
-    await reviewStaleEdit(page, sameField);
+    await reviewStaleEdit(page, sameField, overlapping.etag);
     await expect(sameField.getByText('Name changed to Concurrent name while this draft was open.')).toBeVisible();
     await expect(sameField.getByLabel('Name', { exact: true })).toHaveValue('Chosen name');
     await expect(sameField.getByLabel('Overwrite these fields')).not.toBeChecked();
@@ -355,14 +391,14 @@ test('keeps a stale draft open while preserving another editor’s changes', asy
     await addComponent(page, 'bank', 'Original bank');
     await addComponent(page, 'bank', 'New bank');
     await addComponent(page, 'outlet', 'Shared outlet', 'Original bank');
+    const original = await readInventory(page);
     await other.goto('/power');
-    await openDetails(other, 'Manage assets and components');
-    const relabel = await startDraft(page, 'Edit Shared PDU / Shared outlet', 'Edit component');
+    const relabel = await openDraft(page, editRow(page, 'Shared PDU / Shared outlet', 'Shared PDU'), 'Edit component');
     await relabel.getByLabel('Label', { exact: true }).fill('Named outlet');
-    const move = await startDraft(other, 'Edit Shared PDU / Shared outlet', 'Edit component');
+    const move = await openDraft(other, editRow(other, 'Shared PDU / Shared outlet', 'Shared PDU'), 'Edit component');
     await move.getByLabel('Bank', { exact: true }).selectOption({ label: 'New bank' });
     await saveEdit(move);
-    await reviewStaleEdit(page, relabel);
+    await reviewStaleEdit(page, relabel, original.etag);
     await expect(relabel.getByLabel('Label', { exact: true })).toHaveValue('Named outlet');
     await expect(relabel.getByLabel('Overwrite these fields')).toHaveCount(0);
     await saveEdit(relabel);
@@ -380,12 +416,16 @@ test('restores focus and holds a busy dialog', async ({ page, fixtureServer }) =
   if (!editor) throw new Error('Editor account was not provisioned');
   await signIn(page, '/networking', editor);
   await addAsset(page, 'switch', 'Focus switch');
-  await openDetails(page, 'Manage assets and components');
   const asset = namedAsset((await readInventory(page)).inventory, 'Focus switch');
   const triggerName = 'Edit Focus switch';
   const trigger = page.getByRole('button', { name: triggerName, exact: true });
 
-  const escaped = await startDraft(page, triggerName, 'Edit asset');
+  await page.locator('summary').filter({ hasText: 'Ended link history' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('Enter');
+  const escaped = await readyDraft(page, 'Edit asset');
+  await expect(escaped.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(escaped).toBeHidden();
   await expect(trigger).toBeFocused();
@@ -423,5 +463,386 @@ test('restores focus and holds a busy dialog', async ({ page, fixtureServer }) =
   }
   await expect(dialog).toBeHidden();
   expect(namedAsset((await readInventory(page)).inventory, 'Focus switch').management_address).toBe('192.0.2.50');
+  await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
   await expect(trigger).toBeFocused();
+});
+
+test.describe('populated inventory', () => {
+  test.use({ seeded: true });
+
+  test('opens editor drafts from inventory rows', async ({ page, fixtureServer }) => {
+    test.setTimeout(60_000);
+    const { editor } = fixtureServer.accounts;
+    if (!editor) throw new Error('Editor account was not provisioned');
+    await signIn(page, '/networking', editor);
+    for (const [path, region, assetId, name, componentId] of [
+      ['/networking', 'Demo switch', 'fabric', 'p3', 'p3'],
+      ['/networking', 'Demo switch', 'fabric', 'Demo switch'],
+      ['/power', 'Demo PDU A', 'strip-a', 'o1', 'o1'],
+      ['/power', 'Demo PDU A', 'strip-a', 'Demo PDU A'],
+      ['/power', 'Demo UPS', 'standby', 'Demo UPS'],
+      ['/nodes', undefined, 'compute', 'Dual-fed node'],
+    ] as const) {
+      await page.goto(path);
+      await expect(page.getByText('Manage assets and components', { exact: true })).toBeVisible();
+      await expect(page.locator('details[open]')).toHaveCount(0);
+      const area = region ? page.getByRole('region', { name: region, exact: true }) : page;
+      const row = componentId ? area.getByRole('row').filter({
+        has: page.getByRole('cell', { name, exact: true }),
+      }) : area;
+      const trigger = row.getByRole('button', { name: 'Edit ' + (componentId ? region + ' / ' + name : name), exact: true });
+      if (path === '/nodes') {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.getByRole('link', { name, exact: true }).focus();
+        await page.keyboard.press('Tab');
+        await expect(trigger).toBeFocused();
+        await expect(trigger).toBeInViewport();
+      }
+      const dialog = await openDraft(page, trigger, componentId ? 'Edit component' : 'Edit asset');
+      const field = dialog.getByLabel(componentId ? 'Label' : 'Name', { exact: true });
+      await expect(field).toHaveValue(name);
+      await field.fill(name + ' updated');
+      const target = assetsPath + '/' + assetId + (componentId ? '/components/' + componentId : '');
+      const reply = inventoryReply(page, 'PATCH', target);
+      await saveEdit(dialog);
+      const response = await reply;
+      expect(response.status()).toBe(200);
+      expect(response.request().postDataJSON()).toEqual({ [componentId ? 'label' : 'name']: name + ' updated' });
+      const asset = (await readInventory(page)).inventory.assets.find(({ id }) => id === assetId);
+      if (componentId) expect(asset?.components.find(({ id }) => id === componentId)?.label).toBe(name + ' updated');
+      else expect(asset?.name).toBe(name + ' updated');
+    }
+    await page.getByRole('link', { name: 'Dual-fed node updated', exact: true }).click();
+    await expect(page).toHaveURL('/nodes/compute');
+    await expect(page.getByRole('heading', { name: 'Dual-fed node updated', level: 1 })).toBeVisible();
+  });
+
+  test('keeps inventory row actions editor-only', async ({ page, fixtureServer }) => {
+    const calls: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === inventoryPath) calls.push(request.method());
+    });
+    await signIn(page, '/networking', fixtureServer.accounts.viewer);
+    await expect(page.getByRole('region', { name: 'Demo switch' }).getByRole('cell', { name: 'p3' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Inventory editing' })).toHaveCount(0);
+    await page.goto('/power');
+    await expect(page.getByRole('region', { name: 'Demo PDU A' }).getByRole('cell', { name: 'o1' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Demo UPS' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+    await expect(page.getByText('Manage assets and components')).toHaveCount(0);
+    await page.goto('/nodes');
+    const node = page.getByRole('link', { name: 'Dual-fed node', exact: true });
+    await expect(node).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Inventory editing' })).toHaveCount(0);
+    await node.click();
+    await expect(page).toHaveURL('/nodes/compute');
+    await expect(page.getByRole('heading', { name: 'Dual-fed node', level: 1 })).toBeVisible();
+    expect(calls).toEqual([]);
+  });
+
+  test('restores focus when the edited row moves', async ({ page, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    if (!editor) throw new Error('Editor account was not provisioned');
+    await signIn(page, '/power', editor);
+    await openDetails(page, 'Manage assets and components');
+    const pduTools = page.getByRole('listitem').filter({
+      has: page.getByRole('button', { name: 'Retire Demo PDU A', exact: true }),
+    });
+    const bank = await openDraft(page, pduTools.getByRole('button', { name: 'Add bank', exact: true }), 'Add bank');
+    await bank.getByLabel('Label').fill('Second bank');
+    await saveEdit(bank);
+    await openDetails(page, 'Manage assets and components');
+
+    const move = await openDraft(page, editRow(page, 'Demo PDU A / o2', 'Demo PDU A'), 'Edit component');
+    await move.getByLabel('Bank').selectOption({ label: 'Second bank' });
+    await saveEdit(move);
+    await expect(page.getByRole('table', { name: 'Bank Second bank' }).getByRole('cell', { name: 'o2' })).toBeVisible();
+    await expect(inventoryFeedback(page)).toBeFocused();
+    await expect(inventoryStatus(page)).toHaveText('Inventory saved.');
+
+    await page.goto('/nodes/inventory-only');
+    await openDetails(page, 'Manage assets and components');
+    const retire = await startDraft(page, 'Retire Inventory-only node', 'Retire asset');
+    await retire.getByRole('button', { name: 'Retire asset', exact: true }).click();
+    await expect(page.getByText('Node not found', { exact: true })).toBeVisible();
+    await expect(inventoryFeedback(page)).toBeFocused();
+    await expect(inventoryStatus(page)).toHaveText('Inventory saved.');
+  });
+
+  test('keeps a stale draft open when another editor retires the target', async ({ page, browser, fixtureServer }) => {
+    const { editor, otherEditor } = fixtureServer.accounts;
+    if (!editor || !otherEditor) throw new Error('Two editor accounts are required');
+    await signIn(page, '/nodes', editor);
+    const previous = await readInventory(page);
+    const dialog = await openDraft(page, editRow(page, 'Inventory-only node'), 'Edit asset');
+    await dialog.getByLabel('Name', { exact: true }).fill('Draft for retired node');
+    const other = await browser.newPage({ baseURL: fixtureServer.origin });
+    try {
+      await signIn(other, '/nodes/inventory-only', otherEditor);
+      await openDetails(other, 'Manage assets and components');
+      const retire = await startDraft(other, 'Retire Inventory-only node', 'Retire asset');
+      await retire.getByRole('button', { name: 'Retire asset', exact: true }).click();
+      await expect(other.getByText('Node not found', { exact: true })).toBeVisible();
+    } finally {
+      await other.close();
+    }
+    await reviewStaleEdit(page, dialog, previous.etag);
+    await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('Draft for retired node');
+    await expect(dialog.getByText('This item is no longer available for editing')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
+  });
+
+  test('announces each committed inventory save', async ({ page, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    if (!editor) throw new Error('Editor account was not provisioned');
+    await signIn(page, '/networking', editor);
+    const status = inventoryStatus(page);
+    await expect(status).toHaveAttribute('aria-atomic', 'true');
+    await expect(status).toHaveText('');
+    const region = await status.elementHandle();
+    const path = assetsPath + '/fabric';
+    const before = await readInventory(page);
+    const first = await openDraft(page, editRow(page, 'Demo switch', 'Demo switch'), 'Edit asset');
+    await first.getByLabel('Name', { exact: true }).fill('First saved switch');
+
+    let signalHeld!: () => void;
+    const held = new Promise<void>((resolve) => { signalHeld = resolve; });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(path, async (route) => {
+      signalHeld();
+      await released;
+      await route.continue();
+    }, { times: 1 });
+    const committed = inventoryReply(page, 'PATCH', path);
+    try {
+      await first.getByRole('button', { name: 'Save', exact: true }).click();
+      await held;
+      await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
+    } finally {
+      release();
+    }
+    expect((await committed).status()).toBe(200);
+    await expect(first).toBeHidden();
+    await expect(status).toHaveText('Inventory saved.');
+    expect(await status.evaluate((node, original) => node === original, region)).toBe(true);
+    const after = await readInventory(page);
+    expect(after.etag).not.toBe(before.etag);
+    expect(namedAsset(after.inventory, 'First saved switch').id).toBe('fabric');
+
+    const second = await openDraft(page, editRow(page, 'First saved switch', 'First saved switch'), 'Edit asset');
+    await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
+    await second.getByLabel('Name', { exact: true }).fill('Second saved switch');
+    await saveEdit(second);
+    await expect(status).toHaveText('Inventory saved.');
+    await expect(page.getByRole('region', { name: 'Second saved switch' })).toBeVisible();
+    expect(namedAsset((await readInventory(page)).inventory, 'Second saved switch').id).toBe('fabric');
+
+    const denied = await openDraft(page, editRow(page, 'Second saved switch', 'Second saved switch'), 'Edit asset');
+    await denied.getByLabel('Management address').fill('192.0.2.16');
+    await page.route(path, async (route) => {
+      const reply = await route.fetch({ headers: { ...await route.request().allHeaders(), 'x-csrf-token': 'invalid' } });
+      await route.fulfill({ response: reply });
+    }, { times: 1 });
+    const forbidden = inventoryReply(page, 'PATCH', path);
+    await denied.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await forbidden).status()).toBe(403);
+    await expect(denied.getByText('This session cannot edit inventory')).toBeVisible();
+    await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
+    await page.route(path, (route) => route.abort(), { times: 1 });
+    await denied.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(denied.getByText('Could not save inventory')).toBeVisible();
+    await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
+    await denied.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    expect(namedAsset((await readInventory(page)).inventory, 'Second saved switch').management_address).toBeNull();
+  });
+
+  test('shows only allowlisted field errors and keeps edits', async ({ page, fixtureServer }) => {
+    test.setTimeout(60_000);
+    const { editor } = fixtureServer.accounts;
+    if (!editor) throw new Error('Editor account was not provisioned');
+    const marker = 'PRIVATE-VALIDATION-MARKER';
+    const attempted = marker + 'x'.repeat(120);
+    await signIn(page, '/networking', editor);
+    const assetPath = assetsPath + '/fabric';
+    const dialog = await openDraft(page, editRow(page, 'Demo switch', 'Demo switch'), 'Edit asset');
+    const address = dialog.getByLabel('Management address');
+    await address.fill(attempted);
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    const invalidAddress = inventoryReply(page, 'PATCH', assetPath);
+    await save.click();
+    const response = await invalidAddress;
+    expect(response.status()).toBe(422);
+    expect(response.request().postDataJSON()).toEqual({ management_address: attempted });
+    const issue = { type: 'invalid_request', loc: ['body'], msg: 'Invalid request', field: 'management_address' };
+    expect(await response.json()).toEqual({ detail: [issue] });
+    expect(await response.text()).not.toContain(marker);
+    await expect(address).toHaveValue(attempted);
+    await expect(address).toHaveAttribute('aria-invalid', 'true');
+    await expect(address).toHaveAccessibleDescription('Enter a management address of up to 120 characters.');
+    await expect(dialog.getByLabel('Name', { exact: true })).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
+
+    const original = await response.json() as { detail: typeof issue[] };
+    for (const body of ['{', JSON.stringify({ detail: [{ ...original.detail[0], field: marker, msg: marker }] }),
+      JSON.stringify({ detail: marker })]) {
+      await address.fill(attempted + body.length);
+      await expect(address).not.toHaveAttribute('aria-invalid', 'true');
+      await page.route(assetPath, (route) => route.fulfill({ status: 422, contentType: 'application/json', body }), { times: 1 });
+      const rejected = inventoryReply(page, 'PATCH', assetPath);
+      await save.click();
+      expect((await rejected).status()).toBe(422);
+      await expect(dialog.getByText('Check the requested values and endpoint selections')).toBeVisible();
+      await expect(dialog.getByText(marker)).toHaveCount(0);
+      await expect(address).toHaveValue(attempted + body.length);
+      await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
+    }
+    await address.fill('192.0.2.42');
+    const valid = inventoryReply(page, 'PATCH', assetPath);
+    await saveEdit(dialog);
+    expect((await valid).status()).toBe(200);
+    expect(namedAsset((await readInventory(page)).inventory, 'Demo switch').management_address).toBe('192.0.2.42');
+
+    async function receivedValidation(method: string, path: string, bodyOverride: Record<string, unknown>,
+      saveButton: Locator): Promise<Response> {
+      await page.route(path, async (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        const response = await route.fetch({ postData: { ...body, ...bodyOverride } });
+        await route.fulfill({ response });
+      }, { times: 1 });
+      const pending = inventoryReply(page, method, path);
+      await saveButton.click();
+      const rejected = await pending;
+      expect(rejected.status()).toBe(422);
+      expect(await rejected.text()).not.toContain(marker);
+      return rejected;
+    }
+
+    const link = await startDraft(page, 'Add link');
+    await link.getByLabel('Switch port').selectOption('fabric/p3');
+    await link.getByLabel('Node interface').selectOption('compute/eth0');
+    await link.getByLabel('Evidence note').fill('Synthetic wiring validation');
+    await link.getByLabel('I verified these endpoints').check();
+    const endpointError = await receivedValidation('POST', inventoryPath + '/links',
+      { a: { asset_id: marker, component_id: marker }, confirmed: false }, link.getByRole('button', { name: 'Save' }));
+    expect(await endpointError.json()).toEqual({ detail: [{ ...issue, field: 'a' }, { ...issue, field: 'confirmed' }] });
+    await expect(link.getByLabel('Switch port')).toHaveAccessibleDescription('Select the first endpoint again.');
+    await expect(link.getByLabel('I verified these endpoints')).toHaveAccessibleDescription('Confirm that you verified the endpoints.');
+    await link.getByLabel('Switch port').selectOption('fabric/p1');
+    await expect(link.getByLabel('Switch port')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(link.getByLabel('I verified these endpoints')).not.toHaveAttribute('aria-invalid', 'true');
+    await link.getByRole('button', { name: 'Cancel' }).click();
+
+    const port = await openDraft(page, editRow(page, 'Demo switch / p3', 'Demo switch'), 'Edit component');
+    await port.getByLabel('Label').fill('Attempted port label');
+    const hiddenBank = await receivedValidation('PATCH', assetPath + '/components/p3', { bank_id: marker },
+      port.getByRole('button', { name: 'Save' }));
+    expect(await hiddenBank.json()).toEqual({ detail: [{ ...issue, field: 'bank_id' }] });
+    await expect(port.getByLabel('Bank')).toHaveCount(0);
+    await expect(port.getByLabel('Label')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(port.getByText('Check the requested values and endpoint selections')).toBeVisible();
+    await port.getByRole('button', { name: 'Cancel' }).click();
+
+    await page.goto('/power');
+    const outlet = await openDraft(page, editRow(page, 'Demo PDU A / o2', 'Demo PDU A'), 'Edit component');
+    await outlet.getByLabel('Label').fill('Attempted outlet label');
+    const outletError = await receivedValidation('PATCH', assetsPath + '/strip-a/components/o2', { bank_id: marker },
+      outlet.getByRole('button', { name: 'Save' }));
+    expect(await outletError.json()).toEqual({ detail: [{ ...issue, field: 'bank_id' }] });
+    await expect(outlet.getByLabel('Bank')).toHaveAttribute('aria-invalid', 'true');
+    await expect(outlet.getByLabel('Bank')).toHaveAccessibleDescription('Select an available bank.');
+    await expect(outlet.getByLabel('Label')).toHaveValue('Attempted outlet label');
+    await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
+  });
+
+  for (const stage of ['panel', 'open', 'review', 'create', 'update'] as const) {
+    test('ends the session on a rejected inventory request · ' + stage, async ({ page, context, request, fixtureServer }) => {
+      const { editor } = fixtureServer.accounts;
+      if (!editor) throw new Error('Editor account was not provisioned');
+      await signIn(page, stage === 'panel' ? '/audit' : '/networking', editor);
+      const trigger = editRow(page, 'Demo switch', 'Demo switch');
+      const panel = page.getByText('Manage assets and components', { exact: true });
+      if (stage !== 'panel') await expect(panel).toBeVisible();
+
+      if (stage === 'create' || stage === 'update') {
+        const create = stage === 'create';
+        const dialog = create
+          ? await startDraft(page, 'Add switch') : await openDraft(page, trigger, 'Edit asset');
+        await dialog.getByLabel('Name', { exact: true }).fill('Rejected synthetic save');
+        await context.clearCookies();
+        const refused = inventoryReply(page, create ? 'POST' : 'PATCH', create ? assetsPath : assetsPath + '/fabric');
+        await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+        expect((await refused).status()).toBe(401);
+      } else {
+        let dialog: Locator | undefined;
+        if (stage === 'review') {
+          dialog = await openDraft(page, trigger, 'Edit asset');
+          await dialog.getByLabel('Name', { exact: true }).fill('Draft name');
+          const other = await context.newPage();
+          try {
+            await other.goto('/networking');
+            await addAsset(other, 'switch', 'Concurrent fixture switch');
+          } finally {
+            await other.close();
+          }
+          const stale = inventoryReply(page, 'PATCH', assetsPath + '/fabric');
+          await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+          expect((await stale).status()).toBe(412);
+        }
+        const unauthorized = await request.get(inventoryPath);
+        expect(unauthorized.status()).toBe(401);
+        await page.route(inventoryPath, (route) => route.fulfill({ response: unauthorized }), { times: 1 });
+        const refused = inventoryReply(page, 'GET', inventoryPath);
+        if (stage === 'panel') await page.getByRole('link', { name: 'Networking', exact: true }).click();
+        else if (dialog) await dialog.getByRole('button', { name: 'Refresh and review' }).click();
+        else await trigger.click();
+        expect((await refused).status()).toBe(401);
+      }
+      await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+      await expect(panel).toHaveCount(0);
+      await expect(page.getByText('Inventory saved.', { exact: true })).toHaveCount(0);
+    });
+  }
+
+  test('ignores a late unauthorized reply to an abandoned draft read', async ({ page, request, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    if (!editor) throw new Error('Editor account was not provisioned');
+    await signIn(page, '/networking', editor);
+    await expect(page.getByText('Manage assets and components', { exact: true })).toBeVisible();
+    const unauthorized = await request.get(inventoryPath);
+    expect(unauthorized.status()).toBe(401);
+    await page.evaluate(({ path, body, status }) => {
+      const fetchLive = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        if (input !== path) return fetchLive(input, init);
+        window.fetch = fetchLive;
+        const root = document.documentElement;
+        root.dataset.lateReply = 'pending';
+        init?.signal?.addEventListener('abort', () => { root.dataset.lateReply = 'aborted'; }, { once: true });
+        await new Promise<void>((release) => {
+          window.addEventListener('release-late-reply', () => release(), { once: true });
+        });
+        root.dataset.lateReply = 'released';
+        return new Response(body, { status });
+      };
+    }, { path: inventoryPath, body: await unauthorized.text(), status: unauthorized.status() });
+
+    const trigger = editRow(page, 'Demo switch', 'Demo switch');
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: 'Edit asset' });
+    await expect(page.locator('html')).toHaveAttribute('data-late-reply', 'pending');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('html')).toHaveAttribute('data-late-reply', 'aborted');
+    await page.evaluate(() => window.dispatchEvent(new Event('release-late-reply')));
+    await expect(page.locator('html')).toHaveAttribute('data-late-reply', 'released');
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    const fresh = inventoryReply(page, 'GET', inventoryPath);
+    await openDraft(page, trigger, 'Edit asset');
+    expect((await fresh).status()).toBe(200);
+  });
 });

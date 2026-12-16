@@ -1,7 +1,7 @@
 import { DataTable } from '@/components/ui/data-table';
 import { Panel } from '@/components/ui/panel';
 import { useRead } from '../api';
-import { InventoryTools } from '../inventory/InventoryTools';
+import { EditInventoryButton, InventoryTools } from '../inventory/InventoryTools';
 import { Switches } from './Networking';
 import { PowerStrips } from './Power';
 import { ReadPage, SourceDetails, amount } from './shared';
@@ -10,19 +10,27 @@ export function Nodes() {
   const page = useRead('/api/v1/nodes');
   return (
     <ReadPage title="Nodes" site={page.data?.site} loading={page.pending} error={page.error} retry={page.retry}>
-      <InventoryTools kinds={['node']} onSaved={page.retry} />
-      {page.data && (
-        <Panel flush>
-          <DataTable label="Nodes" empty="No nodes">
-            <DataTable.Head><DataTable.Cell>Node</DataTable.Cell></DataTable.Head>
-            {page.data.nodes.map((node) => (
-              <DataTable.Row key={node.id} href={'/nodes/' + node.id}>
-                <DataTable.Cell>{node.name}</DataTable.Cell>
-              </DataTable.Row>
-            ))}
-          </DataTable>
-        </Panel>
-      )}
+      <InventoryTools kinds={['node']} onSaved={page.retry}>
+        {(open) => page.data && (
+          <Panel flush>
+            <DataTable label="Nodes" empty="No nodes">
+              <DataTable.Head>
+                <DataTable.Cell>Node</DataTable.Cell>
+                {open && <DataTable.Cell>Actions</DataTable.Cell>}
+              </DataTable.Head>
+              {page.data.nodes.map((node) => {
+                const href = '/nodes/' + node.id;
+                return (
+                  <DataTable.Row key={node.id} href={open ? undefined : href}>
+                    <DataTable.Cell>{open ? <a href={href}>{node.name}</a> : node.name}</DataTable.Cell>
+                    {open && <DataTable.Cell><EditInventoryButton asset={node} open={open} /></DataTable.Cell>}
+                  </DataTable.Row>
+                );
+              })}
+            </DataTable>
+          </Panel>
+        )}
+      </InventoryTools>
     </ReadPage>
   );
 }
@@ -33,9 +41,9 @@ export function NodeDetail({ id }: { id: string }) {
   return (
     <ReadPage title={node?.asset.name || 'Node'} site={page.data?.site} loading={page.pending} error={page.error}
       retry={page.retry} back={{ label: 'Nodes', href: '/nodes' }}>
+      <InventoryTools kinds={['node']} assetId={id} showTools={Boolean(node)} onSaved={page.retry} />
       {node && (
         <>
-          <InventoryTools kinds={['node']} assetId={id} onSaved={page.retry} />
           <Panel title="Metrics" actions={node.grafana_url && <a href={node.grafana_url}>Open Grafana</a>}>
             <SourceDetails source={node.observation} />
             <dl className="facts">

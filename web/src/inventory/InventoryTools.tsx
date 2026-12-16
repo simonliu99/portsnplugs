@@ -2,11 +2,11 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Panel } from '@/components/ui/panel';
 import { Spinner } from '@/components/ui/spinner';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSession } from '../auth';
 import { timestamp } from '../pages/shared';
 import {
-  InventoryError, readInventory, type AssetKind, type Inventory, type InventoryAsset,
+  readInventory, type AssetKind, type Inventory, type InventoryAsset,
   type InventoryLink, type LinkKind,
 } from './api';
 import { assetLabels, componentKinds, componentLabels, DraftDialog, endpointName, type Draft } from './draft';
@@ -14,11 +14,28 @@ import { assetLabels, componentKinds, componentLabels, DraftDialog, endpointName
 type Props = {
   kinds: AssetKind[];
   assetId?: string;
+  showTools?: boolean;
   linkKind?: LinkKind;
   onSaved: () => void;
+  children?: (open?: OpenDraft) => ReactNode;
 };
 
-type OpenDraft = (draft: Draft, opener: HTMLButtonElement) => void;
+export type OpenDraft = (draft: Draft, opener: HTMLButtonElement) => void;
+
+export function EditInventoryButton({ asset, component, open }: {
+  asset: { id: string; name: string };
+  component?: { id: string; label: string };
+  open: OpenDraft;
+}) {
+  const draft: Draft = component
+    ? { type: 'editComponent', assetId: asset.id, componentId: component.id }
+    : { type: 'editAsset', assetId: asset.id };
+  const name = component ? asset.name + ' / ' + component.label : asset.name;
+  return (
+    <Button size="sm" aria-label={'Edit ' + name}
+      onClick={(event) => open(draft, event.currentTarget)}>Edit</Button>
+  );
+}
 
 function AssetTools({ asset, open }: { asset: InventoryAsset; open: OpenDraft }) {
   return (
@@ -32,8 +49,7 @@ function AssetTools({ asset, open }: { asset: InventoryAsset; open: OpenDraft })
           <a href={'/audit?' + new URLSearchParams({ asset_id: asset.id })}
             aria-label={'View audit history for ' + asset.name}>View audit history</a>
         </Button>
-        <Button size="sm" aria-label={'Edit ' + asset.name}
-          onClick={(event) => open({ type: 'editAsset', assetId: asset.id }, event.currentTarget)}>Edit</Button>
+        <EditInventoryButton asset={asset} open={open} />
         <Button size="sm" aria-label={'Retire ' + asset.name}
           onClick={(event) => open({ type: 'retireAsset', assetId: asset.id }, event.currentTarget)}>Retire</Button>
         {componentKinds[asset.kind].map((kind) => (
@@ -57,10 +73,7 @@ function AssetTools({ asset, open }: { asset: InventoryAsset; open: OpenDraft })
                 {bank && <> · Bank {bank.label}</>}
               </div>
               {kind !== 'lag' && <div className="inventory-actions">
-                <Button size="sm" aria-label={'Edit ' + asset.name + ' / ' + component.label}
-                  onClick={(event) => open({
-                    type: 'editComponent', assetId: asset.id, componentId: component.id,
-                  }, event.currentTarget)}>Edit</Button>
+                <EditInventoryButton asset={asset} component={component} open={open} />
                 <Button size="sm" aria-label={'Retire ' + asset.name + ' / ' + component.label}
                   onClick={(event) => open({
                     type: 'retireComponent', assetId: asset.id, componentId: component.id,
@@ -108,27 +121,28 @@ function LinkList({ inventory, links, open }: {
   );
 }
 
-function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
+function Editor({ kinds, assetId, showTools = true, linkKind, onSaved, children }: Props) {
   const { expire } = useSession();
   const [inventory, setInventory] = useState<Inventory>();
   const [editing, setEditing] = useState<{ draft: Draft; opener: HTMLButtonElement }>();
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState(true);
   const [error, setError] = useState(false);
+  const [status, setStatus] = useState('');
+  const focusTarget = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!showTools) return;
     const controller = new AbortController();
-    void readInventory(controller.signal).then((snapshot) => {
-      if (!controller.signal.aborted) setInventory(snapshot.inventory);
-    }).catch((failure: unknown) => {
-      if (controller.signal.aborted) return;
-      if (failure instanceof InventoryError && failure.status === 401) expire();
-      else setError(true);
+    void readInventory(expire, controller.signal).then((snapshot) => {
+      if (snapshot && !controller.signal.aborted) setInventory(snapshot.inventory);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true);
     }).finally(() => {
       if (!controller.signal.aborted) setPending(false);
     });
     return () => controller.abort();
-  }, [expire, attempt]);
+  }, [expire, attempt, showTools]);
 
   function reload() {
     setError(false);
@@ -136,10 +150,14 @@ function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
     setAttempt((previous) => previous + 1);
   }
 
-  const open: OpenDraft = (draft, opener) => setEditing({ draft, opener });
+  const open: OpenDraft = (draft, opener) => {
+    setStatus('');
+    setEditing({ draft, opener });
+  };
 
   function saved() {
     setEditing(undefined);
+    setStatus('Inventory saved.');
     reload();
     onSaved();
   }
@@ -155,7 +173,10 @@ function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
 
   return (
     <>
-      <Panel title="Inventory editing" actions={<div className="inventory-actions">
+      <div ref={focusTarget} tabIndex={-1} role="group" aria-label="Inventory save feedback">
+        <div role="status" aria-atomic="true">{status}</div>
+      </div>
+      {showTools && <Panel title="Inventory editing" actions={<div className="inventory-actions">
         {!assetId && kinds.map((kind) => (
           <Button key={kind} onClick={(event) => open({ type: 'addAsset', kind }, event.currentTarget)}>
             Add {assetLabels[kind]}
@@ -185,13 +206,15 @@ function Editor({ kinds, assetId, linkKind, onSaved }: Props) {
             </details>
           </>}
         </div>
-      </Panel>
-      {editing && <DraftDialog {...editing} cancel={() => setEditing(undefined)} saved={saved} />}
+      </Panel>}
+      {children?.(open)}
+      {editing && <DraftDialog {...editing} focusFallback={() => focusTarget.current?.focus()}
+        cancel={() => setEditing(undefined)} saved={saved} />}
     </>
   );
 }
 
 export function InventoryTools(props: Props) {
   const { session } = useSession();
-  return session.role === 'editor' ? <Editor {...props} /> : null;
+  return session.role === 'editor' ? <Editor {...props} /> : props.children?.();
 }

@@ -45,6 +45,25 @@ async function addReader(page: Page, port: number, existing = false) {
 test.describe('live reader configuration', () => {
   test.use({ live: true });
 
+  test('ends the session when reader asset choices are refused', async ({ page, request, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    if (!editor) throw new Error('Editor account was not provisioned');
+    await signIn(page, '/audit', editor);
+    const inventoryPath = '/api/v1/inventory';
+    const anonymous = await request.get(inventoryPath);
+    expect(anonymous.status()).toBe(401);
+    await page.route(inventoryPath, (route) => route.fulfill({ response: anonymous }), { times: 1 });
+    const readerConfig = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === readerPath && response.request().method() === 'GET');
+    const refused = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === inventoryPath && response.request().method() === 'GET');
+    await page.getByRole('link', { name: 'Sources', exact: true }).click();
+    expect((await readerConfig).status()).toBe(200);
+    expect((await refused).status()).toBe(401);
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add reader source' })).toHaveCount(0);
+  });
+
   test('commissions a UPS reader and keeps configuration editor-only', async ({ page, browser, fixtureServer }) => {
     test.setTimeout(75_000);
     const { editor, viewer } = fixtureServer.accounts;
@@ -84,8 +103,9 @@ test.describe('live reader configuration', () => {
     await expect(ups.getByText('96 %', { exact: true })).toBeVisible();
     await expect(ups.getByText('fresh', { exact: true })).toBeVisible();
 
-    await page.locator('summary').filter({ hasText: 'Manage assets and components' }).click();
-    await page.getByRole('button', { name: 'Edit ' + name, exact: true }).click();
+    const management = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Manage assets and components' }) });
+    await management.locator('summary').click();
+    await management.getByRole('button', { name: 'Edit ' + name, exact: true }).click();
     const asset = page.getByRole('dialog', { name: 'Edit asset' });
     await asset.getByLabel('Management address').fill('192.0.2.10');
     await asset.getByRole('button', { name: 'Save', exact: true }).click();
