@@ -4,7 +4,11 @@
 
 The migration and recovery tests load [checked-in legacy databases](fixtures/compat/README.md) and work from a fresh or shallow clone.
 
-You need Python 3.13, Node.js 22 or later with npm, Docker with Compose 2.24.4 or later, and Chromium for browser validation.
+To validate source changes, install Bash, Git, Perl, curl, Python 3.13 with venv and pip, and Node.js 22 or later with npm. From the checkout root, run the portable checks. They install the locked dependencies and run lint, type checks, generated API verification, a Bash statement check, and hub tests. The Bash check needs HTTPS access to GitHub release assets to download its pinned parser.
+
+```sh
+scripts/check
+```
 
 Install the web dependencies from the npm lockfile.
 
@@ -25,7 +29,11 @@ Import UI primitives through `@/components/ui` and keep Radix imports inside tha
 
 1. Find or open an issue describing the change, then work on a branch from `master`.
 2. Use the [deployment guide](docs/DEPLOYMENT.md#start) to start the application. See [Engineering checks](docs/ENGINEERING.md) for the packaged synthetic-site cases.
-3. Follow [Engineering checks](docs/ENGINEERING.md) for focused cases and the full validation sequence.
+3. See [Engineering checks](docs/ENGINEERING.md) for the maintainer sequence and its focused cases. The full sequence requires Docker with Compose 2.24.4 or later and installs Chromium and Firefox for browser validation.
 4. Open a pull request that links the issue and records the checks you ran.
 
 Use fully invented sites and payloads for fixtures. Keep real site configuration, identifiers, device captures, credentials, and backups outside the repository and tracker. Record fixture provenance in [the fixture guide](fixtures/README.md).
+
+## Run maintainer checks on contributions
+
+The local gate runs checkout code and package hooks on the worker host. A maintainer may run it only after reviewing and explicitly trusting the exact contributor commit to be executed, including workflow, build and dependency inputs and tests. Review and establish trust again when the commit changes. Apply the same rule to contributor commits included in the merge-tree gate. Use the hosted pull request checks for submissions awaiting that trust decision.
