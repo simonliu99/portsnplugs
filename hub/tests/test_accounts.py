@@ -50,6 +50,7 @@ WINDOW = 60
 WAIT = 15
 PASSWORD = "  synthetic initial password  "
 NEXT_PASSWORD = "  synthetic replacement password  "
+STARTUP_VIEWER = "startup-viewer"
 PUBLIC = {"id", "username", "role", "enabled", "recovery_pending"}
 Action = Literal["list", "create", "disable", "role", "reset", "revoke", "password", "own-revoke"]
 
@@ -97,7 +98,9 @@ def running(db: Path, clock: TestClock, origin: str | None = ORIGIN) -> Iterator
 
 @pytest.fixture
 def site(tmp_path: Path) -> Iterator[Site]:
-    with running(seeded(tmp_path), TestClock()) as current:
+    db, clock = seeded(tmp_path), TestClock()
+    store.create_account(db, STARTUP_VIEWER, "viewer", "synthetic startup password", HOST, clock())
+    with running(db, clock) as current:
         yield current
 
 
@@ -236,7 +239,12 @@ def test_mounted_account_boundary(
 
 
 def test_account_list_and_create_contract(site: Site) -> None:
-    editor, disabled, legacy = provision(site.db, "editor"), provision(site.db), provision(site.db, "editor")
+    editor = Account("test-z-editor", "synthetic sorting editor password")
+    disabled = Account("test-n-disabled", "synthetic disabled password")
+    legacy = Account("test-a-pending", "synthetic pending password")
+    store.create_account(site.db, editor.username, "editor", editor.password, HOST, site.clock())
+    store.create_account(site.db, disabled.username, "viewer", disabled.password, HOST, site.clock())
+    store.create_account(site.db, legacy.username, "editor", legacy.password, HOST, site.clock())
     host_change(site.db, disabled, "disable")
     pending(site.db, legacy)
     secure = login(site.client, editor)
@@ -244,7 +252,7 @@ def test_account_list_and_create_contract(site: Site) -> None:
     assert listed.status_code == 200
     expected = {
         editor.username: ("editor", True, False), disabled.username: ("viewer", False, False),
-        legacy.username: ("editor", False, True),
+        legacy.username: ("editor", False, True), STARTUP_VIEWER: ("viewer", True, False),
     }
     expected_rows = [
         dict(id=account_row(site.db, Account(name, ""))["id"], username=name, role=role,
@@ -962,17 +970,19 @@ def test_account_auth_state_survives_plain_backup_and_restore(tmp_path: Path) ->
         artifact = backup.backup(db, folder, volume.settings.site_id, volume.profile)
 
     copied = snapshot(artifact)
-    assert copied[0] == live[0], "Backup lost or changed account rows"
-    assert copied[1] == live[1], "Backup lost or changed session rows"
-    assert copied[2] == live[2], "Backup lost or changed attempt rows"
+    for index, table in enumerate(("account", "session", "attempt")):
+        if copied[index] != live[index]:
+            pytest.fail(f"Backup lost or changed {table} rows", pytrace=False)
     with closing(connect(artifact)) as conn:
         assert store.restore_generation(conn) == generation
     assert artifact.stat().st_mode & 0o777 == 0o600
     absent("plain backup", artifact.read_bytes(), raw)
     backup.restore(restored, artifact, volume.settings.site_id, volume.profile, HOST, clock())
     after = snapshot(restored)
-    assert after[0] == copied[0] and after[2] == copied[2], "Restore changed account or attempt rows"
-    assert after[1] == [], "Restore kept session rows"
+    if after[0] != copied[0] or after[2] != copied[2]:
+        pytest.fail("Restore changed account or attempt rows", pytrace=False)
+    if after[1]:
+        pytest.fail("Restore kept session rows", pytrace=False)
     with closing(connect(restored)) as conn:
         assert store.restore_generation(conn) != generation, "Restore kept the source generation"
     absent("restored database", restored.read_bytes(), raw)
