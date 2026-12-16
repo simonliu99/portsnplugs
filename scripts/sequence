@@ -24,13 +24,14 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow web-deps image image-inputs image-promotion assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     dependency-advisories) steps=(checkout dependency-advisories) ;;
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
+    runtime-policy) steps=(checkout runtime-policy) ;;
     image-metadata) steps=(checkout image) ;;
     image-inputs) steps=(checkout image image-inputs) ;;
     image-promotion) steps=(checkout python-env python-deps image image-promotion) ;;
@@ -174,6 +175,7 @@ for phase in "${steps[@]}"; do
         python-env) step "$phase" 45 python3.13 -m venv "$run/venv" ;;
         python-deps) step "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
+        runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
         web-deps) step "$phase" 180 npm --prefix web ci --no-audit --no-fund ;;
         image)
             revision=$(git rev-parse HEAD)

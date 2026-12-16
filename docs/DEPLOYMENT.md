@@ -27,11 +27,11 @@ hub_compose up -d --wait
 
 The hub publishes port 8443 on every host interface. On first start it creates the database and a self-signed certificate in the data volume.
 
-The Compose file runs the hub with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The hub writes only to the data volume and to a 64 MiB `/tmp` that lives in memory. Keep these settings in your copy of the Compose file.
+The Compose file runs the hub with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The hub writes only to the data volume and to a 64 MiB `/tmp` that lives in memory. Keep these settings in your copy of the Compose file. These settings were observed in a running hub with Docker Compose 2.24.4 and Docker Engine 29.10.2. This guide claims no minimum Engine version.
 
 ### Verify an image
 
-Each published build carries a signed GitHub build provenance attestation for its manifest digest. To check a published tag before you run it, read the tag's digest from the registry and verify the attestation with the GitHub CLI signed in to an account that can read the package.
+Images published by the provenance-enabled workflow carry a signed GitHub build provenance attestation for their manifest digest. To check a published tag before you run it, read the tag's digest from the registry and verify the attestation with the GitHub CLI signed in to an account that can read the package.
 
 ```sh
 IMAGE=ghcr.io/simonliu99/portsnplugs:edge

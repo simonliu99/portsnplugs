@@ -17,6 +17,8 @@ PORT = int(os.environ["PORTSNPLUGS_PORT"])
 SITE = "/app/fixtures/generic/site.json"
 CLI = ("python", "-m", "hub.cli", "--site", SITE)
 ONE_OFF = ("run", "--rm", "--no-deps", "-T", "--pull", "never", "hub")
+# A maintenance one-off that waits, so its runtime policy can be checked while it runs.
+WAITING = ["python", "-c", "from threading import Event; Event().wait(120)"]
 BACKUP = "deploy/compose.backup.yaml"
 RESTORE = "deploy/compose.restore.yaml"
 TLS = "deploy/compose.tls.yaml"
@@ -46,8 +48,7 @@ def run(project, *arguments, **options):
 
 def maintenance_network(project, overrides, mount, readonly):
     name = f"{project}-isolation"
-    compose(project, *ONE_OFF[:-1], "--detach", "--name", name, "hub",
-            "python", "-c", "from threading import Event; Event().wait(120)", override=overrides)
+    compose(project, *ONE_OFF[:-1], "--detach", "--name", name, "hub", *WAITING, override=overrides)
     try:
         mode = subprocess.check_output(
             ["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", name], text=True, timeout=15,
@@ -63,7 +64,7 @@ def maintenance_network(project, overrides, mount, readonly):
         last = overrides if isinstance(overrides, str) else overrides[-1]
         policy = subprocess.run(
             ["python3", str(Path(__file__).with_name("runtime-policy.py")), "container", name,
-             str(Path(ARTIFACT) / Path(last).stem), "Event().wait", "/data:rw",
+             str(Path(ARTIFACT) / Path(last).stem), json.dumps(WAITING), "/data:rw",
              f"{mount}:{'ro' if readonly else 'rw'}"],
             capture_output=True, text=True, timeout=120, check=False,
         )
