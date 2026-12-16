@@ -34,6 +34,45 @@ fail() {
 # B1, B2, B3: the committed pins are complete and well formed, offline.
 python3 scripts/image-inputs static | tee "$artifact/static.txt"
 
+# B1: a refused missing-base build exited nonzero, left no image, started no runtime stage step and carries the
+# resolver's not-found diagnostic on the line naming the exact base reference. The digest also appears in the
+# metadata progress line before resolution, so the digest alone does not show the resolver answered.
+runtime_base=$(grep -E -o '^FROM python:[^ ]+' deploy/Dockerfile | cut -d' ' -f2)
+missing="${runtime_base%@*}@sha256:$(printf '0%.0s' {1..64})"
+missing_base_refused() {
+    local name=$1 status=$2
+    if (( status == 0 )); then fail "$name: build succeeded"; fi
+    if docker image inspect "portsnplugs-inputs:$project-$name" > /dev/null 2>&1; then
+        fail "$name: the refused build left an image"
+    fi
+    if ! awk -v want="ERROR: docker.io/library/$missing: not found" '{ sub(/^#[0-9]+ /, "") } $0 == want { found = 1 }
+        END { exit !found }' "$artifact/$name.log"; then
+        tail -n 25 "$artifact/$name.log" >&2
+        fail "$name: build exited $status without the resolver's not-found diagnostic for docker.io/library/$missing"
+    fi
+    if grep -Eq '\[runtime +[0-9]+/[0-9]+\] RUN' "$artifact/$name.log"; then
+        fail "$name: a runtime stage step started before the base resolved"
+    fi
+    printf '%s: refused (exit %s) with the resolver not-found diagnostic for %s; no runtime stage step started\n' \
+        "$name" "$status" "$missing"
+}
+# Two resolver transcripts with the recorded progress heading through the same check: the recorded not-found
+# response satisfies it, and a DNS failure that names the digest only in the heading fails it.
+heading="#2 [internal] load metadata for docker.io/library/$missing"
+printf '%s\n' "$heading" "#2 ERROR: docker.io/library/$missing: not found" > "$artifact/transcript-not-found.log"
+printf '%s\n' "$heading" '#2 ERROR: failed to do request: dial tcp: lookup registry-1.docker.io: no such host' \
+    > "$artifact/transcript-dns.log"
+missing_base_refused transcript-not-found 1
+if (missing_base_refused transcript-dns 1) 2> "$artifact/transcript-dns.err"; then
+    fail 'transcript-dns: a DNS failure without the not-found diagnostic was accepted'
+fi
+absent="transcript-dns: build exited 1 without the resolver's not-found diagnostic for docker.io/library/$missing"
+if ! grep -Fq -- "$absent" "$artifact/transcript-dns.err"; then
+    cat "$artifact/transcript-dns.err" >&2
+    fail 'transcript-dns: no report of the absent diagnostic'
+fi
+echo "transcript-dns: refused, reporting the absent resolver not-found diagnostic"
+
 # B2: the staged image consumed only the frozen sources and holds exactly the pinned packages.
 docker run --rm --pull never --network none --entrypoint sh "$image" -c \
     'ls -A /etc/apt/sources.list.d; if [ -e /etc/apt/sources.list ]; then echo sources.list; fi' > "$artifact/sources.txt"
@@ -113,15 +152,11 @@ refused() {
     printf '%s: refused (exit %s) with: %s\n' "$name" "$status" "$*"
 }
 
-# B1: an unavailable base digest fails before its stage starts.
-runtime_base=$(grep -E -o '^FROM python:[^ ]+' deploy/Dockerfile | cut -d' ' -f2)
-missing="${runtime_base%@*}@sha256:$(printf '0%.0s' {1..64})"
+# B1: an unavailable base digest fails at resolution, before its stage starts.
 context missing-base deploy/Dockerfile "FROM $runtime_base" "FROM $missing"
-refused missing-base "$missing"
-if grep -Eq '\[runtime +[0-9]+/[0-9]+\] RUN' "$artifact/missing-base.log"; then
-    fail 'missing-base: a runtime stage step started before the base resolved'
-fi
-echo 'missing-base: no runtime stage step started'
+status=0
+build missing-base || status=$?
+missing_base_refused missing-base "$status"
 
 # B2: apt refuses a version the frozen snapshot does not hold; the staged build above is the good request.
 openssl_pin=$(grep -E '^openssl=' deploy/debian/packages)

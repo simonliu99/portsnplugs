@@ -69,12 +69,13 @@ run_cli() {
 }
 
 # Check a running service's Engine policy and, inside it, the serving process, its mounts and a UID 0 root write.
+# The serving process is the one whose argv equals the given JSON argv exactly.
 assert_runtime_policy() {
-    local service=$1 marker=$2 container
+    local service=$1 command=$2 container
     shift 2
     container=$("${compose[@]}" ps --quiet "$service")
     [[ -n "$container" ]] || { printf 'runtime policy: no running %s container\n' "$service" >&2; return 1; }
-    python3 deploy/tests/runtime-policy.py container "$container" "$artifact/$service" "$marker" "$@"
+    python3 deploy/tests/runtime-policy.py container "$container" "$artifact/$service" "$command" "$@"
 }
 
 start_service() {
