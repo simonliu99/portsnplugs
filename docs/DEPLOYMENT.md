@@ -123,6 +123,8 @@ The legacy version 1 CLI seed assigns the seed file's site name when it first po
 
 ## Live readers
 
+If you disable a source while its poll is still running, wait for the read to finish and retry **Discover** or **Enable**. If the hub is finishing other reader changes, retry **Enable** after those changes finish.
+
 Complete any [Settings inventory import](#move-inventory-to-an-empty-site) or legacy CLI seed before adding reader sources. Adding a reader source by name populates the destination inventory. Both import methods require an empty, unpopulated inventory. To use a UPS from the imported inventory, select it as an existing asset when adding the reader.
 
 1. Configure the NUT server's `upsd` to listen on an IP address the hub can reach. Note the UPS name configured in NUT and the serial number on the UPS label or its management page.

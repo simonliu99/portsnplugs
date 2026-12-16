@@ -8,6 +8,7 @@ import pytest
 from hub.db import connect, transaction
 from hub.demo import fixture_initialize, fixture_open
 from hub.inventory.seed import import_seed
+from hub.readers.claims import SourceClaims
 from hub.readers.fixture import FIXTURES, Reply, Source, demo_seed, packaged_transport
 from hub.readers.refresh import Refresh
 from hub.tests.support import (
@@ -45,7 +46,7 @@ def test_inventory_binding_invalidation_and_late_fixture_reply(tmp_path: Path, o
                     await release.wait()
                 return await packaged_transport(source)
 
-            refresh = Refresh(database, volume, clock=clock, transport=transport)
+            refresh = Refresh(database, volume, claims=SourceClaims(), clock=clock, transport=transport)
             refresh.tick()
             await refresh.drain()
             assert calls == [switch]
@@ -85,7 +86,7 @@ def test_inventory_binding_invalidation_and_late_fixture_reply(tmp_path: Path, o
 
             restarted = fixture_open(database, "dual")
             restarted = replace(restarted, settings=restarted.settings.model_copy(update={"sources": (switch,)}))
-            refresh = Refresh(database, restarted, clock=clock, transport=transport)
+            refresh = Refresh(database, restarted, claims=SourceClaims(), clock=clock, transport=transport)
             refresh.tick()
             await refresh.drain()
             assert calls == [switch, switch]

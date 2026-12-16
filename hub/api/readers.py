@@ -4,8 +4,8 @@ import asyncio
 import logging
 import re
 import sqlite3
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager, closing, contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from typing import Annotated
 
@@ -19,6 +19,7 @@ from hub.db import connect, transaction
 from hub.demo import FixtureUnavailable
 from hub.inventory import write
 from hub.readers import bmc, store
+from hub.readers.claims import CommissioningWriteBusy, CommissioningWriteUnavailable, SourceClaims
 from hub.readers.device import Found, Reader, failure_code
 from hub.readers.egress import Policy
 
@@ -77,11 +78,9 @@ def expected_revision(request: Request) -> int:
 
 def reader_router(
     auth: AuthHTTP, site_assets: Callable[[], frozenset[str] | None], policy: Policy,
-    readers: Mapping[str, Reader],
+    readers: Mapping[str, Reader], claims: SourceClaims,
 ) -> APIRouter:
     router = APIRouter(prefix="/reader-sources")
-    # One request-time read per source. The hub runs one server process, so this covers every request.
-    in_flight: set[str] = set()
 
     def require_editor(session: Session) -> frozenset[str]:
         if session.role != "editor":
@@ -153,16 +152,6 @@ def reader_router(
         with opened(request, write_lock=True) as context:
             return store.enable(context, probe, found)
 
-    @asynccontextmanager
-    async def claimed(source_id: str) -> AsyncIterator[None]:
-        if source_id in in_flight:
-            raise HTTPException(409, "read_in_flight")
-        in_flight.add(source_id)
-        try:
-            yield
-        finally:
-            in_flight.discard(source_id)
-
     async def read_device(probe: store.Probe, identity: str | None, *, discover: bool = False) -> Found:
         try:
             async with asyncio.timeout(probe.timeout_seconds) as budget:
@@ -179,18 +168,23 @@ def reader_router(
     async def discover_source(request: Request, source_id: SourceID) -> DiscoverResult:
         try:
             probe = await run_in_threadpool(check, request, source_id, None, enable=False)
-            async with claimed(source_id):
+            claim = claims.try_claim(source_id)
+            if claim is None:
+                raise HTTPException(409, "read_in_flight")
+            try:
                 found = await read_device(probe, None, discover=True)
+                result = DiscoverResult(
+                    identities=list(found.identities), provenance=found.provenance, bound_identity=probe.identity,
+                    revision=probe.revision,
+                )
+                if found.presented_certificate_sha256 is not None:
+                    result.presented_certificate_sha256 = found.presented_certificate_sha256
+            finally:
+                claim.release()
         except HTTPException as exc:
             logger.info("Reader source %s discover: %s", source_id, exc.status_code)
             raise
         logger.info("Reader source %s discover: ok", source_id)
-        result = DiscoverResult(
-            identities=list(found.identities), provenance=found.provenance, bound_identity=probe.identity,
-            revision=probe.revision,
-        )
-        if found.presented_certificate_sha256 is not None:
-            result.presented_certificate_sha256 = found.presented_certificate_sha256
         return result
 
     @router.post("/{source_id}/enable")
@@ -200,9 +194,18 @@ def reader_router(
         try:
             identity = body.identity if body is not None else None
             probe = await run_in_threadpool(check, request, source_id, identity, enable=True)
-            async with claimed(source_id):
+            claim = claims.try_claim(source_id)
+            if claim is None:
+                raise HTTPException(409, "read_in_flight")
+            try:
                 found = await read_device(probe, probe.identity)
-                generation, discovery = await run_in_threadpool(commit, request, probe, found)
+                generation, discovery = await claim.run_worker(commit, request, probe, found)
+            except CommissioningWriteBusy as exc:
+                raise HTTPException(503, "commissioning_write_busy") from exc
+            except CommissioningWriteUnavailable as exc:
+                raise HTTPException(503, "Reader source change could not be committed") from exc
+            finally:
+                claim.release()
         except HTTPException as exc:
             logger.info("Reader source %s enable: %s", source_id, exc.status_code)
             raise

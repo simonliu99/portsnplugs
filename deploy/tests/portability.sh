@@ -54,6 +54,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from hub.demo import fixture_import, fixture_initialize, fixture_open
+from hub.readers.claims import SourceClaims
 from hub.readers.refresh import Refresh
 
 attempts = []
@@ -72,7 +73,7 @@ def reject_network(event, args):
 async def check(database):
     volume = fixture_open(database, "dual")
     # Exercise the actual scheduler dispatch and default packaged transport.
-    refresh = Refresh(database, volume, clock=lambda: datetime(2026, 12, 6, tzinfo=UTC))
+    refresh = Refresh(database, volume, claims=SourceClaims(), clock=lambda: datetime(2026, 12, 6, tzinfo=UTC))
     refresh.tick()
     await refresh.drain()
     assert not attempts, f"Packaged fixture transport attempted network access: {attempts}"

@@ -10,6 +10,7 @@ import pytest
 
 from hub.db import connect, transaction
 from hub.demo import fixture_open
+from hub.readers.claims import SourceClaims
 from hub.readers.fixture import Reply, Source, UpsSample, packaged_transport
 from hub.readers.refresh import Refresh
 from hub.tests.support import TestClock, fixture_client, login, provision, seeded
@@ -20,7 +21,7 @@ class Driver:
         self.clock = TestClock()
         self.replies: dict[str, Reply | OSError] = {}
         self.calls: Counter[str] = Counter()
-        self.refresh = Refresh(database, fixture_open(database, "dual"), clock=self.clock, transport=self.read)
+        self.refresh = Refresh(database, fixture_open(database, "dual"), claims=SourceClaims(), clock=self.clock, transport=self.read)
 
     async def read(self, source: Source) -> Reply:
         self.calls[source.id] += 1
@@ -207,7 +208,7 @@ def test_late_result_cannot_cross_generation(tmp_path: Path) -> None:
             return await packaged_transport(source)
 
         clock = TestClock()
-        refresh = Refresh(database, replace(volume, settings=switch_only), clock=clock, transport=holding)
+        refresh = Refresh(database, replace(volume, settings=switch_only), claims=SourceClaims(), clock=clock, transport=holding)
         refresh.tick()
         await asyncio.wait_for(started.wait(), timeout=5)
         with closing(connect(database)) as conn, transaction(conn, write=True):

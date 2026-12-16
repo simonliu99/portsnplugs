@@ -143,10 +143,10 @@ async def read(target: Target, identity: str | None) -> Found:
         values = await list_variables(_Lines(reader), options.ups_name)
         writer.write(command("logout", options))
         await writer.drain()
+        writer.close()
+        with suppress(OSError):
+            await writer.wait_closed()
     except BaseException:
         writer.transport.abort()
         raise
-    writer.close()
-    with suppress(OSError):
-        await writer.wait_closed()
     return found(values, identity)

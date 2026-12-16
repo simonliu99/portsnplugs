@@ -18,6 +18,7 @@ from hub.db import connect, initialize, transaction
 from hub.demo import fixture_import, fixture_initialize, fixture_open
 from hub.live import LiveVolume, load_site
 from hub.readers import store
+from hub.readers.claims import SourceClaims
 from hub.readers.device import Found, Target
 from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
@@ -119,17 +120,17 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
 
     readers = {**store.READERS, "bmc": bmc_read}
 
-    async def tick() -> None:
+    async def tick(claims: SourceClaims) -> None:
         if site is None:
-            refresh = Refresh(database, fixture_open(database, "dual"), clock=clock, transport=transport)
+            refresh = Refresh(database, fixture_open(database, "dual"), claims=claims, clock=clock, transport=transport)
         else:
             live = LiveVolume(load_site(site))
-            refresh = Refresh(database, live, clock=clock, plan=live_plan(database, live, readers))
+            refresh = Refresh(database, live, claims=claims, clock=clock, plan=live_plan(database, live, readers))
         refresh.tick()
         await refresh.drain()
 
     @asynccontextmanager
-    async def running(listener: socket.socket, origin: str) -> AsyncIterator[None]:
+    async def running(listener: socket.socket, origin: str) -> AsyncIterator[SourceClaims]:
         app = create_app(
             database=database, fixture="" if site else "dual", site=site, origin=origin, clock=clock,
             transport=transport, egress=loopback if site else production_policy,
@@ -147,7 +148,9 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                 await asyncio.wait((task, started), return_when=asyncio.FIRST_COMPLETED)
                 if not server.started:
                     raise RuntimeError("Browser server did not start")
-                yield
+                claims = app.state._source_claims
+                assert isinstance(claims, SourceClaims)
+                yield claims
             finally:
                 started.cancel()
                 await asyncio.gather(started, return_exceptions=True)
@@ -179,7 +182,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                 ipmi = IpmiPeer()
                 stack.callback(ipmi.close)
                 other_leaf = Certificate.make(run_dir / "bmc-other-leaf")
-        async with running(listener, origin):
+        async with running(listener, origin) as claims:
             accounts = {}
             roles: list[tuple[str, Literal["viewer", "editor"]]] = [("viewer", "viewer")]
             if profile != "seeded":
@@ -219,7 +222,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                     ups_mismatch = command == "ups-mismatch\n"
                     ups_timeout = command == "ups-timeout\n"
                     offset += -120 if command == "bmc-uncertain\n" else 60
-                    await tick()
+                    await tick(claims)
                 print("ready", flush=True)
 
         while command == "restart\n":
