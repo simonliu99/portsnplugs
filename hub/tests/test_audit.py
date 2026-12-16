@@ -477,7 +477,8 @@ def test_audit_does_not_show_success_when_selection_fails(tmp_path: Path, monkey
             AUDIT,
         )
         assert calls >= 1
-        assert response.status_code == 500, response.text
+        assert response.status_code == 503, response.text
+        assert response.json() == {"detail": "Inventory is unavailable"}
 
 
 @pytest.mark.parametrize("error_type", [RuntimeError, KeyError])
@@ -571,6 +572,8 @@ def test_v1_seed_filters_work_after_v2_account_and_current_startup(tmp_path: Pat
         assert boundary.json() == {"events": [marker], "next_cursor": broken}
         last = read_audit(client, **filters, limit=1, cursor=broken)
         assert last.events == [seed] and last.next_cursor is None
+        past_seed = read_audit(client, **filters, cursor=seed.id)
+        assert past_seed.events == [] and past_seed.next_cursor is None
         assert read_audit(client, **filters, action="seed").events == [seed]
         assert read_audit(client, **filters, action="account.create").events == []
         assert read_audit(client, asset_id=added.json()["id"], cursor=broken, **actor).events == []

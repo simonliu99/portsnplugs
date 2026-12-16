@@ -196,7 +196,7 @@ test.describe('mixed audit history', () => {
     const first = await read(() => page.goto('/audit' + assetSearch), { asset_id: assetId });
     expect(first.events).toHaveLength(25);
     const marker = first.events[24];
-    expect(marker).toEqual({ id: expect.any(Number) as number, action: 'unavailable' });
+    expect(marker).toEqual({ id: expect.any(Number), action: 'unavailable' });
     expect(first.next_cursor).toBe(marker.id);
     await expect(rows).toHaveCount(25);
     await expect(rows.first().getByText('Asset updated', { exact: true })).toBeVisible();
