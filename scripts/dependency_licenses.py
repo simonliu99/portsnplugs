@@ -42,7 +42,7 @@ SCOPE = (
 )
 WEB_SCOPE = "These notices cover the third-party code and assets in the Ports and Plugs browser bundle."
 NOTICE_FILE = re.compile(
-    r"(?:licen[cs]es?|copying|copyright|notice|authors|unlicense)(?:[._ -].*)?", re.I
+    r"(?:licen[cs]es?|copying|copyright(?:notice)?|notice|authors|unlicense)(?:[._ -].*)?", re.I
 )
 EXTENSION = re.compile(r"\.so(?:\.[0-9]+)*$")
 LOCK_PATH = re.compile(r"(?:node_modules/(?:@[^/]+/)?[^/]+)")
@@ -374,6 +374,10 @@ def npm_entries(
             if file.is_file() and NOTICE_FILE.fullmatch(file.name)
             and "node_modules" not in file.relative_to(package_dir).parts
         ]
+        if missing := {f"{location}/{name}" for name in rule.get("required_files", [])} - {
+            notice.source for notice in notices
+        }:
+            raise CheckError(f"{key}: missing packaged notice {', '.join(sorted(missing))}")
         notices.extend(supplemental(root, rule.get("notices", []), key))
         entries.append(make_entry(
             "npm", name, version, "browser", upstream,

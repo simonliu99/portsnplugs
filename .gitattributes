@@ -1,0 +1,4 @@
+# Preserve upstream license and attribution bytes.
+LICENSE -text
+deploy/licenses/notices/** -text -whitespace
+deploy/licenses/notices/openssl-4.1.1/AUTHORS.md conflict-marker-size=32

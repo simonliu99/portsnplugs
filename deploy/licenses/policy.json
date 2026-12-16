@@ -2016,6 +2016,10 @@
         }
       ],
       "upstream": "ISC"
+    },
+    "tslib==2.9.1": {
+      "required_files": ["CopyrightNotice.txt", "LICENSE.txt"],
+      "upstream": "0BSD"
     }
   },
   "python": {

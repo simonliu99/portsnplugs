@@ -41,6 +41,13 @@ audit = Path("docs/DEPENDENCY-LICENSES.md").read_text()
 match = [line for line in audit.splitlines() if line.startswith(f"| {platform} | ")]
 assert len(match) == 1, f"{platform}: expected one audit digest row"
 _, _, rows, image_hash, web_hash, _ = match[0].split("|")
+lock = json.loads(Path("web/package-lock.json").read_text())["packages"]
+for name in ("react", "tailwindcss", "tw-animate-css", "vite"):
+    version = lock[f"node_modules/{name}"]["version"]
+    assert f"| npm | {name} | {version} | browser |" in audit, f"Missing packaged contributor {name}"
+excluded = "@playwright/test"
+assert f"node_modules/{excluded}" in lock, "The browser-only test tool must be present in the lock"
+assert f"| npm | {excluded} |" not in audit, f"Unexpected build-only contributor {excluded}"
 controls = {
     "copied shadcn MIT": Path("web/src/components/ui/LICENSE-shadcn-ui.md").read_bytes().hex(),
 }
@@ -76,6 +83,8 @@ for source in ("/usr/share/doc/openssl/copyright", "/usr/local/lib/python3.13/LI
     assert Path(source).read_bytes(), f"Stock notice was empty: {source}"
 browser = (dist / "assets/THIRD-PARTY-WEB-NOTICES.txt").read_bytes()
 assert b"/assets/THIRD-PARTY-WEB-NOTICES.txt" in (dist / "index.html").read_bytes()
+for name in (b"CopyrightNotice.txt", b"LICENSE.txt"):
+    assert b"--- node_modules/tslib/" + name + b" ---" in browser, f"Missing tslib notice {name!r}"
 controls = {key: bytes.fromhex(value) for key, value in json.loads(raw_controls).items()}
 for name, text in controls.items():
     assert text and text in notice, f"Image notices missing exact {name} bytes"
