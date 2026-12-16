@@ -108,10 +108,13 @@ test('shows filtered changes to an editor and clears them when the session ends'
   expect(sessionCookie?.value).toBeTruthy();
 
   await page.getByRole('link', { name: 'Audit', exact: true }).click();
-  const change = page.getByRole('row').filter({ has: page.getByText('Asset created', { exact: true }) });
+  await expect(page).toHaveTitle('Audit | Ports and Plugs');
+  const change = page.getByRole('table', { name: 'Audit events', exact: true }).getByRole('row')
+    .filter({ has: page.getByText('Asset created', { exact: true }) });
   await expect(change).toBeVisible();
   await expect(change).toContainText(asset);
   await expect(change.locator('time')).toHaveAttribute('datetime', /Z$/);
+  await expect(change.locator('time')).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2} [AP]M UTC$/);
   await change.getByText('Details', { exact: true }).click();
   await expect(change.getByText('Audit fixture switch', { exact: true })).toBeVisible();
   await expect(change.locator('dl div').filter({ has: page.locator('dt').filter({ hasText: /^Management address on file$/ }) })

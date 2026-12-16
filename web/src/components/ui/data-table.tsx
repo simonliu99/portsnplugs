@@ -61,7 +61,7 @@ function DataTableRoot({ children, label, caption, loading, empty }: {
   const first = rows[0];
   const hasHead = isValidElement(first) && first.type === Head;
   return (
-    <Table>
+    <Table aria-label={caption ? undefined : label}>
       {caption && <TableCaption className="caption-top my-0 p-2 text-left font-medium">{caption}</TableCaption>}
       {hasHead && first}
       <TableBody>{hasHead ? rows.slice(1) : rows}</TableBody>

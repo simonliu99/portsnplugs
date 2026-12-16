@@ -25,6 +25,7 @@ test('edits site settings across pages', async ({ page, fixtureServer }) => {
   await expect(settings).toBeVisible();
   await settings.click();
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+  await expect(page).toHaveTitle('Settings | Ports and Plugs');
   await saveSite(page, siteName);
   const node = await page.evaluate(async () => {
     const session = await fetch('/auth/session');

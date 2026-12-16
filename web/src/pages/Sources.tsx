@@ -4,12 +4,13 @@ import { Panel } from '@/components/ui/panel';
 import { useRead } from '../api';
 import { useSession } from '../auth';
 import { ReaderSources } from '../readers/ReaderSources';
-import { ReadPage, timestamp } from './shared';
+import { ObservationQuality, ObservationTime, ReadPage } from './shared';
 
 export function Sources() {
   const page = useRead('/api/v1/sources');
   const { session } = useSession();
   const [readerRefresh, setReaderRefresh] = useState(0);
+  const now = Date.now();
 
   function refresh() {
     page.retry();
@@ -42,11 +43,11 @@ export function Sources() {
                 <DataTable.Cell>{source.kind} · {source.mode.replaceAll('_', ' ')} · {source.capability}</DataTable.Cell>
                 <DataTable.Cell>{source.identity}</DataTable.Cell>
                 <DataTable.Cell>
-                  {source.quality}
+                  <ObservationQuality quality={source.quality} />
                   {source.reason && <div className="link-proof">{source.reason}</div>}
                 </DataTable.Cell>
-                <DataTable.Cell>{timestamp(source.last_attempt_at)}</DataTable.Cell>
-                <DataTable.Cell>{timestamp(source.collected_at)}</DataTable.Cell>
+                <DataTable.Cell><ObservationTime value={source.last_attempt_at} now={now} /></DataTable.Cell>
+                <DataTable.Cell><ObservationTime value={source.collected_at} now={now} /></DataTable.Cell>
               </DataTable.Row>
             ))}
           </DataTable>

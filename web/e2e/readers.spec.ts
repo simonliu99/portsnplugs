@@ -19,7 +19,8 @@ function panel(page: Page) {
 }
 
 function readerRow(page: Page) {
-  return panel(page).getByRole('row').filter({ hasText: name });
+  return panel(page).getByRole('table', { name: 'Reader sources', exact: true })
+    .getByRole('row').filter({ hasText: name });
 }
 
 async function addReader(page: Page, port: number, existing = false) {
@@ -76,6 +77,7 @@ test.describe('live reader configuration', () => {
     await addReader(page, port);
     const { sources: [created] } = await read<Schema['ReaderSources']>(page, readerPath);
     expect(created).toMatchObject({ enabled: false, identity: null, revision: 1 });
+    await expect(readerRow(page).getByRole('cell', { name: 'Unknown', exact: true })).toBeVisible();
     const discovery = page.getByRole('dialog', { name: 'Confirm device identity' });
     const directRequests: string[] = [];
     page.on('request', (request) => {
@@ -103,7 +105,7 @@ test.describe('live reader configuration', () => {
     await page.getByRole('link', { name: 'Power', exact: true }).click();
     const ups = page.getByRole('region', { name, exact: true });
     await expect(ups.getByText('96 %', { exact: true })).toBeVisible();
-    await expect(ups.getByText('fresh', { exact: true })).toBeVisible();
+    await expect(ups.getByText('Fresh', { exact: true })).toBeVisible();
 
     const management = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Manage assets and components' }) });
     await management.locator('summary').click();
@@ -125,9 +127,11 @@ test.describe('live reader configuration', () => {
     await expect.poll(async () => (await read<Schema['Sources']>(page, '/api/v1/sources'))
       .sources.find(({ id }) => id === created.id)?.quality).toBe('mismatch');
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    const observationRow = page.getByRole('row').filter({ hasText: created.id });
-    await expect(observationRow.getByRole('cell', { name: 'mismatch', exact: true })).toBeVisible();
+    const observationRow = page.getByRole('table', { name: 'Sources', exact: true })
+      .getByRole('row').filter({ hasText: created.id });
+    await expect(observationRow.getByText('Identity mismatch', { exact: true })).toBeVisible();
     await expect(observationRow.getByText('Source identity mismatch', { exact: true })).toBeVisible();
+    await expect(readerRow(page).getByText('Identity mismatch', { exact: true })).toBeVisible();
 
     const viewerPage = await browser.newPage({ baseURL: fixtureServer.origin });
     try {
@@ -219,6 +223,7 @@ test.describe('fixture Sources', () => {
     ]);
     expect(listed.status()).toBe(409);
     await expect(page.getByText('No bound sources', { exact: true })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Sources', exact: true })).toHaveCount(0);
     await expect(panel(page)).toHaveCount(0);
   });
 });
