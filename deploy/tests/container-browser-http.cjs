@@ -87,6 +87,7 @@ async function populated(browser, page, policy) {
         ["/nodes/compute", "Dual-fed node", page.getByRole("link", { name: "Demo PDU A / o1", exact: true })],
         ["/sources", "Sources", page.getByText("source-switch", { exact: true })],
         ["/audit", "Audit", page.getByRole("cell", { name: "seed", exact: false }).first()],
+        ["/accounts", "Accounts", page.getByRole("table", { name: "Accounts", exact: true })],
         ["/settings", "Settings", page.getByLabel("Site name")],
     ];
     for (const [path, heading, data] of cases) {

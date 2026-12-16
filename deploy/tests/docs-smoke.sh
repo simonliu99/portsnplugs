@@ -363,8 +363,23 @@ for heading in (
     "Seed and edit inventory", "Live site and snapshot import", "Recover access and readers",
 ):
     assert f"\n## {heading}\n" not in guide, f"Removed guide section {heading} is present"
-assert ("Seed from a file, account recovery, and live-site snapshot import commands "
-        "are not yet documented for this install.") in guide
+def verify_documentation_gap(text):
+    gap = section(text, "Not yet documented").lower()
+    assert re.search(r"\bseed\s+from\s+a\s+file\b", gap)
+    assert re.search(r"\blive-site\s+snapshot\s+import\b", gap)
+    assert not re.search(r"\b(?:account|login)\s+recovery\b|\brecover(?:ing)?\s+(?:legacy\s+)?accounts?\b", gap), (
+        "account recovery is documented"
+    )
+
+
+verify_documentation_gap(guide)
+try:
+    verify_documentation_gap(guide.replace("## Not yet documented\n", "## Not yet documented\n\nLegacy account\nrecovery.\n"))
+except AssertionError as error:
+    assert str(error) == "account recovery is documented"
+    print("control stale account recovery gap: caught")
+else:
+    raise AssertionError("stale account recovery gap was accepted")
 assert ("The staff Unix socket and SSH-forward profile is removed. "
         "It has no upgrade path; start a new install with this guide.") in guide
 for document in (guide, readme):

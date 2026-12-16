@@ -14,6 +14,7 @@ ActorID = Annotated[str, StringConstraints(pattern=r"^([a-f0-9]{32}|[a-f0-9]{64}
 Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 AuditAction = Literal[
     "seed", "export", "account.create", "account.enable", "account.disable", "account.role", "account.reset",
+    "account.list", "account.password.change", "account.sessions.revoke",
     "login.success", "login.failed", "login.reenable", "logout", "readers.enable", "restore",
     "readers.commission", "readers.import", "readers.drift",
     "reader_source.create", "reader_source.update", "reader_source.enable", "reader_source.disable",
@@ -168,6 +169,9 @@ _DETAILS: dict[str, tuple[type[AuditDetail] | None, type[AuditDetail] | None]] =
     "account.disable": (AuditAccountState, AuditAccountState),
     "account.role": (AuditAccountState, AuditAccountState),
     "account.reset": (AuditAccountState, AuditAccountState),
+    "account.list": (None, None),
+    "account.password.change": (AuditAccountState, AuditAccountState),
+    "account.sessions.revoke": (AuditAccountState, AuditAccountState),
     "login.success": (None, AuditLogin),
     "login.failed": (None, AuditLogin),
     "login.reenable": (AuditAccountState, AuditAccountState),
