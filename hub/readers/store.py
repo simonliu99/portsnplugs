@@ -20,7 +20,7 @@ from hub.audit import write as audit
 from hub.inventory import write
 from hub.models import ID, Label
 from hub.readers import bmc, nut, redfish, sentry, snmp, switch
-from hub.readers.device import Found, Reader, Target
+from hub.readers.device import Found, Reader, ReaderFailure, Target
 from hub.readers.egress import Policy, TargetRefused, checked_target
 
 Adapter = Literal["nut", "snmp-sentry", "snmp-switch", "bmc"]
@@ -53,7 +53,11 @@ _TABLES = """
     LEFT JOIN source_bindings b ON b.id = r.id
 """
 _SOURCE = _COLUMNS + _TABLES
-_VIEW = _COLUMNS + ", EXISTS (SELECT 1 FROM reader_credentials c WHERE c.source_id = r.id) AS credential_set" + _TABLES
+_VIEW = _COLUMNS + """
+    , c.source_id IS NOT NULL AS credential_set,
+      r.adapter = 'bmc' AND json_type(c.secret_json, '$.redfish') = 'object' AS redfish_credential_set,
+      r.adapter = 'bmc' AND json_type(c.secret_json, '$.ipmi') = 'object' AS ipmi_credential_set
+""" + _TABLES + " LEFT JOIN reader_credentials c ON c.source_id = r.id"
 
 
 class Stale(write.MutationError):
@@ -143,6 +147,7 @@ class ReaderSourceView(BaseModel):
     restore_inhibited: bool
     credential_set: bool
     redfish_credential_set: bool
+    ipmi_credential_set: bool
 
 
 @dataclass(frozen=True)
@@ -242,7 +247,7 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool =
             }
     return Dispatch(
         row["id"], row["asset_id"], row["adapter"],
-        Target(row["host"], row["port"], options_of(row), community, credentials),
+        Target(row["host"], row["port"], options_of(row), community, credentials, row["timeout_seconds"]),
         row["object_id"], row["generation"], row["timeout_seconds"], row["interval_seconds"],
         MappingProxyType(component_ids),
     )
@@ -300,7 +305,8 @@ def views(conn: sqlite3.Connection) -> list[ReaderSourceView]:
             interval_seconds=row["interval_seconds"], timeout_seconds=row["timeout_seconds"],
             freshness_seconds=row["freshness_seconds"], revision=row["revision"], enabled=eligible(row),
             restore_inhibited=bool(row["restore_inhibited"]), credential_set=bool(row["credential_set"]),
-            redfish_credential_set=row["adapter"] == "bmc" and bool(row["credential_set"]),
+            redfish_credential_set=bool(row["redfish_credential_set"]),
+            ipmi_credential_set=bool(row["ipmi_credential_set"]),
         )
         for row in conn.execute(_VIEW + " ORDER BY r.id")
     ]
@@ -325,7 +331,7 @@ def write_credential(conn: sqlite3.Connection, source_id: str, credential: Reade
             INSERT INTO reader_credentials (source_id, secret_json) VALUES (?, ?)
             ON CONFLICT (source_id) DO UPDATE SET secret_json = excluded.secret_json
             """,
-            (source_id, credential.model_dump_json()),
+            (source_id, credential.model_dump_json(exclude_none=True)),
         )
 
 
@@ -372,8 +378,9 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
     row = source_row(conn, source_id)
     if row["revision"] != revision:
         raise Stale("Reader source changed")
+    previous_options = options_of(row)
     current = {
-        "host": row["host"], "port": row["port"], "options": options_of(row),
+        "host": row["host"], "port": row["port"], "options": previous_options,
         "interval_seconds": row["interval_seconds"], "timeout_seconds": row["timeout_seconds"],
         "freshness_seconds": row["freshness_seconds"],
     }
@@ -393,8 +400,17 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
     except ValueError as exc:
         raise write.MutationError(str(exc)) from None
     host = checked_host(settings.host, context.policy, adapter=row["adapter"])
+    ipmi_port_changed = False
     if row["adapter"] == "bmc":
         require_bmc_host(conn, host, source_id)
+        assert isinstance(settings.options, bmc.BmcOptions)
+        assert isinstance(previous_options, bmc.BmcOptions)
+        ipmi_port_changed = settings.options.ipmi_port != previous_options.ipmi_port
+        if row["object_id"] is not None:
+            try:
+                bmc.selected_protocol(settings.options, row["object_id"])
+            except ReaderFailure as error:
+                raise write.Conflict(error.code) from None
     changed = tuple(sorted(name for name, value in changes.items() if current[name] != value))
     conn.execute(
         """
@@ -412,7 +428,8 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
         write_credential(conn, source_id, draft.credential)
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.update", source_id, row["asset_id"], row["adapter"], changed=changed,
-        target_changed=bool({"host", "port"} & set(changed)), credential_changed=credential_changed,
+        target_changed=ipmi_port_changed or bool({"host", "port"} & set(changed)),
+        credential_changed=credential_changed,
         generation=generation,
     ))
     return int(row["revision"]) + 1
@@ -463,13 +480,6 @@ def load_probe(
     assert dispatch is not None
     if dispatch.adapter in SNMP_COMPONENT_KINDS and dispatch.target.community is None:
         raise write.Conflict("credential_missing")
-    if dispatch.adapter == "bmc" and enable:
-        options = dispatch.target.options
-        assert isinstance(options, bmc.BmcOptions)
-        if options.redfish_sha256 is None:
-            raise write.Conflict("certificate_unconfirmed")
-        if dispatch.target.credentials is None:
-            raise write.Conflict("credential_missing")
     required = row["object_id"]
     if enable:
         bound = row["object_id"]
@@ -478,6 +488,11 @@ def load_probe(
         if bound is not None and identity is not None and identity != bound:
             raise write.Conflict("identity_mismatch")
         required = bound if bound is not None else identity
+        if dispatch.adapter == "bmc":
+            assert required is not None
+            failure = bmc.enable_failure(dispatch.target, required)
+            if failure is not None:
+                raise write.Conflict(failure)
     return Probe(
         source_id, row["asset_id"], row["adapter"], dispatch.target,
         row["revision"], row["generation"], required, row["timeout_seconds"],
