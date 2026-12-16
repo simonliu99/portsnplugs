@@ -146,7 +146,8 @@ def git_paths(root: Path) -> set[bytes]:
 def scan(
     parser: Path, root: Path, paths: set[bytes], minimum: int = MINIMUM_FILES
 ) -> tuple[list[str], list[str]]:
-    parsed, diagnostics = [], []
+    parsed: list[str] = []
+    diagnostics: list[str] = []
     for name in sorted(paths):
         relative = os.fsdecode(name)
         source = root / relative
