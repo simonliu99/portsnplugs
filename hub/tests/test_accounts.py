@@ -145,6 +145,7 @@ def pending(db: Path, account: Account) -> None:
 def test_mounted_account_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str | None, action: Action,
 ) -> None:
+    monkeypatch.delenv("PORTSNPLUGS_ORIGIN", raising=False)
     db = seeded(tmp_path)
     editor, viewer, target = provision(db, "editor"), provision(db), provision(db)
     target_id = account_row(db, target)["id"]
@@ -161,7 +162,9 @@ def test_mounted_account_boundary(
             admin = login(current.client, editor)
             reader = login(viewer_client, viewer)
             assert {
-                (method, path) for method, path in mounted_api(current.app, {"POST", "PATCH", "GET", "DELETE", "PUT"})
+                (method, path) for method, path in mounted_api(
+                    current.app, {"POST", "PATCH", "GET", "DELETE", "PUT", "HEAD", "OPTIONS"},
+                )
                 if path.startswith((ACCOUNTS, API + "/me/"))
             } == {(operation.method, API + operation.suffix) for operation in OPERATIONS.values()}
             before = snapshot(db)
@@ -263,6 +266,11 @@ def test_account_list_and_create_contract(site: Site) -> None:
         invalid_id = call(site.client, secure, action, target="bad")
         assert (invalid_id.status_code, invalid_id.json()) == (422, INVALID)
     assert call(site.client, secure, "reset", target=account_row(site.db, editor)["id"]).status_code == 409
+    personal = {"current_password": editor.password, "new_password": NEXT_PASSWORD}
+    for invalid in ({"current_password": ""}, {"current_password": "x" * 1025}, {"new_password": "short"},
+                    {"new_password": "x" * 1025}, {"extra": "unknown"}):
+        failed = call(site.client, secure, "password", body={**personal, **invalid})
+        assert (failed.status_code, failed.json()) == (422, INVALID)
     assert snapshot(site.db) == before
 
 
@@ -369,6 +377,7 @@ def test_last_editor_is_protected(site: Site, surface: str, action: Action) -> N
     if surface == "web":
         response = call(site.client, secure, action, target=target, body=body)
         assert (response.status_code, response.json()) == (409, {"detail": LAST_EDITOR})
+        assert "set-cookie" not in response.headers
     else:
         result = cli(site.db, "accounts", action, editor.username, "--operator", HOST, *args)
         assert (result.returncode, result.stderr) == (1, f"Command refused: {LAST_EDITOR}\n")
@@ -376,7 +385,9 @@ def test_last_editor_is_protected(site: Site, surface: str, action: Action) -> N
     assert site.client.get("/auth/session").status_code == 200
     provision(site.db, "editor")
     if surface == "web":
-        assert call(site.client, secure, action, target=target, body=body).status_code == 204
+        allowed = call(site.client, secure, action, target=target, body=body)
+        assert allowed.status_code == 204
+        assert expired_session_headers(allowed) == [EXPIRED_SESSION]
     else:
         host_change(site.db, editor, action, *args)
     assert site.client.get("/auth/session").status_code == 401
@@ -387,30 +398,36 @@ import sys
 from contextlib import contextmanager
 import hub.db as db
 
-ordering, *sys.argv[1:] = sys.argv[1:]
-connect, transaction = db.connect, db.transaction
+ordering = sys.argv.pop(1)
+connect = db.connect
 
 def traced_connect(*args, **kwargs):
     conn = connect(*args, **kwargs)
     conn.execute('PRAGMA busy_timeout = 30000')
-    if ordering == 'web':
+    return conn
+
+db.connect = traced_connect
+from hub.auth import store
+from hub.cli import main
+transaction = store.transaction
+
+@contextmanager
+def held_transaction(conn, *, write=False):
+    if write and ordering == 'web':
+        print('writer ready', flush=True)
+        assert sys.stdin.readline() == 'begin\\n'
+
         def trace(statement):
             if statement == 'BEGIN IMMEDIATE':
                 print('writer requested', flush=True)
         conn.set_trace_callback(trace)
-    return conn
-
-@contextmanager
-def held_transaction(conn, *, write=False):
     with transaction(conn, write=write):
         if write and ordering == 'cli':
             print('writer acquired', flush=True)
             assert sys.stdin.readline() == 'proceed\\n'
         yield
 
-db.connect = traced_connect
-db.transaction = held_transaction
-from hub.cli import main
+store.transaction = held_transaction
 main()
 """
 
@@ -445,9 +462,6 @@ def test_cli_and_web_compete_for_last_editor(site: Site, monkeypatch: pytest.Mon
     argv = cli_argv(site.db, "accounts", "disable", other.username, "--operator", HOST)
     with ThreadPoolExecutor() as pool:
         try:
-            if winner == "web":
-                web = pool.submit(call, site.client, secure, "disable", target=own_id)
-                assert web_ready.wait(WAIT), "Web writer did not acquire BEGIN IMMEDIATE"
             with subprocess.Popen(
                 [argv[0], "-c", CLI_WRITER, winner, *argv[3:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True,
@@ -460,6 +474,12 @@ def test_cli_and_web_compete_for_last_editor(site: Site, monkeypatch: pytest.Mon
                         web = pool.submit(call, site.client, secure, "disable", target=own_id)
                         assert web_ready.wait(WAIT), "Web writer did not request BEGIN IMMEDIATE"
                     else:
+                        assert ready and child.stdout.readline() == "writer ready\n", "CLI did not reach the account writer"
+                        web = pool.submit(call, site.client, secure, "disable", target=own_id)
+                        assert web_ready.wait(WAIT), "Web writer did not acquire BEGIN IMMEDIATE"
+                        child.stdin.write("begin\n")
+                        child.stdin.flush()
+                        ready, _, _ = select.select([child.stdout], [], [], WAIT)
                         assert ready and child.stdout.readline() == "writer requested\n", "CLI did not request the writer"
                 finally:
                     release.set()
@@ -542,9 +562,21 @@ def replay(client: TestClient, token: str) -> httpx.Response:
     return client.get("/auth/session", headers={"Cookie": f"{SESSION_COOKIE}={token}"})
 
 
-@pytest.mark.parametrize("action", ["disable", "role", "reset", "password", "own-revoke", "revoke"])
-def test_account_actions_revoke_all_target_sessions(site: Site, action: Action) -> None:
-    editor, target, stranger = provision(site.db, "editor"), provision(site.db), provision(site.db)
+EXPIRED_SESSION = f'{SESSION_COOKIE}=""; HttpOnly; Max-Age=0; Path=/; SameSite=strict; Secure'
+
+
+def expired_session_headers(response: httpx.Response) -> list[str]:
+    return [header for header in response.headers.get_list("set-cookie") if header.startswith(SESSION_COOKIE + "=")]
+
+
+@pytest.mark.parametrize(("action", "admin_self"), [
+    ("disable", False), ("role", False), ("reset", False), ("password", False),
+    ("own-revoke", False), ("revoke", False), ("revoke", True),
+])
+def test_account_actions_revoke_all_target_sessions(site: Site, action: Action, admin_self: bool) -> None:
+    editor = provision(site.db, "editor")
+    target = provision(site.db, "editor" if admin_self else "viewer")
+    stranger = provision(site.db)
     admin = login(site.client, editor)
     with closing(site.browser()) as first, closing(site.browser()) as second, closing(site.browser()) as unrelated:
         security = login(first, target)
@@ -557,12 +589,10 @@ def test_account_actions_revoke_all_target_sessions(site: Site, action: Action) 
         assert session_count(site.db, before["id"]) == 2
         assert first.get("/auth/session").status_code == second.get("/auth/session").status_code == 200
 
-        own = action in {"password", "own-revoke"}
+        own = admin_self or action in {"password", "own-revoke"}
         response = call(first if own else site.client, security if own else admin, action, target=before["id"], current=target.password)
         assert response.status_code == OPERATIONS[action].success
-        cookies = response.headers.get_list("set-cookie")
-        expiry = [header for header in cookies if header.startswith(SESSION_COOKIE + "=")]
-        assert expiry == ([f'{SESSION_COOKIE}=""; HttpOnly; Max-Age=0; Path=/; SameSite=strict; Secure'] if own else [])
+        assert expired_session_headers(response) == ([EXPIRED_SESSION] if own else [])
         assert account_row(site.db, target)["epoch"] == before["epoch"] + 1
         assert session_count(site.db, before["id"]) == 0
         assert replay(first, old_cookie).status_code == replay(second, second_cookie).status_code == 401
@@ -574,7 +604,7 @@ def test_account_actions_revoke_all_target_sessions(site: Site, action: Action) 
         if action != "disable":
             signed = sign_in(second, target.username, replacement)
             assert signed.status_code == 200
-            assert signed.json()["role"] == ("editor" if action == "role" else "viewer")
+            assert signed.json()["role"] == ("editor" if admin_self or action == "role" else "viewer")
         else:
             disabled = account_row(site.db, target)
             reset = call(site.client, admin, "reset", target=before["id"])
@@ -675,6 +705,7 @@ def test_password_change_requires_current_and_revalidates(
 ) -> None:
     actor = provision(site.db, role)
     editor = provision(site.db, "editor")
+    independent = provision(site.db)
     with closing(site.browser()) as other:
         admin = login(other, editor)
         secure = login(site.client, actor)
@@ -701,6 +732,8 @@ def test_password_change_requires_current_and_revalidates(
             try:
                 assert verified.wait(WAIT)
                 # The independent writer must finish before the blocked hash is released.
+                unrelated = call(other, admin, "revoke", target=account_row(site.db, independent)["id"])
+                assert unrelated.status_code == 204, "Unrelated account write did not commit during hashing"
                 action = "reset" if role == "editor" else "revoke"
                 committed = call(other, admin, action, target=identifier)
                 assert committed.status_code == OPERATIONS[action].success, "Independent account write did not commit during hashing"

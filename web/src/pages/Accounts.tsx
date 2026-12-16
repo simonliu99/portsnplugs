@@ -46,6 +46,7 @@ function AccountDirectory() {
   const [password, setPassword] = useState<string>();
   const [resetSettled, setResetSettled] = useState(0);
   const current = useRef<Draft>(undefined);
+  const removedOpener = useRef<Draft>(undefined);
   const mounted = useRef(true);
   const createButton = useRef<HTMLButtonElement>(null);
   const formId = useId();
@@ -150,6 +151,7 @@ function AccountDirectory() {
       }
       if (instance.kind === 'revoke') setNotice('Sessions revoked.');
       else refresh();
+      if (instance.kind === 'disable') removedOpener.current = instance;
       close();
     } catch {
       if (current.current === instance) setError('Could not complete the account operation. Try again.');
@@ -192,7 +194,7 @@ function AccountDirectory() {
       </Panel>}
       {draft && <AppDialog open title={target ? `${actionLabel} for ${target.username}` : 'Create account'} opener={draft.opener}
         returnFocus={() => {
-          if (draft.opener.isConnected) draft.opener.focus();
+          if (removedOpener.current !== draft && draft.opener.isConnected) draft.opener.focus();
           else createButton.current?.focus();
         }}
         onOpenChange={(open) => { if (!open && (!busy || draft.kind === 'reset')) close(); }}
