@@ -113,8 +113,11 @@ setup_blocks = [[tokens(line) for line in body.splitlines()] for body in fences(
 assert setup_blocks == [[[
     "hub_compose", "logs", "--no-log-prefix", "hub", "|", "grep", "^Setup code: ", "|", "tail", "-n", "1",
 ]]], "Create the first account must read the newest code with: hub_compose logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1"
-assert ("An account created with the CLI before web setup closes the Setup page. "
-        "After web setup, the CLI still adds accounts.") in " ".join(first.split()), "Missing the CLI fallback sentence"
+first_text = " ".join(first.split())
+assert "open **Accounts** to create further accounts" in first_text, "Missing the web account path"
+assert "An account created with the host CLI before web setup also closes the Setup page." in first_text, (
+    "Missing the CLI setup behavior"
+)
 
 # Verify the exact web export commands alongside the existing CLI forms.
 helper = ["hub_compose", "exec", "hub", "python", "-m", "hub.cli", "--site", site]
