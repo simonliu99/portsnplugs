@@ -4,7 +4,7 @@ import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
 import { Panel } from '@/components/ui/panel';
 import { useRef, useState } from 'react';
-import { useRead, type Schema } from '../api';
+import { authenticatedFetch, useRead, type Schema } from '../api';
 import { useSession } from '../auth';
 import { ReadPage } from './shared';
 
@@ -86,7 +86,7 @@ function EditorSettings() {
     setWriting(true);
     setFeedback(undefined);
     try {
-      const response = await fetch(importing ? importPath : savePath, {
+      const response = await authenticatedFetch(expire, importing ? importPath : savePath, {
         method: importing ? 'POST' : 'PATCH',
         headers: {
           'Content-Type': importing ? 'application/octet-stream' : 'application/json',
@@ -95,10 +95,7 @@ function EditorSettings() {
         },
         body: importing ? change.file : JSON.stringify(change.draft),
       });
-      if (response.status === 401) {
-        expire();
-        return;
-      }
+      if (!response) return;
       if (!response.ok) {
         const invalid = importing ? 'Invalid web inventory export.' : 'Enter a valid site name and description.';
         setFeedback({

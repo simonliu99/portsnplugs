@@ -999,6 +999,35 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** InventoryFieldIssue */
+        InventoryFieldIssue: {
+            /**
+             * Type
+             * @default invalid_request
+             * @constant
+             */
+            type: "invalid_request";
+            /**
+             * Loc
+             * @default [
+             *       "body"
+             *     ]
+             */
+            loc: [
+                "body"
+            ];
+            /**
+             * Msg
+             * @default Invalid request
+             * @constant
+             */
+            msg: "Invalid request";
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "name" | "management_address" | "label" | "bank_id" | "kind" | "a" | "b" | "evidence_note" | "confirmed";
+        };
         /** InventorySnapshot */
         InventorySnapshot: {
             /** Revision */
@@ -1007,6 +1036,35 @@ export interface components {
             assets: components["schemas"]["EditAsset"][];
             /** Links */
             links: components["schemas"]["EditLink"][];
+        };
+        /** InventoryValidationError */
+        InventoryValidationError: {
+            /** Detail */
+            detail: components["schemas"]["InventoryFieldIssue"][] | components["schemas"]["InventoryValidationIssue"][] | string;
+        };
+        /** InventoryValidationIssue */
+        InventoryValidationIssue: {
+            /**
+             * Type
+             * @default invalid_request
+             * @constant
+             */
+            type: "invalid_request";
+            /**
+             * Loc
+             * @default [
+             *       "body"
+             *     ]
+             */
+            loc: [
+                "body"
+            ];
+            /**
+             * Msg
+             * @default Invalid request
+             * @constant
+             */
+            msg: "Invalid request";
         };
         /** IpmiCredential */
         IpmiCredential: {
@@ -1820,13 +1878,13 @@ export interface operations {
                     "application/json": components["schemas"]["MutationResult"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Invalid inventory change */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InventoryValidationError"];
                 };
             };
         };
@@ -1855,13 +1913,13 @@ export interface operations {
                     "application/json": components["schemas"]["MutationResult"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Invalid inventory change */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InventoryValidationError"];
                 };
             };
         };
@@ -1890,13 +1948,13 @@ export interface operations {
                     "application/json": components["schemas"]["MutationResult"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Invalid inventory change */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InventoryValidationError"];
                 };
             };
         };
@@ -1926,13 +1984,13 @@ export interface operations {
                     "application/json": components["schemas"]["MutationResult"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Invalid inventory change */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InventoryValidationError"];
                 };
             };
         };
@@ -1959,13 +2017,13 @@ export interface operations {
                     "application/json": components["schemas"]["MutationResult"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Invalid inventory change */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InventoryValidationError"];
                 };
             };
         };
@@ -1994,13 +2052,13 @@ export interface operations {
                     "application/json": components["schemas"]["MutationResult"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Invalid inventory change */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["InventoryValidationError"];
                 };
             };
         };

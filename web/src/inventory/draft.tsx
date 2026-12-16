@@ -4,13 +4,14 @@ import { AppDialog as Dialog } from '@/components/ui/app-dialog';
 import { FormField as Field } from '@/components/ui/form-field';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useSession } from '../auth';
 import {
-  InventoryError, readInventory, writeInventory,
+  InventoryError, readInventory, validationMessages, writeInventory,
   type AssetKind, type ComponentKind, type Endpoint, type Inventory, type InventoryAsset,
   type InventoryComponent, type InventoryLink, type LinkKind, type Mutation, type Snapshot,
+  type ValidationField,
 } from './api';
 
 export const assetLabels: Record<AssetKind, string> = { switch: 'switch', node: 'node', pdu: 'PDU', ups: 'UPS' };
@@ -53,15 +54,22 @@ function endpointOptions(inventory: Inventory, kind: ComponentKind) {
   );
 }
 
-function Choice({ label, value, options, onChange }: {
+type FieldFeedback = {
+  message: (field: ValidationField) => string | undefined;
+  clear: (...fields: ValidationField[]) => void;
+};
+
+function Choice({ label, value, options, onChange, error }: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
+  error?: string;
 }) {
   const unavailable = value && !options.some((option) => option.value === value);
   return (
-    <Field as="select" label={label} required value={value} onChange={(event) => onChange(event.currentTarget.value)}>
+    <Field as="select" label={label} required value={value} error={error}
+      onChange={(event) => onChange(event.currentTarget.value)}>
       <option value="" disabled>Select {label.toLowerCase()}</option>
       {unavailable && <option value={value} disabled>Unavailable ({value})</option>}
       {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -74,7 +82,7 @@ function linkEndpoint(value: string): Endpoint {
   return { asset_id, component_id };
 }
 
-function LinkForm({ formId, inventory, initialLink, initialKind, endpoint, linkId, submit }: {
+function LinkForm({ formId, inventory, initialLink, initialKind, endpoint, linkId, submit, feedback }: {
   formId: string;
   inventory: Inventory;
   initialLink?: InventoryLink;
@@ -82,6 +90,7 @@ function LinkForm({ formId, inventory, initialLink, initialKind, endpoint, linkI
   endpoint?: Endpoint;
   linkId?: string;
   submit: (mutation: Mutation) => void;
+  feedback: FieldFeedback;
 }) {
   const [kind, setKind] = useState(initialLink?.kind ?? initialKind ?? 'ethernet');
   const types = linkTypes[kind];
@@ -91,6 +100,8 @@ function LinkForm({ formId, inventory, initialLink, initialKind, endpoint, linkI
   const [a, setA] = useState(endpointValue(initialLink?.a) || (first.some(({ value }) => value === initialValue) ? initialValue : ''));
   const [b, setB] = useState(endpointValue(initialLink?.b) || (second.some(({ value }) => value === initialValue) ? initialValue : ''));
   const [error, setError] = useState('');
+  const confirmationError = feedback.message('confirmed');
+  const confirmationErrorId = useId();
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -109,18 +120,31 @@ function LinkForm({ formId, inventory, initialLink, initialKind, endpoint, linkI
   return (
     <form id={formId} className="entry-form" onSubmit={onSubmit}>
       {error && <Notice tone="neg">{error}</Notice>}
-      <Choice label="Link type" value={kind} options={Object.entries(linkTypes).map(([value, type]) => ({
+      <Choice label="Link type" value={kind} error={feedback.message('kind')}
+        options={Object.entries(linkTypes).map(([value, type]) => ({
         value, label: type.name,
       }))} onChange={(value) => {
         if (value === 'ethernet' || value === 'power_feed') setKind(value);
         setA('');
         setB('');
         setError('');
+        feedback.clear('kind', 'a', 'b', 'confirmed');
       }} />
-      <Choice label={types.aLabel} value={a} options={first} onChange={setA} />
-      <Choice label={types.bLabel} value={b} options={second} onChange={setB} />
-      <Field as="textarea" label="Evidence note" name="evidence" required />
-      <Checkbox key={JSON.stringify([kind, a, b])} label="I verified these endpoints" name="confirmed" required />
+      <Choice label={types.aLabel} value={a} options={first} error={feedback.message('a')} onChange={(value) => {
+        setA(value);
+        feedback.clear('a', 'confirmed');
+      }} />
+      <Choice label={types.bLabel} value={b} options={second} error={feedback.message('b')} onChange={(value) => {
+        setB(value);
+        feedback.clear('b', 'confirmed');
+      }} />
+      <Field as="textarea" label="Evidence note" name="evidence" required
+        error={feedback.message('evidence_note')} onChange={() => feedback.clear('evidence_note')} />
+      <Checkbox key={JSON.stringify([kind, a, b])} label="I verified these endpoints" name="confirmed" required
+        aria-invalid={confirmationError ? true : undefined}
+        aria-describedby={confirmationError ? confirmationErrorId : undefined}
+        onChange={() => feedback.clear('confirmed')} />
+      {confirmationError && <p id={confirmationErrorId} className="text-sm text-destructive">{confirmationError}</p>}
     </form>
   );
 }
@@ -176,7 +200,7 @@ function latestChoices(draft: Draft, inventory: Inventory, asset?: InventoryAsse
   return '';
 }
 
-type ItemField = 'name' | 'address' | 'label' | 'bank';
+type ItemField = 'name' | 'management_address' | 'label' | 'bank_id';
 
 function fieldConflict(label: string, draft: string | undefined, opened: string | null | undefined,
   current: string, display = current) {
@@ -184,12 +208,13 @@ function fieldConflict(label: string, draft: string | undefined, opened: string 
   return `${label} changed to ${display || 'blank'}`;
 }
 
-function ItemForm({ draft, formId, opened, inventory, submit }: {
+function ItemForm({ draft, formId, opened, inventory, submit, feedback }: {
   draft: Draft;
   formId: string;
   opened: Inventory;
   inventory: Inventory;
   submit: (mutation: Mutation) => void;
+  feedback: FieldFeedback;
 }) {
   const original = draftItems(draft, opened);
   const { asset: activeAsset, component: activeComponent } = draftItems(draft, inventory);
@@ -201,22 +226,23 @@ function ItemForm({ draft, formId, opened, inventory, submit }: {
   const latestAddress = activeAsset?.management_address ?? '';
   const latestLabel = activeComponent?.label ?? '';
   const latestBank = activeComponent?.bank_id ?? '';
-  const bankId = edits.bank ?? latestBank;
+  const bankId = edits.bank_id ?? latestBank;
   const latestBankLabel = banks.find(({ id }) => id === latestBank)?.label ?? latestBank;
   const conflicts = [
     fieldConflict('Name', edits.name, original.asset?.name, latestName),
-    fieldConflict('Management address', edits.address, original.asset?.management_address, latestAddress),
+    fieldConflict('Management address', edits.management_address, original.asset?.management_address, latestAddress),
     fieldConflict('Label', edits.label, original.component?.label, latestLabel),
-    fieldConflict('Bank', edits.bank, original.component?.bank_id, latestBank, latestBankLabel),
+    fieldConflict('Bank', edits.bank_id, original.component?.bank_id, latestBank, latestBankLabel),
   ].filter((change) => change !== null);
 
   function editField(field: ItemField, value: string, latest: string) {
     setEdits((previous) => ({ ...previous, [field]: value === latest ? undefined : value }));
     setError('');
+    feedback.clear(field);
   }
 
   if (draft.type === 'addLink' || draft.type === 'replaceLink') {
-    return <LinkForm formId={formId} inventory={inventory} initialLink={original.link} submit={submit}
+    return <LinkForm formId={formId} inventory={inventory} initialLink={original.link} submit={submit} feedback={feedback}
       initialKind={draft.type === 'addLink' ? draft.kind : undefined}
       endpoint={draft.type === 'addLink' ? draft.endpoint : undefined}
       linkId={draft.type === 'replaceLink' ? draft.linkId : undefined} />;
@@ -294,15 +320,17 @@ function ItemForm({ draft, formId, opened, inventory, submit }: {
           label="Overwrite these fields" required />
       </>}
       {(draft.type === 'addAsset' || draft.type === 'editAsset') && <>
-        <Field name="name" label="Name" required maxLength={120} value={edits.name ?? latestName}
+        <Field name="name" label="Name" required maxLength={120} value={edits.name ?? latestName} error={feedback.message('name')}
           onChange={(event) => editField('name', event.currentTarget.value, latestName)} />
-        <Field name="address" label="Management address" value={edits.address ?? latestAddress}
-          onChange={(event) => editField('address', event.currentTarget.value, latestAddress)} />
+        <Field name="address" label="Management address" value={edits.management_address ?? latestAddress}
+          error={feedback.message('management_address')}
+          onChange={(event) => editField('management_address', event.currentTarget.value, latestAddress)} />
       </>}
       {(draft.type === 'addComponent' || draft.type === 'editComponent') && <>
-        <Field name="label" label="Label" required maxLength={120} value={edits.label ?? latestLabel}
+        <Field name="label" label="Label" required maxLength={120} value={edits.label ?? latestLabel} error={feedback.message('label')}
           onChange={(event) => editField('label', event.currentTarget.value, latestLabel)} />
-        {outlet && <Choice label="Bank" value={bankId} onChange={(value) => editField('bank', value, latestBank)}
+        {outlet && <Choice label="Bank" value={bankId} error={feedback.message('bank_id')}
+          onChange={(value) => editField('bank_id', value, latestBank)}
           options={banks.map(({ id, label }) => ({ value: id, label }))} />}
       </>}
       {draft.type === 'retireAsset' && <p>Retiring this asset also ends its active links.</p>}
@@ -312,9 +340,10 @@ function ItemForm({ draft, formId, opened, inventory, submit }: {
   );
 }
 
-export function DraftDialog({ draft, opener, cancel, saved }: {
+export function DraftDialog({ draft, opener, focusFallback, cancel, saved }: {
   draft: Draft;
   opener: HTMLButtonElement;
+  focusFallback: () => void;
   cancel: () => void;
   saved: () => void;
 }) {
@@ -325,18 +354,18 @@ export function DraftDialog({ draft, opener, cancel, saved }: {
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
+  const [fields, setFields] = useState<ValidationField[]>([]);
+  const openerRemoved = useRef(false);
   const formId = useId();
 
   useEffect(() => {
     const controller = new AbortController();
-    void readInventory(controller.signal).then((snapshot) => {
-      if (controller.signal.aborted) return;
+    void readInventory(expire, controller.signal).then((snapshot) => {
+      if (!snapshot || controller.signal.aborted) return;
       setSnapshots((previous) => ({ opened: previous?.opened ?? snapshot, current: snapshot }));
       setStale(false);
-    }).catch((failure: unknown) => {
-      if (controller.signal.aborted) return;
-      if (failure instanceof InventoryError && failure.status === 401) expire();
-      else setError('Could not load inventory for review');
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('Could not load inventory for review');
     }).finally(() => {
       if (!controller.signal.aborted) setRefreshing(false);
     });
@@ -345,6 +374,7 @@ export function DraftDialog({ draft, opener, cancel, saved }: {
 
   function refresh() {
     setError('');
+    setFields([]);
     setRefreshing(true);
     setAttempt((previous) => previous + 1);
   }
@@ -354,29 +384,42 @@ export function DraftDialog({ draft, opener, cancel, saved }: {
   const available = Boolean(items && targetAvailable(draft, items));
   const target = current && items && currentTarget(items, current.inventory);
   const choices = attempt > 0 && current && latestChoices(draft, current.inventory, items?.asset);
+  const destructive = draft.type === 'retireAsset' || draft.type === 'retireComponent' || draft.type === 'endLink';
 
   async function submit(mutation: Mutation) {
     if (!current || !available || refreshing || busy || stale) return;
     setError('');
+    setFields([]);
     setBusy(true);
     try {
-      await writeInventory(mutation, current.etag, session.csrf_token);
+      if (!await writeInventory(expire, mutation, current.etag, session.csrf_token)) return;
+      openerRemoved.current = destructive || (mutation.operation === 'editComponent' && 'bank_id' in mutation.body);
       saved();
     } catch (failure: unknown) {
-      if (failure instanceof InventoryError && failure.status === 401) expire();
-      else {
-        setStale(failure instanceof InventoryError && failure.status === 412);
-        setError(failure instanceof InventoryError ? failure.message : 'Could not save inventory');
-      }
+      setStale(failure instanceof InventoryError && failure.status === 412);
+      setError(failure instanceof InventoryError ? failure.message : 'Could not save inventory');
+      if (failure instanceof InventoryError) setFields(failure.fields);
     } finally {
       setBusy(false);
     }
   }
 
-  const destructive = draft.type === 'retireAsset' || draft.type === 'retireComponent' || draft.type === 'endLink';
+  function returnFocus() {
+    if (!openerRemoved.current && opener.isConnected) {
+      opener.focus();
+      if (document.activeElement === opener) return;
+    }
+    focusFallback();
+  }
+
+  const feedback: FieldFeedback = {
+    message: (field) => fields.includes(field) ? validationMessages[field] : undefined,
+    clear: (...changed) => setFields((previous) => previous.filter((field) => !changed.includes(field))),
+  };
   const title = draftTitle(draft);
   return (
-    <Dialog open title={title} opener={opener} onOpenChange={(open) => { if (!open && !busy) cancel(); }}
+    <Dialog open title={title} opener={opener} returnFocus={returnFocus}
+      onOpenChange={(open) => { if (!open && !busy) cancel(); }}
       footer={<>
         <Button variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
         <Button type="submit" form={formId} variant={destructive ? 'destructive' : 'default'}
@@ -394,7 +437,7 @@ export function DraftDialog({ draft, opener, cancel, saved }: {
           {target && <p>{target}</p>}
           {choices && <p>{choices}</p>}
           {!available && <Notice tone="neg">This item is no longer available for editing</Notice>}
-          <ItemForm draft={draft} formId={formId} opened={snapshots.opened.inventory}
+          <ItemForm draft={draft} formId={formId} opened={snapshots.opened.inventory} feedback={feedback}
             inventory={snapshots.current.inventory} submit={(mutation) => { void submit(mutation); }} />
         </>}
       </div>

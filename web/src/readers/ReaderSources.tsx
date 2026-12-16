@@ -194,16 +194,21 @@ export function ReaderSources({ observations, refresh, onChanged }: {
     async function load() {
       try {
         const sources = await readReaderSources(signal);
-        const next = sources === null ? null : { sources, assets: (await readInventory(signal)).inventory.assets };
-        if (!signal.aborted) setConfiguration(next);
+        if (signal.aborted) return;
+        if (sources === null) {
+          setConfiguration(null);
+          return;
+        }
+        const snapshot = await readInventory(expire, signal);
+        if (snapshot && !signal.aborted) setConfiguration({ sources, assets: snapshot.inventory.assets });
       } catch (failure: unknown) {
         if (signal.aborted) return;
-        if (failure instanceof ReaderError || failure instanceof InventoryError) {
-          if (failure.status === 401) {
-            expire();
-            return;
-          }
-          if (failure.status === 403) setConfiguration(null);
+        if (failure instanceof ReaderError && failure.status === 401) {
+          expire();
+          return;
+        }
+        if ((failure instanceof ReaderError || failure instanceof InventoryError) && failure.status === 403) {
+          setConfiguration(null);
         }
         setLoadError(failure instanceof Error ? failure.message : 'Could not load reader sources.');
       } finally {
