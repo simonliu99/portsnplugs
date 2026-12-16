@@ -1,6 +1,7 @@
 """Exercise shared live reader admission through the app, scheduler and authenticated editor routes."""
 
 import asyncio
+import json
 import socket
 import sqlite3
 from collections import Counter
@@ -14,17 +15,19 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
+import anyio
 import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient, Response
 
 from hub import app as application
 from hub.api import readers as api
-from hub.db import data_volume_lock
+from hub.audit import write as audit_write
+from hub.db import data_volume_lock, transaction
 from hub.readers import claims as admission
 from hub.readers import nut, redfish, store
 from hub.readers.claims import SourceClaims
-from hub.readers.device import Found, Reader, ReaderFailure, Target
+from hub.readers.device import Found, Reader, ReaderFailure, Target, failure_code
 from hub.readers.fixture import BmcSample, UpsSample
 from hub.readers.refresh import Refresh, Scheduled
 from hub.readiness import Readiness
@@ -165,6 +168,13 @@ class Case:
             )
         ]
 
+    def assert_sample(self, source: Source, charge: float) -> None:
+        row = observation(self.database, source.id)
+        assert row is not None and row["failure"] is None
+        sample = json.loads(row["sample_json"])
+        assert sample["provenance"] == f"Synthetic {source.identity}"
+        assert sample["sample"]["charge_percent"] == charge
+
     async def tick(self) -> None:
         self.refresh.tick()
         await self.refresh.drain()
@@ -287,7 +297,8 @@ async def test_poll_blocks_commissioning_across_generation(tmp_path: Path, actio
             conflict(await case.action(primary, action))
             assert devices.calls["a"] == 3
             await case.refresh.pending[other.id]
-            assert observation(case.database, other.id) is not None and devices.calls["b"] == 2
+            assert devices.calls["b"] == 2
+            case.assert_sample(other, 62)
         finally:
             poll.release.set()
             await case.refresh.drain()
@@ -337,7 +348,8 @@ async def test_enable_holds_poll_until_commit_worker_finishes(
             assert new.due_key not in case.refresh.due
             assert observation(case.database, primary.id) is None
             assert case.observations(primary) == prior_rows
-            assert devices.calls["b"] == 2 and observation(case.database, other.id) is not None
+            assert devices.calls["b"] == 2
+            case.assert_sample(other, 62)
         finally:
             reader.release.set()
             commit.release.set()
@@ -346,7 +358,8 @@ async def test_enable_holds_poll_until_commit_worker_finishes(
         await case.tick()
         assert devices.calls["a"] == 4
         current = observation(case.database, primary.id)
-        assert current is not None and current["generation"] == new.generation and current["sample_json"]
+        assert current is not None and current["generation"] == new.generation
+        case.assert_sample(primary, 64)
         assert new.due_key in case.refresh.due
 
 
@@ -382,7 +395,7 @@ async def test_stale_scheduled_entry_defers_without_side_effects(tmp_path: Path)
 
 @bounded
 async def test_preview_admission_and_polling_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    devices, poll, preview_gate = Devices(), Gate(), Gate()
+    devices, poll = Devices(), Gate()
     polls = previews = 0
 
     async def bmc_read(target: Target, identity: str | None) -> Found:
@@ -397,13 +410,11 @@ async def test_preview_admission_and_polling_off(tmp_path: Path, monkeypatch: py
         nonlocal previews
         assert target.port == 443 and connect_seconds is None
         previews += 1
-        if previews == 2:
-            await preview_gate.hold()
         return Found((), "Synthetic preview", presented_certificate_sha256=FINGERPRINT)
 
     monkeypatch.setattr(redfish, "preview", preview)
     async with live_case(tmp_path, devices.read, bmc=bmc_read) as case:
-        primary, other = await case.add("node", bmc=True), await case.add("other")
+        primary = await case.add("node", bmc=True)
         await case.enable(primary)
         case.refresh.tick()
         try:
@@ -424,17 +435,39 @@ async def test_preview_admission_and_polling_off(tmp_path: Path, monkeypatch: py
         assert result.json()["presented_certificate_sha256"] == FINGERPRINT
         assert result.json()["revision"] == 2
 
+
+@bounded
+async def test_preview_editor_conflict_without_scheduler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    devices, preview_gate = Devices(), Gate()
+    previews = 0
+
+    async def preview(target: Target) -> Found:
+        nonlocal previews
+        assert target.port == 443
+        previews += 1
+        if previews == 1:
+            await preview_gate.hold()
+        return Found((), "Synthetic preview", presented_certificate_sha256=FINGERPRINT)
+
+    monkeypatch.setattr(redfish, "preview", preview)
+    async with live_case(tmp_path, devices.read) as case:
+        primary, other = await case.add("node", bmc=True), await case.add("other")
+        cleared = await case.client.patch(
+            f"{READERS}/{primary.id}", headers={**case.headers, "If-Match": '"reader-1"'},
+            json={"options": {"protocol": "redfish", "redfish_sha256": None}},
+        )
+        assert cleared.status_code == 200, cleared.text
         holder = asyncio.create_task(case.action(primary))
         try:
             await preview_gate.entered.wait()
             conflict(await case.action(primary))
-            assert previews == 2
+            assert previews == 1
             assert (await case.action(other)).status_code == 200 and devices.calls["other"] == 1
         finally:
             preview_gate.release.set()
             result = await holder
         assert result.status_code == 200, result.text
-        assert (await case.action(primary)).status_code == 200 and previews == 3
+        assert (await case.action(primary)).status_code == 200 and previews == 2
 
 
 @bounded
@@ -472,10 +505,8 @@ async def test_reader_cleanup_owns_claim_until_exit(
 ) -> None:
     devices, reading, cleanup = Devices(), Gate(), Gate()
     mapped: list[str] = []
-    original_failure = api.failure_code
-
     def map_failure(error: BaseException) -> str:
-        code = original_failure(error)
+        code = failure_code(error)
         mapped.append(code)
         return code
 
@@ -485,7 +516,8 @@ async def test_reader_cleanup_owns_claim_until_exit(
             if outcome == "failure":
                 raise ReaderFailure("unavailable")
         finally:
-            await cleanup.hold()
+            with anyio.CancelScope(shield=True):
+                await cleanup.hold()
 
     async with live_case(tmp_path, devices.read) as case:
         primary, other = await case.add("a"), await case.add("b")
@@ -667,13 +699,13 @@ async def test_cancel_enable_while_commit_worker_is_live(
         if not rollback:
             writes.after[primary.id] = after
         saved = dump(case.database)
-        original_append = store.audit.append
+        original_append = audit_write.append
         if rollback:
             def fail_once(*args: Any, **kwargs: Any) -> Any:
-                monkeypatch.setattr(store.audit, "append", original_append)
+                monkeypatch.setattr(audit_write, "append", original_append)
                 raise sqlite3.OperationalError("Synthetic commissioning audit failure")
 
-            monkeypatch.setattr(store.audit, "append", fail_once)
+            monkeypatch.setattr(audit_write, "append", fail_once)
 
         editor = asyncio.create_task(case.action(primary, "enable"))
         released = asyncio.Event()
@@ -865,7 +897,7 @@ async def test_nut_close_is_terminal_before_retry(
         monkeypatch.setattr(first_writer, "wait_closed", record_close)
         monkeypatch.setattr(transport, "abort", record_abort)
         monkeypatch.setattr(protocol, "connection_lost", record_disconnect)
-        monkeypatch.setattr(nut.asyncio, "open_connection", connect)
+        monkeypatch.setattr(asyncio, "open_connection", connect)
         try:
             async with live_case(tmp_path, nut.read) as case:
                 primary, other = await case.add("a"), await case.add("b")
@@ -919,7 +951,6 @@ async def test_enable_worker_does_not_block_readiness(tmp_path: Path, monkeypatc
     probed = asyncio.Event()
     loop = asyncio.get_running_loop()
     loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
-    transaction = api.transaction
     read_volume = Readiness._read_volume
 
     @contextmanager
@@ -976,13 +1007,11 @@ async def test_lifespan_joins_commissioning_commit_after_request_cancel(
         editor.cancel()
         with pytest.raises(asyncio.CancelledError):
             await editor
-        shield = admission.shield
-
         def watch_drain(drain: asyncio.Future[Any]) -> asyncio.Future[Any]:
             assert case.claims._outstanding_writes == {worker}
             assert getattr(drain, "_children") == [worker] and not worker.done()
             draining.set()
-            return shield(drain)
+            return asyncio.shield(drain)
 
         monkeypatch.setattr(admission, "shield", watch_drain)
         stop.set()
