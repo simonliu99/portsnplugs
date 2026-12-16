@@ -137,13 +137,14 @@ def test_bmc_credential_schema_matches_requests(
 ) -> None:
     schema = create_app(fixture="minimal", origin="http://localhost").openapi()["components"]["schemas"]
     fields = {
-        "redfish": {"$ref": "#/components/schemas/RedfishCredential"},
-        "ipmi": {"$ref": "#/components/schemas/IpmiCredential"},
+        "redfish": "#/components/schemas/RedfishCredential",
+        "ipmi": "#/components/schemas/IpmiCredential",
     }
     variants = schema["BmcCredential"]["anyOf"]
     assert [variant["required"] for variant in variants] == [["redfish"], ["ipmi"]]
     for variant in variants:
-        assert variant["properties"] == fields and variant["additionalProperties"] is False
+        assert {key: field["$ref"] for key, field in variant["properties"].items()} == fields
+        assert variant["additionalProperties"] is False
     for model in ("SourceCreate", "SourceUpdate"):
         request = schema[model]
         assert "credential" not in request.get("required", [])
@@ -154,7 +155,7 @@ def test_bmc_credential_schema_matches_requests(
             admitted = {"type": "null"} in choices
         else:
             admitted = any(set(variant["required"]) <= pair_set.keys() for variant in variants) and all(
-                key in fields and schema[fields[key]["$ref"].rsplit("/", 1)[-1]]["type"] == "object"
+                key in fields and schema[fields[key].rsplit("/", 1)[-1]]["type"] == "object"
                 and isinstance(pair, dict) for key, pair in pair_set.items()
             )
         assert admitted is accepted
@@ -162,7 +163,9 @@ def test_bmc_credential_schema_matches_requests(
     peer = peer_at()
     with readers.app() as client:
         security = readers.signed_in(client)
-        created = client.post(READERS, headers=security, json=draft(peer, credential=pair_set))
+        created = client.post(
+            READERS, headers=security, json=draft(peer, name="Synthetic schema request", credential=pair_set),
+        )
         if accepted:
             assert created.status_code == 201
             source = created.json()
