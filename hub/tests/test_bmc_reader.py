@@ -286,6 +286,41 @@ def test_redfish_certificate_mismatch_retains_marked_sample(
             assert current["observation"]["collected_at"] == original["observation"]["collected_at"]
 
 
+def test_redfish_rejected_leaf_close_keeps_the_mismatch(
+    readers: ReaderCase, peer_at: Callable[..., Peer], leaves: tuple[Certificate, Certificate],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closes: list[str] = []
+
+    async def stalled(_writer: asyncio.StreamWriter) -> None:
+        closes.append("stalled")
+        await asyncio.get_running_loop().create_future()
+
+    peer = peer_at()
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = create(client, security, peer, timeout_seconds=1)
+        enable(client, security, source["id"], 1, IDENTITY)
+        poll(readers)
+        original = node(client, source)["bmc"]
+        peer.leaf = leaves[1]
+        # The rejected peer never completes its close; only the read's deadline would end the wait.
+        monkeypatch.setattr(redfish, "_CLOSE_SECONDS", 3600)
+        monkeypatch.setattr(asyncio.StreamWriter, "wait_closed", stalled)
+        readers.clock.advance(60)
+        poll(readers)
+        mismatched = node(client, source)["bmc"]
+        stored = observation(readers.database, source["id"])
+        assert mismatched["observation"]["failure"] == "certificate_mismatch", closes
+        assert stored is not None and stored["identity_mismatch"] == 1
+        assert mismatched["observation"]["identity"] == "mismatch"
+        assert mismatched["power"] == original["power"]
+        assert mismatched["health"] == original["health"]
+        assert mismatched["observation"]["collected_at"] == original["observation"]["collected_at"]
+        response = client.post(f"{READERS}/{source['id']}/discover", headers=security)
+        assert (response.status_code, response.json()["detail"]) == (409, "certificate_mismatch"), closes
+
+
 def test_redfish_certificate_mismatch_survives_clock_rollback(
     readers: ReaderCase, peer_at: Callable[..., Peer], leaves: tuple[Certificate, Certificate],
 ) -> None:

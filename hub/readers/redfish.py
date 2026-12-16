@@ -92,11 +92,15 @@ async def _tls(target: Target, pin: str | None) -> AsyncIterator[_Connection]:
     try:
         tls = writer.get_extra_info("ssl_object")
         certificate = tls.getpeercert(binary_form=True) if tls is not None else None
-        if not certificate:
-            raise ReaderFailure("certificate_mismatch")
-        fingerprint = sha256(certificate).hexdigest()
-        if pin is not None and not compare_digest(fingerprint, pin):
-            raise ReaderFailure("certificate_mismatch")
+        fingerprint = sha256(certificate).hexdigest() if certificate else None
+    except BaseException:
+        writer.transport.abort()
+        raise
+    if fingerprint is None or (pin is not None and not compare_digest(fingerprint, pin)):
+        # A rejected peer gets no graceful close: its stall must not outlast the read's deadline.
+        writer.transport.abort()
+        raise ReaderFailure("certificate_mismatch")
+    try:
         yield _Connection(reader, writer, fingerprint, pin_verified=pin is not None)
     finally:
         writer.close()
