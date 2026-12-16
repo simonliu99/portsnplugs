@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from asyncio import shield
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 COMMISSIONING_WRITE_LIMIT = 4
@@ -73,13 +73,26 @@ class SourceClaim:
         if len(registry._outstanding_writes) >= COMMISSIONING_WRITE_LIMIT:
             raise CommissioningWriteBusy
 
+        accepted: Future[None] = Future()
+
+        def guarded_write(*worker_args: *Args) -> T:
+            accepted.result()
+            return fn(*worker_args)
+
         def finished(completed: asyncio.Future[T]) -> None:
             completed.exception()
             registry._outstanding_writes.remove(completed)
             registry._held.remove(self._source_id)
 
-        worker = asyncio.get_running_loop().run_in_executor(executor, fn, *args)
-        registry._outstanding_writes.add(worker)
-        self._caller_owns = False
-        worker.add_done_callback(finished)
+        # Submission can enqueue work before starting a thread fails. Let the worker
+        # enter the transaction only once this loop has counted it and transferred the claim.
+        try:
+            worker = asyncio.get_running_loop().run_in_executor(executor, guarded_write, *args)
+            registry._outstanding_writes.add(worker)
+            self._caller_owns = False
+            worker.add_done_callback(finished)
+            accepted.set_result(None)
+        finally:
+            if not accepted.done():
+                accepted.cancel()
         return await shield(worker)
