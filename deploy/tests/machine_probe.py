@@ -43,6 +43,23 @@ def terminal_credential(compose: list[str], action: str) -> bytes:
     return match[1]
 
 
+def verify_isolation(compose: list[str], token: bytes) -> None:
+    secret = token.partition(b".")[2]
+    log = run([*compose, "logs", "--no-log-prefix", "hub"]).stdout
+    if secret in log:
+        raise AssertionError("Credential appeared in the container log")
+    scan = run([*compose, "exec", "-T", "hub", "python", "-c", """
+import sys
+from pathlib import Path
+secret = sys.stdin.buffer.read()
+paths = [Path('/tmp/out'), Path('/tmp/err')]
+paths += [p for p in Path('/data').iterdir() if p.is_file()]
+if not secret or any(secret in p.read_bytes() for p in paths):
+    raise SystemExit('Credential appeared in a redirected file or volume data')
+"""], secret, check=False)
+    assert scan.returncode == 0, "Credential isolation check failed"
+
+
 def probe(port: int, leaf: Path, replacement: Path, compose: list[str]) -> None:
     exec_hub = [*compose, "exec", "-T", "hub"]
     leaf.write_bytes(run([*exec_hub, "cat", "/data/tls/cert.pem"]).stdout)
@@ -63,10 +80,13 @@ with sqlite3.connect('file:/data/inventory.db?mode=ro', uri=True) as conn:
     assert refused.returncode == 1 and b"Command refused: a terminal is required" in refused.stderr
     assert stored() == (0, 0), "Noninteractive issue changed credential or audit state"
     first = terminal_credential(compose, "issue machine-probe")
+    verify_isolation(compose, first)
     assert stored() == (1, 1)
     public_id = first.partition(b".")[0].decode("ascii")
     rotated = terminal_credential(compose, f"rotate {public_id}")
-    assert first != rotated and rotated.startswith(public_id.encode("ascii") + b".")
+    verify_isolation(compose, rotated)
+    if first == rotated or not rotated.startswith(public_id.encode("ascii") + b"."):
+        raise AssertionError("Rotation did not replace the secret while keeping the public ID")
     assert stored() == (1, 2)
 
     def fetch(token: bytes, *, host: str = ORIGIN_HOST, query: str = "") -> tuple[int, dict[str, str], bytes]:
@@ -115,19 +135,8 @@ with sqlite3.connect('file:/data/inventory.db?mode=ro', uri=True) as conn:
     expected = f"client_id={public_id} route={PATH} status=200".encode()
     assert log.splitlines().count(expected) == 1
     assert b"packaged-machine-query-marker" not in log
-    secrets = (first.partition(b".")[2], rotated.partition(b".")[2])
-    if any(secret in log for secret in secrets):
+    if any(token.partition(b".")[2] in log for token in (first, rotated)):
         raise AssertionError("Credential appeared in the container log")
-    scan = run([*exec_hub, "python", "-c", """
-import sys
-from pathlib import Path
-secrets = sys.stdin.buffer.read().splitlines()
-paths = [Path('/tmp/out'), Path('/tmp/err')]
-paths += [p for p in Path('/data').iterdir() if p.is_file()]
-if any(secret in p.read_bytes() for p in paths for secret in secrets):
-    raise SystemExit('Credential appeared in a redirected file or volume data')
-"""], b"\n".join(secrets), check=False)
-    assert scan.returncode == 0, "Credential isolation check failed"
 
 
 if __name__ == "__main__":

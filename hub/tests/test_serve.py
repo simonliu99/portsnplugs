@@ -205,7 +205,8 @@ def test_machine_api_enablement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
             monkeypatch.delenv("PORTSNPLUGS_MACHINE_API", raising=False)
         else:
             monkeypatch.setenv("PORTSNPLUGS_MACHINE_API", value)
-        with TestClient(create_app(database=database, fixture="dual", schedule=False), base_url=ORIGIN) as client:
+        app = create_app(database=database, fixture="dual", origin=ORIGIN, schedule=False)
+        with TestClient(app, base_url=ORIGIN) as client:
             assert client.get("/api/machine/v1/nodes").status_code == 404, (
                 "Machine routes are present without exact opt-in"
             )
