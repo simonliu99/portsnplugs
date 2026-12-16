@@ -406,8 +406,8 @@ def npm_entries(
     for required in ("node_modules/tailwindcss", "node_modules/tw-animate-css"):
         if "styles" not in groups.get(required, set()):
             raise CheckError(f"{required}: packaged CSS contributor missing from the audit")
-    if "vite/modulepreload-polyfill" not in groups["node_modules/vite"]:
-        raise CheckError("vite/modulepreload-polyfill: packaged runtime helper missing from the audit")
+    if "vite/modulepreload-polyfill.js" not in groups["node_modules/vite"]:
+        raise CheckError("vite/modulepreload-polyfill.js: packaged runtime helper missing from the audit")
     if not module_ids:
         raise CheckError("Expected production JS contributors")
     return entries
