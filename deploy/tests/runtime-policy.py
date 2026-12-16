@@ -125,6 +125,13 @@ def root_write_probe() -> dict[str, object]:
     return {"root-write": None, "failures": failures}
 
 
+def mount_record(entry: object) -> bool:
+    """A mount record as mounts() emits it: a filesystem type and lists of mount and superblock options."""
+    return isinstance(entry, dict) and isinstance(entry.get("fstype"), str) and all(
+        isinstance(entry.get(key), list) and all(isinstance(option, str) for option in entry[key])
+        for key in ("options", "super"))
+
+
 def malformed(mode: str, result: object) -> str | None:
     """Name what a probe result lacks; a policy success needs every part of a success-shaped result."""
     if not isinstance(result, dict) or not isinstance(result.get("failures"), dict):
@@ -135,6 +142,8 @@ def malformed(mode: str, result: object) -> str | None:
             return "no resolved serving PID"
         if not isinstance(table, dict) or not {"/", "/tmp"} <= set(table):
             return "no mount table with / and /tmp"
+        if not all(mount_record(entry) for entry in table.values()):
+            return "a mount record without its filesystem type and option lists"
     elif result.get("root-write") != "EROFS" and not result["failures"]:
         return "no root write result"
     return None

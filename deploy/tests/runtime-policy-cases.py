@@ -159,6 +159,8 @@ def main(run_directory: Path) -> int:
     zero = {pid: argv for pid, argv in PROCESSES.items() if pid != "7"}
     no_table = json.dumps({"serving": "7", "observed": {"tmpfs-bytes": 64 * MIB, "tmpfs-mode": "0o1777"},
                            "failures": {}})
+    null_entries = json.dumps({"serving": "7", "mounts": {"/": None, "/tmp": None},
+                               "observed": {"tmpfs-bytes": 64 * MIB, "tmpfs-mode": "0o1777"}, "failures": {}})
     cases = [
         ("pdu-three-process", lambda: accepted(*run_case(root, "pdu-three-process"))),
         ("zero-serving", lambda: refused(*run_case(root, "zero-serving", processes=zero),
@@ -167,6 +169,8 @@ def main(run_directory: Path) -> int:
                                         {"serving-process", "process-result"})),
         ("missing-mount-table", lambda: refused(*run_case(root, "missing-mount-table", process_stdout=no_table),
                                                 {"process-result"})),
+        ("null-mount-entries", lambda: refused(*run_case(root, "null-mount-entries", process_stdout=null_entries),
+                                               {"process-result"})),
         ("not-json", lambda: refused(*run_case(root, "not-json", process_stdout="probe output"),
                                      {"process-result"})),
         ("tmpfs-32mib", lambda: refused(*run_case(root, "tmpfs-32mib", tmp_bytes=32 * MIB), {"tmpfs-size"})),
