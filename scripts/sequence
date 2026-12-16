@@ -24,14 +24,19 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow web-deps image assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     dependency-advisories) steps=(checkout dependency-advisories) ;;
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
+    runtime-policy) steps=(checkout runtime-policy) ;;
     image-metadata) steps=(checkout image) ;;
+    image-inputs) steps=(checkout image image-inputs) ;;
+    image-promotion) steps=(checkout python-env python-deps image image-promotion) ;;
+    # Focused only: re-derives every pin from Docker Hub, snapshot.debian.org and PyPI.
+    image-inputs-reproduce) steps=(checkout image-inputs-reproduce) ;;
     seed-atomic|read-navigation|refresh-attribution|refresh-metric-identity|refresh-identity-history|refresh-age|refresh-clock-rollback|refresh-generation|refresh-loss|refresh-storage|demo-guard|demo-settings|demo-volume-switch|p2-hub|auth-reads|auth-boundary|auth-limit|auth-audit-bound|auth-availability|auth-known-browser|auth-known-browser-restart|auth-epochs|auth-reset-race|edit-permissions|read-thread|edit-demotion|edit-revision|edit-audit|edit-retirement|edit-seed|binding-suspension|schema-upgrade)
         steps=(checkout python-env python-deps hub-tests) ;;
     schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-action|audit-links|recovery-hub|auth-known-browser-restore|auth-attempt-migration|backup-plain|backup-credentials|backup-schema|backup-rotation|backup-lock|backup-sync|restore-occupancy|recovery-reset|restore-schema|restore-wal|restore-volume-lock|restore-backup-lock|restore-plain)
@@ -170,20 +175,27 @@ for phase in "${steps[@]}"; do
         python-env) step "$phase" 45 python3.13 -m venv "$run/venv" ;;
         python-deps) step "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
+        runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
         web-deps) step "$phase" 180 npm --prefix web ci --no-audit --no-fund ;;
         image)
             revision=$(git rev-parse HEAD)
             step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
         image-metadata)
             check "$phase" 30 deploy/tests/image-labels.sh "$image" "$revision" ;;
+        image-inputs) check "$phase" 900 deploy/tests/image-inputs.sh "$image" "$run" "$project" ;;
+        image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" ;;
+        image-inputs-reproduce)
+            check "$phase" 1500 python3.13 scripts/image-inputs check --run "$run/image-inputs-check" ;;
         assets)
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;
         web-build) step "$phase" 120 npm --prefix web run build -- --outDir "$run/static" ;;
         hub-lint)
-            check "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml hub scripts/check_dependency_advisories.py ;;
+            check "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml hub scripts/check_dependency_advisories.py \
+                scripts/image-inputs deploy/debian/install.py ;;
         hub-types)
-            check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml --explicit-package-bases hub scripts/check_dependency_advisories.py ;;
+            check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml --explicit-package-bases hub \
+                scripts/check_dependency_advisories.py scripts/image-inputs deploy/debian/install.py ;;
         web-lint) check "$phase" 60 npm --prefix web run lint ;;
         web-types) check "$phase" 60 npm --prefix web run typecheck ;;
         api-types)
