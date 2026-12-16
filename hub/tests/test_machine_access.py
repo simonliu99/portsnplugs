@@ -286,21 +286,30 @@ def test_machine_projection_connection_and_errors(
         sim_count = len(sim.lines)
         entries = dump(readers.database)
         init = read.Snapshot.__init__
-        attempts = []
+        writes_refused: list[bool] = []
 
         def inspect_connection(
             self: read.Snapshot, conn: sqlite3.Connection, catalog: read.Catalog,
             now: datetime, site: sqlite3.Row,
         ) -> None:
             assert conn.in_transaction
-            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("SAVEPOINT machine_write_probe")
+            try:
                 conn.execute("UPDATE site SET name = 'unexpected write'")
-            attempts.append(1)
+            except sqlite3.OperationalError as exc:
+                assert "readonly" in str(exc)
+                writes_refused.append(True)
+            else:
+                writes_refused.append(False)
+            finally:
+                conn.execute("ROLLBACK TO machine_write_probe")
+                conn.execute("RELEASE machine_write_probe")
             init(self, conn, catalog, now, site)
 
         monkeypatch.setattr(read.Snapshot, "__init__", inspect_connection)
         response = client.get(path, headers=bearer(token))
-        assert response.status_code == 200 and len(attempts) == 1
+        assert response.status_code == 200
+        assert writes_refused == [True], "Projection connection accepted a write"
         assert response.json()["ups"][0]["charge"]["value"] is not None
         secure_response(response)
         assert len(sim.lines) == sim_count and dump(readers.database) == entries
@@ -363,7 +372,8 @@ def test_machine_projection_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(read.Snapshot, "__init__", hold)
     with client_for(database) as client, ThreadPoolExecutor(max_workers=2) as pool:
         def get() -> int:
-            return client.get(PREFIX + "/nodes", headers=bearer(token)).status_code
+            response: httpx.Response = client.get(PREFIX + "/nodes", headers=bearer(token))
+            return response.status_code
 
         one, two = (pool.submit(get) for _ in range(2))
         try:

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import sqlite3
 from collections.abc import AsyncIterator, Mapping
@@ -169,6 +170,14 @@ def create_app(
                         await task
             finally:
                 await claims.join_workers()
+                if machine_enabled:
+                    # A read-only WAL connection can leave idle sidecars when it closes.
+                    # Let SQLite remove them on a normal writer-capable close before offline restore.
+                    try:
+                        with closing(connect(database, timeout=1)) as conn:
+                            conn.execute("PRAGMA user_version").fetchone()
+                    except sqlite3.Error:
+                        logging.getLogger(__name__).warning("Could not close the machine API volume cleanly")
 
     app = _BrowserApp(
         title="Ports and Plugs", version="1", lifespan=lifespan,

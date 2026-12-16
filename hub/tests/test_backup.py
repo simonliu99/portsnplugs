@@ -333,8 +333,11 @@ def test_restore_plain_snapshot(
 
 
 @pytest.mark.parametrize("replace", [False, True])
-def test_restore_revokes_machine_credentials(tmp_path: Path, replace: bool) -> None:
+def test_restore_revokes_machine_credentials(
+    tmp_path: Path, replace: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     original = seeded(directory(tmp_path, "original"))
+    provision(original, "editor")
     backup_dir = directory(tmp_path, "backup")
     credential = run_credential(original, tmp_path, "issue", "client", "--operator", "operator")
     path = PREFIX + "/nodes"
@@ -346,9 +349,11 @@ def test_restore_revokes_machine_credentials(tmp_path: Path, replace: bool) -> N
     with client_for(original) as client:
         assert client.get(path, headers=bearer(credential)).status_code == 401
     target = original if replace else directory(tmp_path, "restored") / "inventory.db"
-    result = cli(target, "restore", "--artifact", str(artifact), "--operator", "operator",
-                 *(("--replace",) if replace else ()))
-    assert result.returncode == 0, result.stderr
+    monkeypatch.setattr(sys, "argv", cli_argv(
+        target, "restore", "--artifact", str(artifact), "--operator", "operator",
+        *(("--replace",) if replace else ()),
+    )[2:])
+    cli_module.main()
     with client_for(target) as client:
         assert client.get(path, headers=bearer(credential)).status_code == 401, "Restore revived the old token"
     reissued = run_credential(target, tmp_path, "issue", "client", "--operator", "operator")

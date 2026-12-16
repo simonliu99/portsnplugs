@@ -345,7 +345,8 @@ def machine_router(
     @router.get("/nodes/{node_id}")
     def node(node_id: str, view: Annotated[read.Snapshot, Depends(snapshot, scope="function")]) -> MachineNodeDetail:
         detail = view.node(node_id)
-        interfaces, psus = [], []
+        interfaces: list[MachineNodeComponent] = []
+        psus: list[MachineNodeComponent] = []
         for part in view.parts[node_id].values():
             component = MachineNodeComponent(
                 id=part["id"], label=part["label"], link=_link(view.links.get((node_id, part["id"]))),

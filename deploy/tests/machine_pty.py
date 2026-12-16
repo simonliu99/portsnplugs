@@ -21,7 +21,7 @@ def run_pty(
                     output = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                     os.dup2(output, fd)
                     os.close(output)
-            os.execvpe(argv[0], argv, os.environ)
+            os.execvpe(argv[0], list(argv), os.environ)
         finally:
             os._exit(127)
     output_bytes = bytearray()
