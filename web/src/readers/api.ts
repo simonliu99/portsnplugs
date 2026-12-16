@@ -16,6 +16,7 @@ const details: Record<string, string> = {
   certificate_mismatch: 'The Redfish certificate differs from the saved fingerprint.',
   certificate_unconfirmed: 'Verify and save the Redfish certificate fingerprint first.',
   clock_uncertain: 'The device reported an uncertain reading time.',
+  commissioning_write_busy: 'The hub is finishing other reader changes. Try enabling this reader again.',
   credential_missing: 'Set an SNMP community before enabling this reader.',
   duplicate_label: 'Rename or retire the duplicate outlet labels, then enable the reader again.',
   identity_in_use: 'Another reader source is bound to this device identity.',

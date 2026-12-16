@@ -12,6 +12,7 @@ from hub.db import connect, transaction
 from hub.demo import FixtureUnavailable, FixtureVolume
 from hub.models import stamp, utc_now
 from hub.readers import store
+from hub.readers.claims import SourceClaims
 from hub.readers.device import Reader, ReaderFailure, failure_code
 from hub.readers.fixture import (
     IdentityMismatch,
@@ -156,12 +157,14 @@ class Refresh:
         database: Path,
         volume: Volume,
         *,
+        claims: SourceClaims,
         clock: Clock = utc_now,
         transport: Transport = packaged_transport,
         plan: Plan | None = None,
     ) -> None:
         self.database = database
         self.volume = volume
+        self.claims = claims
         if plan is None:
             if not isinstance(volume, FixtureVolume):
                 raise TypeError("A live volume needs a reader plan")
@@ -182,6 +185,8 @@ class Refresh:
         for key, task in list(self.pending.items()):
             if task.done():
                 del self.pending[key]
+                if task.cancelled():
+                    continue
                 try:
                     task.result()
                 except (sqlite3.Error, FixtureUnavailable):
@@ -221,6 +226,15 @@ class Refresh:
             await asyncio.gather(*self.pending.values(), return_exceptions=True)
 
     async def read_source(self, item: Scheduled) -> None:
+        claim = self.claims.try_claim(item.id)
+        if claim is None:
+            return
+        try:
+            await self._read_claimed(item)
+        finally:
+            claim.release()
+
+    async def _read_claimed(self, item: Scheduled) -> None:
         attempt = self.clock()
         self.due[item.due_key] = attempt + timedelta(seconds=item.interval_seconds)
         with closing(connect(self.database)) as conn, transaction(conn):
