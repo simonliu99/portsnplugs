@@ -15,6 +15,7 @@ from hub.app import create_app
 from hub.db import connect, initialize, transaction
 from hub.live import LiveVolume, load_site
 from hub.readers import store
+from hub.readers.claims import SourceClaims
 from hub.readers.egress import Address
 from hub.readers.refresh import Refresh, live_plan
 from hub.tests.sim.nut import DEFAULT_SERIAL, NutSimulator
@@ -108,7 +109,10 @@ class ReaderCase:
 
     def refresh(self) -> Refresh:
         volume = LiveVolume(load_site(self.site))
-        return Refresh(self.database, volume, clock=self.clock, plan=live_plan(self.database, volume, store.READERS))
+        return Refresh(
+            self.database, volume, claims=SourceClaims(), clock=self.clock,
+            plan=live_plan(self.database, volume, store.READERS),
+        )
 
     def scheduled(self) -> list[str]:
         with closing(connect(self.database)) as conn, transaction(conn):

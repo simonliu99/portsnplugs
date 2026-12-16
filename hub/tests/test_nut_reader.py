@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from hub.live import LiveVolume, load_site
 from hub.readers import store
+from hub.readers.claims import SourceClaims
 from hub.readers.device import Found, Target
 from hub.readers.refresh import Refresh, live_plan
 from hub.tests.readers import (
@@ -302,7 +303,10 @@ def test_reader_error_is_contained(readers: ReaderCase) -> None:
         return await store.READERS["nut"](target, identity)
 
     volume = LiveVolume(load_site(readers.site))
-    refresh = Refresh(readers.database, volume, clock=readers.clock, plan=live_plan(readers.database, volume, {"nut": flaky}))
+    refresh = Refresh(
+        readers.database, volume, claims=SourceClaims(), clock=readers.clock,
+        plan=live_plan(readers.database, volume, {"nut": flaky}),
+    )
 
     async def scheduled_tick() -> None:
         # As the running scheduler does: a task's exception is collected, never raised to the loop.

@@ -27,6 +27,7 @@ from hub.demo import FixtureVolume, fixture_open
 from hub.live import LiveVolume, ReadSource, load_site, reconcile
 from hub.models import SourceKind, utc_now
 from hub.readers import store as reader_store
+from hub.readers.claims import SourceClaims
 from hub.readers.device import Reader
 from hub.readers.egress import Policy, production_policy
 from hub.readers.fixture import Transport, packaged_settings, packaged_transport
@@ -119,6 +120,7 @@ def create_app(
     auth = AuthHTTP(store, browser_origin)
     setup = Setup(store, announce=announce)
     readiness = Readiness(database, verify_volume, schedule=schedule)
+    claims = SourceClaims()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -133,7 +135,7 @@ def create_app(
                 live.verify(conn)
                 reconcile(conn, live.site, host_actor("hub-startup"), clock())
             volume = live
-            refresh = Refresh(database, live, clock=clock, plan=live_plan(database, live, readers))
+            refresh = Refresh(database, live, claims=claims, clock=clock, plan=live_plan(database, live, readers))
         else:
             if fixture is None:
                 if "PORTSNPLUGS_DEMO" in os.environ:
@@ -142,19 +144,25 @@ def create_app(
                 if selected is not None and Path(selected).read_bytes() != packaged_settings(profile):
                     raise ValueError("Runtime requires the exact packaged synthetic settings")
             volume = fixture_open(database, profile)
-            refresh = Refresh(database, volume, clock=clock, transport=transport)
+            refresh = Refresh(database, volume, claims=claims, clock=clock, transport=transport)
         store.prepare()
         setup.arm()
+        if isinstance(volume, LiveVolume):
+            claims.start_workers()
         task = asyncio.create_task(refresh.run()) if schedule else None
         readiness.start(task)
         try:
             yield
         finally:
             readiness.stop()
-            if task is not None:
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            claims.close_writes()
+            try:
+                if task is not None:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+            finally:
+                await claims.join_workers()
 
     app = _BrowserApp(
         title="Ports and Plugs", version="1", lifespan=lifespan,
@@ -163,6 +171,7 @@ def create_app(
     )
     app.state.setup = setup
     app.state.readiness = readiness
+    app.state._source_claims = claims
     app.middleware("http")(auth.guard)
     app.include_router(auth.router())
     app.include_router(setup_router(auth, setup))
@@ -173,7 +182,7 @@ def create_app(
     api.include_router(site_router(auth))
     api.include_router(audit_router(auth))
     api.include_router(accounts_router(auth))
-    api.include_router(reader_router(auth, live_assets, egress, readers))
+    api.include_router(reader_router(auth, live_assets, egress, readers, claims))
     app.include_router(api)
 
     @app.exception_handler(RequestValidationError)
