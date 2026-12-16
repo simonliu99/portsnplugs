@@ -1,0 +1,37 @@
+# Separate IPMI-only and dual BMCs share the internal readers network with the Redfish-only peer.
+x-ipmi: &ipmi
+  image: "${PORTSNPLUGS_IPMI_IMAGE:?Build the independent IPMI test image}"
+  pull_policy: never
+  init: true
+  networks: [readers]
+  command: ["--listen", "0.0.0.0:8623", "--ready-file", "/ready"]
+  healthcheck:
+    test: ["CMD", "/ipmi-peer", "--check-ready", "/ready"]
+    interval: 1s
+    timeout: 2s
+    retries: 30
+
+services:
+  ipmi:
+    <<: *ipmi
+  dual:
+    <<: *ipmi
+  dual-https:
+    image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
+    pull_policy: never
+    init: true
+    network_mode: service:dual
+    command: ["python", "/sim/redfish.py"]
+    environment:
+      PYTHONPATH: /app
+      PORTSNPLUGS_SYNTHETIC_REDFISH_UUID: 0f453c89-9e31-4f42-ab2a-3ad725e749d7
+    volumes:
+      - type: bind
+        source: "${PORTSNPLUGS_REDFISH_SIM:?Set the Redfish simulator path}"
+        target: /sim/redfish.py
+        read_only: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8444), 2).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

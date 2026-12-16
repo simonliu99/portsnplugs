@@ -135,14 +135,28 @@ A switch can report VLAN membership using a local index instead of the VLAN ID. 
 
 Saving a source or changing the switch's management address disables it. Enable it again to check the bound bridge MAC address and discover newly reported ports. A port the switch stops reporting stays in inventory with its assignment. Renaming a port in inventory preserves its device key and assignment.
 
-### Node BMCs over Redfish
+### Node BMCs
+
+In **Sources**, add a **Node BMC** source. Choose **Auto**, **Redfish**, or **IPMI 2.0**, then enter the BMC's IP address and the ports and accounts for the selected mode. Auto starts with Redfish. It tries IPMI when the HTTPS connection is refused or cannot connect within its budget, or when a verified HTTPS peer explicitly reports that its unauthenticated Redfish root is absent. Keep separate credentials for each protocol. Updating credentials replaces the saved set. Re-enter both pairs when rotating either one.
+
+After you confirm the identity, all later reads use its protocol. To switch a bound source, delete it and add a new source on the same node, then confirm the new identity. **Nodes** shows power and health after the first scheduled read. A system reporting Off can still have energized PDU outlets.
+
+#### Redfish
 
 1. Provision a dedicated account with effective read-only access to the Redfish service root, Systems collection and one physical ComputerSystem. Restrict HTTPS access to the hub's management network. Obtain the SHA-256 fingerprint of the current leaf certificate from the BMC console, host local management access or a vendor tool running on that host.
-2. In **Sources**, add a **Node BMC over Redfish** source with the BMC's IP address and HTTPS port (443 by default). Create a node or select an existing node without a reader. Enter the Redfish username and password. You can enter the independently obtained fingerprint now.
+2. Enter the HTTPS port (443 by default) and the Redfish username and password. You can enter the independently obtained fingerprint now.
 3. If the fingerprint is empty, select **Discover** to preview the TLS peer fingerprint. Compare the preview with the value obtained locally and save it only if they match. The hub sends no HTTP during this preview. Each later read checks the current leaf before sending credentials. The pin trusts the saved leaf directly throughout its lifetime.
 4. Select **Discover** and compare the system UUID with the intended system's displayed UUID, then confirm. **Nodes** shows power state and health after the first scheduled read. The health value comes from the system's Redfish status. A system that reports Off can still have energized PDU outlets.
 
 For certificate rotation, disable the source, clear the saved fingerprint, save and repeat the independent fingerprint comparison, then select **Enable**; the hub checks the bound system UUID on the new pin. The source keeps its system UUID binding. If the BMC reports another UUID or leaf during a read, the hub marks the identity mismatch and keeps the prior verified values and collection time. Verify the intended device before changing any source settings. Redfish uses Basic authentication over pinned HTTPS. The source must expose one ComputerSystem and accept these reads without creating a Redfish session. The hub closes Redfish connections without sending a TLS `close_notify` alert. During commissioning, check whether the BMC logs an unexpected connection close.
+
+#### IPMI 2.0
+
+1. Confirm the target address and restrict access to UDP port 623 or your configured IPMI port to the hub's management network. Provision a dedicated device-local User account with a random 20-byte password. Verify the account's effective User privilege and suite 17 support in the BMC's administration interface.
+2. Enter the IPMI port and account in **Sources**. Select **Discover** and compare the authenticated managed system GUID with the intended system through the BMC console or host local access. The hub displays its 16 bytes as 32 lowercase hexadecimal digits in the order received. For comparison, use the same wire byte order.
+3. Confirm the matching GUID to enable the source. During re-enable and scheduled reads, the hub authenticates the BMC's challenge and checks its GUID before sending the console proof. The hub completes peer authentication and checks the session's effective User privilege before reading chassis status.
+
+IPMI shares the username in its first authentication message. A host that can reach the configured UDP port can obtain data to check password guesses offline for a named account. Chassis health covers current power, overload, cooling and drive faults reported by Get Chassis Status. Each exchange sends one request per step. A lost reply can use the whole read timeout, and the remote session may expire on its own when the timeout prevents a close. The hub closes its local socket.
 
 ## Address
 
@@ -319,7 +333,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 | PDU | Synthetic Sentry3 and Sentry4 SNMP walks | No device capture | Pending commissioning on the operator's PDU. The packaged suite uses isolated net-snmp agents. |
 | UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |
-| BMC | Synthetic Redfish HTTPS responses | No device capture | Pending separate commissioning for the operator's BMCs |
+| BMC | Synthetic Redfish HTTPS responses and an isolated suite-17 IPMI 2.0 peer | No device capture | Pending separate commissioning for the operator's BMCs |
 
 ## Removed staff profile
 

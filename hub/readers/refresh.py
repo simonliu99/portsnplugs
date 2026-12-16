@@ -3,7 +3,7 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -82,7 +82,7 @@ Reading = tuple[Sample, datetime | None, str]
 class Plan:
     sources: Callable[[], list[Scheduled]]
     load: Callable[[sqlite3.Connection, Scheduled], Job | None]
-    read: Callable[[Job], Awaitable[Reading]]
+    read: Callable[[Job, float | None], Awaitable[Reading]]
 
 
 def fixture_plan(volume: FixtureVolume, transport: Transport) -> Plan:
@@ -99,7 +99,7 @@ def fixture_plan(volume: FixtureVolume, transport: Transport) -> Plan:
             source.future_tolerance_seconds, source, source.interval_seconds,
         )
 
-    async def read(job: Job) -> Reading:
+    async def read(job: Job, _deadline: float | None) -> Reading:
         assert isinstance(job.payload, Source)
         return normalize(job.payload, await transport(job.payload))
 
@@ -125,10 +125,10 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
             dispatch.timeout_seconds, READER_FUTURE_TOLERANCE_SECONDS, dispatch, dispatch.interval_seconds,
         )
 
-    async def read(job: Job) -> Reading:
+    async def read(job: Job, deadline: float | None) -> Reading:
         dispatch = job.payload
         assert isinstance(dispatch, store.Dispatch)
-        found = await readers[dispatch.adapter](dispatch.target, dispatch.identity)
+        found = await readers[dispatch.adapter](replace(dispatch.target, deadline=deadline), dispatch.identity)
         if dispatch.adapter == "snmp-sentry":
             outlets = tuple(
                 OutletSample(id=dispatch.component_ids[key], energized=value)
@@ -231,8 +231,8 @@ class Refresh:
 
         failure = sample_json = sample_at = None
         try:
-            async with asyncio.timeout(job.timeout_seconds):
-                sample, sample_at, provenance = await self.plan.read(job)
+            async with asyncio.timeout(job.timeout_seconds) as budget:
+                sample, sample_at, provenance = await self.plan.read(job, budget.when())
             sample_json = encode_sample(sample, provenance)
         except IdentityMismatch:
             failure = "identity_mismatch"
