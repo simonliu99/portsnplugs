@@ -6,6 +6,7 @@ import re
 import sqlite3
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, closing, contextmanager
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -164,10 +165,11 @@ def reader_router(
 
     async def read_device(probe: store.Probe, identity: str | None, *, discover: bool = False) -> Found:
         try:
-            async with asyncio.timeout(probe.timeout_seconds):
+            async with asyncio.timeout(probe.timeout_seconds) as budget:
+                target = replace(probe.target, deadline=budget.when())
                 if discover and probe.adapter == "bmc":
-                    return await bmc.discover(probe.target, probe.identity)
-                return await readers[probe.adapter](probe.target, identity)
+                    return await bmc.discover(target, probe.identity)
+                return await readers[probe.adapter](target, identity)
         except Exception as exc:
             code = failure_code(exc)
             conflict = code in {"identity_mismatch", "certificate_mismatch"}

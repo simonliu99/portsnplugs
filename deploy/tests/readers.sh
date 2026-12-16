@@ -9,7 +9,7 @@ umask 077
 source deploy/tests/support.sh
 kind=${4:-nut}
 case "$kind" in
-    pdu|switch|redfish) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
+    pdu|switch|redfish|bmc) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
     nut) configure_test readers "$1" "$2/readers" "$3-readers" ;;
     *) exit 2 ;;
 esac
@@ -18,9 +18,13 @@ site=/app/fixtures/generic/site.json
 export PORTSNPLUGS_NUT_IMAGE="portsnplugs-nut:$project"
 export PORTSNPLUGS_READERS_SIM="$PWD/hub/tests/sim/nut.py" PORTSNPLUGS_READERS_DRIVER="$PWD/deploy/tests/readers-driver.py"
 test_images=()
-if [[ "$kind" == redfish ]]; then
+if [[ "$kind" == redfish || "$kind" == bmc ]]; then
     export PORTSNPLUGS_REDFISH_SIM="$PWD/hub/tests/sim/redfish.py"
     compose+=(-f deploy/tests/compose.redfish-test.yaml)
+    if [[ "$kind" == bmc ]]; then
+        export PORTSNPLUGS_IPMI_IMAGE="portsnplugs-ipmi:$project"
+        compose+=(-f deploy/tests/compose.bmc-test.yaml)
+    fi
 elif [[ "$kind" != nut ]]; then
     export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
@@ -47,6 +51,12 @@ if [[ "$kind" == nut ]]; then
     services=(nut nut-other hub)
 elif [[ "$kind" == redfish ]]; then
     services=(redfish hub)
+elif [[ "$kind" == bmc ]]; then
+    build_image="$PORTSNPLUGS_IPMI_IMAGE"
+    docker build --file deploy/tests/ipmi/Dockerfile --tag "$build_image" --iidfile "$artifact/ipmi-image-id" . \
+        > "$artifact/ipmi-build.log" 2>&1
+    test_images+=("$build_image")
+    services=(redfish ipmi dual dual-https hub)
 else
     docker build --file deploy/tests/snmp/Dockerfile --tag "$PORTSNPLUGS_SNMP_IMAGE" . > "$artifact/snmp-build.log" 2>&1
     test_images+=("$PORTSNPLUGS_SNMP_IMAGE")
@@ -61,7 +71,7 @@ run_cli init
 username="readers-editor-$(python3 -c 'from secrets import token_hex; print(token_hex(6))')"
 password=$(python3 -c 'from secrets import token_hex; print(token_hex(24))')
 printf '%s\n' "$password" | run_cli accounts create "$username" --role editor --operator "$operator"
-if [[ "$kind" == redfish ]]; then
+if [[ "$kind" == redfish || "$kind" == bmc ]]; then
     viewer_username="readers-viewer-$(python3 -c 'from secrets import token_hex; print(token_hex(6))')"
     viewer_password=$(python3 -c 'from secrets import token_hex; print(token_hex(24))')
     printf '%s\n' "$viewer_password" | run_cli accounts create "$viewer_username" --role viewer --operator "$operator"
@@ -113,6 +123,13 @@ for index, record in enumerate(reads):
     assert record["authenticated"] == (offset > 0)
 PY
     result='1 case passed: pinned Redfish source, fresh viewer node observation and read-only HTTPS traffic'
+elif [[ "$kind" == bmc ]]; then
+    drive bmc > "$artifact/bmc.json"
+    PYTHONPATH=. python3.13 deploy/tests/ipmi/packaged-trace.py wait "${compose[@]}"
+    "${compose[@]}" logs --no-color --no-log-prefix ipmi > "$artifact/ipmi-events.jsonl"
+    "${compose[@]}" logs --no-color --no-log-prefix dual > "$artifact/dual-ipmi-events.jsonl"
+    PYTHONPATH=. python3.13 deploy/tests/ipmi/packaged-trace.py check "$artifact"
+    result='3 cases passed: Redfish-only, IPMI-only and dual peers, verified viewer samples and suite-17 User trace'
 else
 drive first > "$artifact/first.json"
 collected_at=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["collected_at"])' "$artifact/first.json")
