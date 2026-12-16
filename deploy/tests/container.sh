@@ -9,15 +9,15 @@ case_name=${4:-}
 generic_site=/app/fixtures/generic/site.json
 
 if [[ -z "$case_name" ]]; then
-    for case_name in start tls address mode setup readiness browser-http browser-upgrade; do
+    for case_name in start tls address mode setup readiness browser-http browser-upgrade machine; do
         "$0" "$image" "$run" "$base_project" "$case_name"
     done
-    echo '8 cases passed: generic HTTPS start, certificates, address modes, packaged site mode, web setup, readiness, browser HTTP policy, warm browser upgrade'
+    echo '9 cases passed: generic HTTPS start, certificates, address modes, packaged site mode, web setup, readiness, browser HTTP policy, warm browser upgrade, machine API'
     exit
 fi
 [[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
    "$case_name" == setup || "$case_name" == readiness || "$case_name" == browser-http ||
-   "$case_name" == browser-upgrade || "$case_name" == setup-firefox ]] ||
+   "$case_name" == browser-upgrade || "$case_name" == setup-firefox || "$case_name" == machine ]] ||
     { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
 
 source deploy/tests/support.sh
@@ -305,6 +305,64 @@ $script"
     pair_case other-key 'TLS certificate and key in /data/tls do not load as a pair' \
         'cp first.pem /data/tls/cert.pem && cp second.key /data/tls/key.pem'
     result='1 case passed: DNS and IP certificate names verified, mounted pair served, incomplete and mismatched pairs refused'
+elif [[ "$case_name" == machine ]]; then
+    # Keep container logs in memory for this case. The probe validates their disclosure boundary.
+    trap 'cleanup_test --skip-logs' EXIT
+    start_hub
+    expect_status 404 GET /api/machine/v1/sources
+    expect_status 200 GET /auth/bootstrap
+    hub=$("${compose[@]}" ps --quiet hub)
+    docker exec "$hub" cat /data/tls/cert.pem > "$artifact/replacement.pem"
+    geometry() {
+        local subject=$1
+        docker inspect --format '{{json .HostConfig.PortBindings}} {{json .HostConfig.NetworkMode}} {{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$subject"
+        docker exec "$subject" python -c '
+from pathlib import Path
+listeners = set()
+for file in Path("/proc/net").glob("tcp*"):
+    for line in file.read_text().splitlines()[1:]:
+        _, address, _, state, *_ = line.split()
+        if state == "0A" and not address.startswith("0B00007F:"):
+            listeners.add(address)
+assert listeners == {"00000000:20FB"}
+print("one IPv4 HTTPS listener on port 8443")
+'
+    }
+    stock=$(geometry "$hub")
+    volume=$(hub_volume)
+    startup_case machine-missing-origin exit-1 'Machine access requires an exact HTTPS origin' \
+        --env PORTSNPLUGS_ORIGIN= --env PORTSNPLUGS_MACHINE_API=1 --env "PORTSNPLUGS_SITE=$generic_site"
+    for subject in $(docker container ls --all --quiet --filter "label=portsnplugs.test=$project"); do
+        docker rm --force "$subject" >/dev/null
+    done
+    "${compose[@]}" down --volumes
+    cat > "$artifact/machine.yaml" <<'YAML'
+services:
+  hub:
+    environment:
+      PORTSNPLUGS_MACHINE_API: "${PORTSNPLUGS_MACHINE_API:?Set the test flag}"
+YAML
+    compose+=(-f "$artifact/machine.yaml")
+    export PORTSNPLUGS_MACHINE_API=true
+    start_hub
+    expect_status 404 GET /api/machine/v1/sources
+    expect_status 200 GET /auth/bootstrap
+    "${compose[@]}" down --volumes
+    PORTSNPLUGS_MACHINE_API=1
+    start_hub
+    hub=$("${compose[@]}" ps --quiet hub)
+    [[ "$(geometry "$hub")" == "$stock" ]] || { echo 'Machine listener geometry changed' >&2; exit 1; }
+    for mode in backup restore; do
+        PORTSNPLUGS_BACKUP_DIR="$artifact" PORTSNPLUGS_RESTORE_FILE="$artifact/replacement.pem" \
+            "${compose[@]}" -f "deploy/compose.$mode.yaml" config --format json | python3 -c '
+import json
+import sys
+hub = json.load(sys.stdin)["services"]["hub"]
+assert hub["network_mode"] == "none" and not hub.get("networks") and not hub.get("ports")
+'
+    done
+    python3 -m deploy.tests.machine_probe "$PORTSNPLUGS_PORT" "$artifact/leaf.pem" "$artifact/replacement.pem" "${compose[@]}"
+    result='1 case passed: machine opt-in, verified HTTPS, unchanged listener geometry, interactive credentials and sanitized access logs'
 elif [[ "$case_name" == address ]]; then
     # A3e: without an origin each Host works for reads; an unsafe request needs its own Origin.
     configured=$PORTSNPLUGS_ORIGIN

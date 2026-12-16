@@ -195,6 +195,35 @@ def test_serve_refuses_http_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert len(spies.run) == 2
 
 
+def test_machine_api_enablement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    database = tmp_path / "inventory.db"
+    clean_environment(monkeypatch, database)
+    fixture_initialize(database, "dual")
+    for value in (None, "0", "true", "01", "1 "):
+        if value is None:
+            monkeypatch.delenv("PORTSNPLUGS_MACHINE_API", raising=False)
+        else:
+            monkeypatch.setenv("PORTSNPLUGS_MACHINE_API", value)
+        with TestClient(create_app(database=database, fixture="dual", schedule=False), base_url=ORIGIN) as client:
+            assert client.get("/api/machine/v1/nodes").status_code == 404
+            assert client.get("/auth/bootstrap").status_code == 200
+    monkeypatch.setenv("PORTSNPLUGS_MACHINE_API", "1")
+    with pytest.raises(ValueError, match="exact HTTPS origin"):
+        create_app(database=database, fixture="dual")
+    with pytest.raises(SystemExit, match="exact HTTPS origin"):
+        launcher().serve()
+    monkeypatch.setenv("PORTSNPLUGS_ORIGIN", ORIGIN)
+    with pytest.raises(ValueError, match="exact HTTPS origin"):
+        create_app(database=database, fixture="dual", origin="http://localhost")
+    monkeypatch.delenv("PORTSNPLUGS_ORIGIN")
+    app = create_app(database=database, fixture="dual", origin=ORIGIN, schedule=False)
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.get("/api/machine/v1/nodes").status_code == 401
+        assert client.get("/docs").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+        assert client.get(ORIGIN.replace("https:", "http:") + "/api/machine/v1/nodes").status_code == 400
+
+
 def initialize_case(case: str, database: Path, site: Path) -> bool:
     if case == "fixture":
         return fixture_initialize(database, "dual", if_missing=True)
@@ -344,7 +373,7 @@ def test_launcher_passes_existing_database(tmp_path: Path, monkeypatch: pytest.M
         with TestClient(app, base_url=ORIGIN) as client:
             assert client.get("/readyz").status_code == 200
         with closing(connect(database)) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) == 8
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) == 9
 
 
 def test_launcher_refuses_marker_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
