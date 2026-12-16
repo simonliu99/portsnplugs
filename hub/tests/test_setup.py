@@ -282,7 +282,7 @@ def closed_volume(directory: Path, state: str) -> Path:
     if state == "v2-compat":
         return materialize("v2-account", directory)
     database = fixture_volume(directory)
-    account = provision(database, "editor")
+    account = provision(database, "viewer" if state == "disabled" else "editor")
     if state == "disabled":
         store.change_account(database, account.username, "disable", "fixture-operator", utc_now())
     elif state == "recovery-pending":

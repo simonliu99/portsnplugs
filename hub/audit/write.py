@@ -93,7 +93,13 @@ class InventoryImportEvent:
 
 AccountEventKind = Literal[
     "account.create", "account.enable", "account.disable", "account.role", "account.reset", "login.reenable",
+    "account.password.change", "account.sessions.revoke",
 ]
+
+
+@dataclass(frozen=True)
+class AccountListEvent:
+    site_id: str
 
 
 @dataclass(frozen=True)
@@ -215,7 +221,8 @@ class InventoryEvent:
 
 
 Event = (
-    SeedEvent | ExportEvent | SiteUpdateEvent | InventoryImportEvent | AccountEvent | LoginEvent | LogoutEvent | ReadersEvent |
+    SeedEvent | ExportEvent | SiteUpdateEvent | InventoryImportEvent | AccountListEvent | AccountEvent |
+    LoginEvent | LogoutEvent | ReadersEvent |
     CommissionEvent | SnapshotEvent | DriftEvent | ReaderSourceEvent | RestoreEvent | InventoryEvent
 )
 
@@ -247,6 +254,8 @@ def append(conn: sqlite3.Connection, actor: Actor, now: datetime, event: Event) 
                 "seed_sha256": event.sha256, "inventory_revision": event.inventory_revision,
                 "source_site_name": event.source_site_name,
             }
+        case AccountListEvent():
+            action, subject_kind, subject_id = "account.list", "site", event.site_id
         case AccountEvent():
             action, subject_kind, subject_id = event.action, "account", event.account_id
             before = asdict(event.before) if event.before else None

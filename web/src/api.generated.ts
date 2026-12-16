@@ -346,6 +346,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List Accounts */
+        post: operations["list_accounts_api_v1_accounts_list_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Account */
+        post: operations["create_account_api_v1_accounts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable Account */
+        post: operations["disable_account_api_v1_accounts__account_id__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Account Role */
+        patch: operations["change_account_role_api_v1_accounts__account_id__role_patch"];
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Account Password */
+        post: operations["reset_account_password_api_v1_accounts__account_id__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/sessions/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Account Sessions */
+        post: operations["revoke_account_sessions_api_v1_accounts__account_id__sessions_revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Password */
+        post: operations["change_password_api_v1_me_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke My Sessions */
+        post: operations["revoke_my_sessions_api_v1_me_sessions_revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reader-sources": {
         parameters: {
             query?: never;
@@ -437,6 +573,47 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountCreate */
+        AccountCreate: {
+            /** Username */
+            username: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "viewer" | "editor";
+            /** Password */
+            password: string;
+        };
+        /** AccountList */
+        AccountList: {
+            /** Accounts */
+            accounts: components["schemas"]["AccountView"][];
+        };
+        /** AccountRole */
+        AccountRole: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "viewer" | "editor";
+        };
+        /** AccountView */
+        AccountView: {
+            /** Id */
+            id: string;
+            /** Username */
+            username: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "viewer" | "editor";
+            /** Enabled */
+            enabled: boolean;
+            /** Recovery Pending */
+            recovery_pending: boolean;
+        };
         /** AssetDraft */
         AssetDraft: {
             /**
@@ -607,7 +784,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import";
+            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import";
             subject: components["schemas"]["AuditSubject"];
             /** Revision */
             revision: number | null;
@@ -1158,6 +1335,18 @@ export interface components {
             label: string;
             energized: components["schemas"]["Value_bool_"];
             link: components["schemas"]["VerifiedLink"] | null;
+        };
+        /** PasswordChange */
+        PasswordChange: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
+        };
+        /** PasswordReset */
+        PasswordReset: {
+            /** Password */
+            password: string;
         };
         /** PduView */
         PduView: {
@@ -2122,7 +2311,7 @@ export interface operations {
                 actor_kind?: ("host" | "account" | "unauthenticated") | null;
                 actor_id?: string | null;
                 asset_id?: string | null;
-                action?: ("seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import") | null;
+                action?: ("seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import") | null;
                 cursor?: number | null;
                 limit?: number;
             };
@@ -2149,6 +2338,230 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    list_accounts_api_v1_accounts_list_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountList"];
+                };
+            };
+        };
+    };
+    create_account_api_v1_accounts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_account_api_v1_accounts__account_id__disable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_account_role_api_v1_accounts__account_id__role_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountRole"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_account_password_api_v1_accounts__account_id__reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordReset"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_account_sessions_api_v1_accounts__account_id__sessions_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_password_api_v1_me_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_my_sessions_api_v1_me_sessions_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -1,9 +1,10 @@
 import { AppShell } from '@/components/ui/app-shell';
-import { Activity, Boxes, ClipboardList, Network, Settings as SettingsIcon, Zap } from 'lucide-react';
+import { Activity, Boxes, ClipboardList, Network, Settings as SettingsIcon, Users, Zap } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import './style.css';
 import { AccountControls, RequireSession, useSession } from './auth';
+import { Accounts } from './pages/Accounts';
 import { Audit } from './pages/Audit';
 import { Networking } from './pages/Networking';
 import { NodeDetail, Nodes } from './pages/Nodes';
@@ -19,6 +20,7 @@ const navigation = [
 ];
 
 const editorNavigation = [
+  { label: 'Accounts', href: '/accounts', icon: <Users /> },
   { label: 'Audit', href: '/audit', icon: <ClipboardList /> },
   { label: 'Settings', href: '/settings', icon: <SettingsIcon /> },
 ];
@@ -33,6 +35,7 @@ const pages = new Map([
   ['/sources', { title: 'Sources', element: <Sources /> }],
   ['/audit', { title: 'Audit', element: <Audit /> }],
   ['/settings', { title: 'Settings', element: <Settings /> }],
+  ['/accounts', { title: 'Accounts', element: <Accounts /> }],
 ]);
 const page = node ? { title: 'Node details', element: <NodeDetail id={node} /> } : pages.get(active);
 

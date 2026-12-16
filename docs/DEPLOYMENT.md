@@ -61,7 +61,21 @@ hub_compose logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1
 
 The command prints one line that starts with the words Setup code, then the code. On the Setup page, enter only the code, a username, and a password of 12 to 1024 characters. Setup creates an `editor` account, then shows sign-in. Only the newest code works. Once any account exists, the hub prints no code and the Setup page is closed.
 
-Create further accounts with the hub CLI in the running container. An account created with the CLI before web setup closes the Setup page. After web setup, the CLI still adds accounts.
+Sign in as an editor and open **Accounts** to create further accounts. On a narrow screen, open **More** to find **Accounts**. An account created with the host CLI before web setup also closes the Setup page.
+
+## Manage accounts
+
+Editors can list accounts, create viewers and editors, change roles, disable accounts, reset another account's password, and sign an account out everywhere. Each successful action appears in **Audit**, including listing accounts. Changing a role, disabling an account, resetting its password, or signing it out everywhere ends all of that account's sessions.
+
+**Reset password** shows a generated password once. Share it privately with the account holder. It works until the account's password changes again. If you close the dialog or lose the response after a reset commits, reset the password again to get a new value. Resetting a disabled account keeps it disabled.
+
+Every account holder can use **Change password** with their current password. After saving, sign in again with the new password. **Sign out everywhere** ends every session for your account, including the one you use to select it. **Sign out** closes the current session.
+
+Keep at least one enabled editor. To remove the sole enabled editor, first create or promote a second editor, or enable an existing editor on the host. If the sole editor's password is compromised, use the host `reset` subcommand under `accounts` to rotate it and end its sessions. You can also create a second editor, then disable the compromised account.
+
+### Host account controls
+
+The hub CLI retains the `create`, `enable`, `disable`, `role`, and `reset` subcommands under `accounts`. Use `enable` on the host for a disabled ordinary account. Enabling, disabling, changing the role, and resetting the password revoke that account's sessions. Use the web controls to revoke sessions as a standalone action.
 
 ```sh
 hub_cli() { hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json "$@"; }
@@ -70,11 +84,13 @@ hub_cli accounts create admin --role editor --operator setup
 
 Enter the password twice at the prompts. `--operator` names the person running the command in the audit log. Use another username for each account, and `--role viewer` or `--role editor`.
 
+For a legacy account marked **Recovery pending**, the host operator uses the `re-enable` subcommand under `login`. Review the account and confirm its existing role interactively before re-enabling sign-in.
+
 ## Sign-in limits
 
 Each account accepts five sign-in attempts a minute. Usernames that match no account share one allowance of five attempts a minute. Once an allowance is spent, sign-in is refused until the minute ends, and the Audit page records one refusal for that allowance in that minute.
 
-Browsers that have signed in to an account successfully share a separate allowance of five attempts a minute for that account, so they can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. A browser needs another successful sign-in within the ordinary allowance after the account's password changes, after a restore, on a new browser or profile, or after its cookies are cleared. A browser remembers one account at a time.
+Browsers that have signed in to an account successfully share a separate allowance of five attempts a minute for that account, so they can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. After a personal password change, the browser that made the change keeps its eligibility and uses any attempts left in the current remembered-browser window. Other browsers need a successful sign-in within the ordinary allowance. That also applies to all browsers after an editor resets the password or after a restore, and to a browser with a new profile or cleared cookies. A browser remembers one account at a time. Personal password changes have a separate allowance of five current-password checks a minute per account.
 
 ## Fill the inventory
 
@@ -193,7 +209,7 @@ hub_compose -f "$PORTSNPLUGS_SERVING_OVERRIDE" up -d --wait --pull never hub
 
 ## Back up
 
-A backup is a full, unencrypted SQLite file. It contains inventory, audit records, password hashes, stored sessions, and reader credentials when configured. It covers the database alone. Keep the site configuration and any custom TLS files in protected storage separately. Keep every copy out of source control. The [Settings inventory export](#move-inventory-to-an-empty-site) carries inventory and link evidence without reader credentials.
+A backup is a full, unencrypted SQLite file. It contains inventory, audit records, accounts and password hashes, stored session records, attempt counters, and reader credentials when configured. Restore clears sessions and invalidates remembered browsers. The backup covers the database alone. Keep the site configuration and any custom TLS files in protected storage separately. Keep every copy out of source control. The [Settings inventory export](#move-inventory-to-an-empty-site) carries inventory and link evidence.
 
 Create separate directories on local storage. The files are mode `0600`, and the directories are mode `0700` and owned by UID 10001. A root-only parent prevents other host accounts, including accounts using UID 10001, from reaching the files. Run the Compose examples under the account that operates the service.
 
@@ -225,6 +241,8 @@ Use this procedure on the running project before every upgrade, including moves 
 The retired `edge` tag and images already pulled from it retain their contents. If your copied Compose file still uses `edge`, use this procedure to move to `latest` once available, to a stable version, or to a [verified digest](#verify-an-image). Keep the running service and its deployed image in place until the procedure captures the rollback image and backs up the volume.
 
 For rollback to a plain-capable version, restore the pre-upgrade backup to a fresh project and volume as in [Restore](#restore), with the retained image selected for both the restore and the recovered hub. Do not use the in-place replacement for rollback. Its backup of the stopped volume refuses a schema newer than the retained image. The restore command uses the migrations in the selected image. An older image without the plain restore command needs a separate operator-managed volume rollback.
+
+Images built before `be169a4` refuse schema-008 data. From `be169a4` through `8cb4d10`, an Audit page containing a new account action returns HTTP 503. From the Audit history merge `7bd7779` through `78e84352`, the Audit page shows **Event unavailable** for each unknown action and still displays the supported events on the same page.
 
 For the first upgrade from an image that lacks the plain backup command, obtain a plain-capable image published under its own immutable digest. Set `PORTSNPLUGS_FIRST_BACKUP_IMAGE` to that full repository and digest reference. The procedure pulls that separate reference and selects it through a temporary Compose file containing only the hub image setting. The backup command uses it on the original project and volume. Keep the deployed reference and service in place through the backup. On later upgrades, leave `PORTSNPLUGS_FIRST_BACKUP_IMAGE` unset to back up with the image that is actually running.
 
@@ -300,7 +318,7 @@ serving_compose up -d --wait --pull never hub
 )
 ```
 
-Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, and enabled state, along with stored reader settings and credentials. Restore clears sessions and every browser's remembered sign-in status. Sign in again with your existing password. Restore keeps the target's own TLS files and records the operation in Audit.
+Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, enabled state, and attempt counters from the selected backup, including the current personal password-check window. It also preserves stored reader settings and credentials. Restore clears sessions and every browser's remembered sign-in status. Sign in again with the password in effect when the backup was taken. Restore keeps the target's own TLS files and records the operation in Audit.
 
 ## Local build
 
@@ -315,7 +333,7 @@ For an existing volume, use [Upgrade](#upgrade) to switch in either direction be
 
 ## Not yet documented
 
-Seed from a file, account recovery, and live-site snapshot import commands are not yet documented for this install.
+Seed from a file and live-site snapshot import commands are not yet documented for this install.
 
 ## Packaged sites
 
