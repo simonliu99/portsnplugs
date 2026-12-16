@@ -56,6 +56,11 @@ boundary() {
     return "${statuses[0]}"
 }
 
+# The Compose CLI and Engine versions this run's runtime policy observations come from.
+compose_version=$(docker compose version --short)
+engine_version=$(docker version --format '{{.Server.Version}}')
+printf 'versions: Docker Compose %s, Docker Engine %s\n' "$compose_version" "$engine_version" | tee "$artifact/versions.txt"
+
 # A17: the preflight's port check refuses a port held by this process before anything starts.
 python3 deploy/tests/deploy-port.py control
 [[ -z "$(project_containers)" ]] || fail 'deploy: a project container exists before up'
@@ -113,6 +118,8 @@ if list(ports) != ["8443/tcp"] or not bindings or any(
     raise SystemExit("deploy: 8443 not published on all interfaces")
 print(f"deploy start: staged image, unless-stopped, healthy, 8443 on all interfaces ({len(bindings)} bindings)")
 PY
+# The shipped runtime policy, from the Engine and from inside the serving container.
+assert_runtime_policy hub '["python", "-m", "hub.serve"]' /data:rw
 
 # The new hub serves its generated certificate on localhost; IPv6 loopback serves it too or refuses.
 "${compose[@]}" exec -T hub cat /data/tls/cert.pem > "$artifact/cert.pem"

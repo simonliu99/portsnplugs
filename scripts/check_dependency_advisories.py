@@ -35,6 +35,9 @@ CANARY_PIN = ("h11", "0.14.0")
 CANARY_ID = "GHSA-vqfr-h8mv-ghfj"
 CANARY_ERROR = "advisory backend returned no canary finding"
 PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9.+!_-]*)")
+# The runtime lock pins every package with SHA-256 hashes for the image's hash-checking install.
+HASHED_LOCKS = {Path("hub/requirements.lock")}
+HASH_OPTION = re.compile(r"--hash=sha256:[0-9a-f]{64}")
 
 type Pin = tuple[str, str]
 type ExceptionKey = tuple[str, str, str]
@@ -102,22 +105,49 @@ def npm_pins(lock: Path) -> set[Pin]:
     return pins
 
 
-def python_pins(lock: Path) -> set[Pin]:
-    pins = set()
-    for number, line in enumerate(lock.read_text(encoding="utf-8").splitlines(), 1):
-        line = line.strip()
-        if not line or line.startswith("#"):
+def requirement_lines(lock: Path) -> list[tuple[int, str]]:
+    """Join pip continuation lines; comments and blank lines may not continue a requirement."""
+    lines: list[tuple[int, str]] = []
+    start = 0
+    parts: list[str] = []
+    for number, raw in enumerate(lock.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not parts:
+            if not line or line.startswith("#"):
+                continue
+            start = number
+        elif not line or line.startswith("#"):
+            raise CheckError(f"{lock}:{number} interrupts the continued requirement from line {start}")
+        if line.endswith("\\"):
+            parts.append(line[:-1])
             continue
-        match = PIN.fullmatch(line)
+        parts.append(line)
+        lines.append((start, " ".join(parts)))
+        parts = []
+    if parts:
+        raise CheckError(f"{lock}:{start} ends with a line continuation")
+    return lines
+
+
+def python_pins(lock: Path, *, hashed: bool = False) -> set[Pin]:
+    pins = set()
+    for number, line in requirement_lines(lock):
+        requirement, *options = line.split()
+        match = PIN.fullmatch(requirement)
         if match is None:
             raise CheckError(f"{lock}:{number} must contain an exact Python pin")
+        for option in options:
+            if not hashed or HASH_OPTION.fullmatch(option) is None:
+                raise CheckError(f"{lock}:{number} has an unsupported requirement option {option!r}")
+        if hashed and not options:
+            raise CheckError(f"{lock}:{number} must give a SHA-256 hash for {requirement}")
         name, version = match.groups()
         pins.add((package_name("PyPI", name), version))
     return pins
 
 
-def inventory(lock: Path, ecosystem: str) -> set[Pin]:
-    pins = python_pins(lock) if ecosystem == "PyPI" else npm_pins(lock)
+def inventory(lock: Path, ecosystem: str, *, hashed: bool = False) -> set[Pin]:
+    pins = python_pins(lock, hashed=hashed) if ecosystem == "PyPI" else npm_pins(lock)
     if not pins:
         raise CheckError(f"{lock} contains no package pins")
     return pins
@@ -228,7 +258,7 @@ def read_report(
         if source_path not in sources:
             raise CheckError(f"OSV report is missing {lock}")
         pins = reported_pins(sources.pop(source_path), ecosystem, str(lock))
-        expected = inventory(source_path, ecosystem)
+        expected = inventory(source_path, ecosystem, hashed=lock in HASHED_LOCKS)
         if pins.keys() != expected:
             missing = sorted(expected - pins.keys())
             extra = sorted(pins.keys() - expected)
