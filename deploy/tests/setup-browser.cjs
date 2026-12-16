@@ -1,8 +1,8 @@
-// Drives first-run web setup in Chromium. Reads the older and newest setup codes from stdin and never
+// Drives first-run web setup. Reads setup codes from stdin and never
 // writes a code: every caught error passes through redact() before it reaches stdout or stderr.
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
-const { newPage, request, withBrowser } = require("./browser-session.cjs");
+const { firefox, newPage, request, withBrowser } = require("./browser-session.cjs");
 const { assertSecurity, observePolicy } = require("./browser-policy.cjs");
 
 const CODE = /[0-9a-f]{4}(?:-[0-9a-f]{4}){7}/g;
@@ -68,6 +68,40 @@ async function siteMeta(page) {
     return meta.textContent();
 }
 
+function setupForm(page) {
+    return {
+        code: page.getByLabel("Setup code", { exact: true }),
+        username: page.getByLabel("Username", { exact: true }),
+        password: page.getByLabel("Password", { exact: true }),
+        confirm: page.getByLabel("Confirm password", { exact: true }),
+        submit: page.getByRole("button", { name: "Create account", exact: true }),
+    };
+}
+
+async function fillSetup(fields, code, username, password) {
+    await fields.code.fill(code);
+    await fields.username.fill(username);
+    await fields.password.fill(password);
+    await fields.confirm.fill(password);
+}
+
+async function signIn(page, username, password) {
+    await page.getByLabel("Username", { exact: true }).fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+function editorIdentity(page, username) {
+    return page.getByText(`${username} · editor`, { exact: true });
+}
+
+function responseTo(page, method, path, trigger) {
+    const response = page.waitForResponse((response) => response.request().method() === method
+        && new URL(response.url()).pathname === path);
+    // Wait for both and attach rejection handlers before the UI action runs.
+    return Promise.all([response, Promise.resolve().then(trigger)]).then(([response]) => response);
+}
+
 async function check(browser, origin, [older, newest]) {
     const username = `editor-${randomBytes(6).toString("hex")}`;
     const password = randomBytes(18).toString("hex");
@@ -92,19 +126,11 @@ async function check(browser, origin, [older, newest]) {
     const shell = await page.goto(`${origin}/networking`);
     assertSecurity(await shell.allHeaders());
     await page.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
-    const fields = {
-        code: page.getByLabel("Setup code", { exact: true }),
-        username: page.getByLabel("Username", { exact: true }),
-        password: page.getByLabel("Password", { exact: true }),
-        confirm: page.getByLabel("Confirm password", { exact: true }),
-    };
-    const submit = page.getByRole("button", { name: "Create account", exact: true });
+    const fields = setupForm(page);
+    const { submit } = fields;
 
     // Submission 1: a wrong code.
-    await fields.code.fill(nearMiss(newest));
-    await fields.username.fill(username);
-    await fields.password.fill(password);
-    await fields.confirm.fill(password);
+    await fillSetup(fields, nearMiss(newest), username, password);
     await submit.click();
     await page.getByText(INVALID, { exact: true }).waitFor();
     console.log("Wrong setup code shows the invalid-code notice");
@@ -125,10 +151,8 @@ async function check(browser, origin, [older, newest]) {
     const lateShell = await late.goto(`${origin}/networking`);
     assertSecurity(await lateShell.allHeaders());
     await late.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
-    await late.getByLabel("Setup code", { exact: true }).fill(newest);
-    await late.getByLabel("Username", { exact: true }).fill(`late-${username}`);
-    await late.getByLabel("Password", { exact: true }).fill(password);
-    await late.getByLabel("Confirm password", { exact: true }).fill(password);
+    const lateForm = setupForm(late);
+    await fillSetup(lateForm, newest, `late-${username}`, password);
 
     // Submission 3: the valid code pasted with surrounding spaces, answered 503 before it reaches the hub.
     const padded = `  ${newest} `;
@@ -155,10 +179,8 @@ async function check(browser, origin, [older, newest]) {
     console.log("Each of 4 setup submissions sent the token of its own fresh bootstrap");
 
     // The second page submits after the account exists: the hub answers 409 and the page shows Sign in.
-    const conflict = late.waitForResponse((response) => response.request().method() === "POST"
-        && new URL(response.url()).pathname === "/auth/setup");
-    await late.getByRole("button", { name: "Create account", exact: true }).click();
-    assert.equal((await conflict).status(), 409, "setup after an account exists");
+    const conflict = await responseTo(late, "POST", "/auth/setup", () => lateForm.submit.click());
+    assert.equal(conflict.status(), 409, "setup after an account exists");
     await late.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     assert.equal(await late.getByText("Account created. Sign in.", { exact: true }).count(), 0,
         "a 409 answer showed the account-created notice");
@@ -166,10 +188,8 @@ async function check(browser, origin, [older, newest]) {
     await late.close();
     console.log("Setup after an account exists answers 409 and shows Sign in");
 
-    await page.getByLabel("Username", { exact: true }).fill(username);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByText(`${username} · editor`, { exact: true }).waitFor();
+    await signIn(page, username, password);
+    await editorIdentity(page, username).waitFor();
     assert.equal(await siteMeta(page), "Site · Revision 0");
     const session = await request(page, "/auth/session");
     const inventory = await request(page, "/api/v1/inventory");
@@ -183,6 +203,40 @@ async function check(browser, origin, [older, newest]) {
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     await policy.assertClean("Setup through sign-in and sign-out");
     console.log("Setup editor signed in on Site · Revision 0, created a UPS and signed out");
+}
+
+async function firefoxSmoke(browser, origin, code) {
+    assert.equal(browser.browserType().name(), "firefox", "setup smoke browser engine");
+    const username = `editor-${randomBytes(6).toString("hex")}`;
+    const password = randomBytes(18).toString("hex");
+    const page = await newPage(browser);
+    page.setDefaultTimeout(10_000);
+    page.setDefaultNavigationTimeout(10_000);
+    const url = `${origin}/networking`;
+    const fresh = await responseTo(page, "GET", "/auth/setup", () => page.goto(url));
+    assert.equal(fresh.status(), 200, "Firefox fresh setup status");
+    assert.deepEqual(await fresh.json(), { required: true }, "Firefox setup must be required");
+    await page.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
+    console.log("Firefox fresh setup: GET 200, required true");
+
+    const fields = setupForm(page);
+    await fillSetup(fields, code, username, password);
+    const setup = await responseTo(page, "POST", "/auth/setup", () => fields.submit.click());
+    assert.equal(setup.status(), 204, "Firefox setup POST status");
+    await page.getByText("Account created. Sign in.", { exact: true }).waitFor();
+    console.log("Firefox setup: POST 204, account-created notice shown");
+
+    const login = await responseTo(page, "POST", "/auth/login", () => signIn(page, username, password));
+    assert.equal(login.status(), 200, "Firefox login POST status");
+    await editorIdentity(page, username).waitFor();
+    console.log(`Firefox login: POST 200, rendered ${username} · editor`);
+
+    const session = await responseTo(page, "GET", "/auth/session", () => page.reload());
+    assert.equal(session.status(), 200, "Firefox session GET status after reload");
+    const { username: restored, role } = await session.json();
+    assert.deepEqual([restored, role], [username, "editor"], "Firefox restored session identity");
+    await editorIdentity(page, username).waitFor();
+    console.log(`Firefox reloaded session: GET 200, rendered ${username} · editor`);
 }
 
 // The deploy case: the shipped Compose file on localhost:8443 with the generated certificate.
@@ -212,16 +266,12 @@ async function deploy(browser, origin, code) {
     page.setDefaultNavigationTimeout(15_000);
     await page.goto(`${origin}/`);
     await page.getByRole("heading", { name: "Set up Ports and Plugs", exact: true }).waitFor();
-    await page.getByLabel("Setup code", { exact: true }).fill(code);
-    await page.getByLabel("Username", { exact: true }).fill(username);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByLabel("Confirm password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Create account", exact: true }).click();
+    const fields = setupForm(page);
+    await fillSetup(fields, code, username, password);
+    await fields.submit.click();
     await page.getByText("Account created. Sign in.", { exact: true }).waitFor();
-    await page.getByLabel("Username", { exact: true }).fill(username);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByText(`${username} · editor`, { exact: true }).waitFor();
+    await signIn(page, username, password);
+    await editorIdentity(page, username).waitFor();
     assert.equal(await siteMeta(page), "Site · Revision 0");
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
@@ -243,6 +293,11 @@ async function main() {
             process.exit(1);
         }, 90_000).unref();
         await withBrowser(artifact, (browser) => deploy(browser, origin, codes[0]));
+        return;
+    }
+    if (mode === "--firefox") {
+        assert.equal(codes.length, 1, "expected one setup code");
+        await withBrowser(artifact, (browser) => firefoxSmoke(browser, origin, codes[0]), [], firefox);
         return;
     }
     assert.equal(mode, "--run");

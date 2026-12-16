@@ -258,6 +258,19 @@ def scan(documents):
 
 inspected, seen = scan((guide, readme, contributing))
 assert seen == {"helper", "account", "web export"}, f"Documented CLI forms not inspected: {seen}"
+assert "scripts/check" in examples((contributing,)), "CONTRIBUTING must show the portable check in a sh fence"
+contribution_policy = " ".join(section(contributing, "Run maintainer checks on contributions").split())
+assert "runs checkout code and package hooks on the worker host." in contribution_policy, "name worker host execution"
+assert "reviewing and explicitly trusting" in contribution_policy, "require maintainer review and explicit trust"
+assert (
+    "the exact contributor commit to be executed, including workflow, build and dependency inputs and tests."
+    in contribution_policy
+), "require review of the exact commit and its execution inputs"
+assert "Review and establish trust again when the commit changes." in contribution_policy, "require review on commit change"
+assert "contributor commits included in the merge-tree gate." in contribution_policy, "apply the rule to the merge-tree gate"
+assert "Use the hosted pull request checks for submissions awaiting that trust decision." in contribution_policy, (
+    "direct submissions awaiting trust to hosted checks"
+)
 print(f"Inspected {inspected} command examples and verified the account and web export forms")
 
 # Synthetic controls: the scanner reads each added section as Markdown text only.
