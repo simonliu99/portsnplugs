@@ -25,6 +25,7 @@ from hub.readers.refresh import Refresh, live_plan
 from hub.readers.sentry import st4UnitProductSN
 from hub.tests.bmc import AUTHORIZATION
 from hub.tests.sentry import COLLIDING_SERIAL
+from hub.tests.sim.ipmi import Peer as IpmiPeer
 from hub.tests.sim.nut import NutSimulator
 from hub.tests.sim.redfish import Certificate, Peer
 from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
@@ -163,6 +164,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
         pdu = None
         switch = None
         bmc = None
+        ipmi = None
         other_leaf = None
         if site is not None:
             walk = load_walk(SNMP_FIXTURES / "sentry4.walk")
@@ -174,6 +176,8 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             if manual_bmc:
                 bmc = Peer(Certificate.make(run_dir / "bmc-leaf"), authorization=AUTHORIZATION)
                 stack.callback(bmc.close)
+                ipmi = IpmiPeer()
+                stack.callback(ipmi.close)
                 other_leaf = Certificate.make(run_dir / "bmc-other-leaf")
         async with running(listener, origin):
             accounts = {}
@@ -192,6 +196,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                 "switchPort": switch.port if switch else None,
                 "bmcPort": bmc.port if bmc else None,
                 "bmcFingerprint": bmc.leaf.fingerprint if bmc else None,
+                "bmcIpmiPort": ipmi.port if ipmi else None,
                 "exportFile": str(export_file) if export_file else None,
             }), flush=True)
             commands = {

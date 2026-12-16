@@ -25,6 +25,10 @@ COMMUNITY = "SYNTH-RO-COMMUNITY-42"
 REDFISH_USERNAME = "synth-rf-monitor"
 REDFISH_PASSWORD = "synth-rf-reader-key"
 REDFISH_UUID = "b3f1e8d7-19b8-4ac6-b690-760d742d68a3"
+DUAL_UUID = "0f453c89-9e31-4f42-ab2a-3ad725e749d7"
+IPMI_USERNAME = "fixture-reader"
+IPMI_PASSWORD = "synthetic-ipmi-17"
+IPMI_GUID = "0102030405060708090a0b0c0d0e0f10"
 
 
 class Hub:
@@ -297,6 +301,74 @@ def test_packaged_redfish_source(editor: Hub) -> None:
     print(json.dumps({"power": "on", "health": "ok", "quality": "fresh"}))
 
 
+def assert_bmc_viewer_fields(response: dict[str, Any], markers: tuple[str, ...]) -> None:
+    fields = response["node"]
+    assert {"bmc", "asset"} <= fields.keys(), "viewer response scope"
+    payload = json.dumps(response)
+    for field in ("credential", "credentials", "credential_set", "secret_json", "redfish_sha256", "ipmi_port"):
+        assert json.dumps(field) not in payload, f"reader field exposed in viewer response: {field}"
+    assert all(marker not in payload for marker in markers), "BMC marker exposed in viewer response"
+
+
+def assert_fresh_bmc(bmc: dict[str, Any], provenance: str, power: str) -> None:
+    observation = bmc.get("observation") or {}
+    assert (observation.get("quality"), observation.get("provenance")) == ("fresh", provenance), (
+        f"missing fresh {provenance} sample"
+    )
+    assert observation["identity"] == "verified"
+    assert (bmc["power"]["value"], bmc["health"]["value"]) == (power, "ok")
+
+
+def test_packaged_bmc_detects_both_protocols(editor: Hub) -> None:
+    viewer = Hub()
+    viewer.sign_in(viewer=True)
+    viewer.expect("GET", READERS, 403)
+    for host, provenance, power in (
+        ("redfish", "Redfish", "on"), ("ipmi", "IPMI 2.0", "off"), ("dual", "Redfish", "on"),
+    ):
+        address = socket.gethostbyname(host)
+        options: dict[str, Any] = {"protocol": "auto", "ipmi_port": 8623}
+        credential = {}
+        if host != "ipmi":
+            credential["redfish"] = {"username": REDFISH_USERNAME, "password": REDFISH_PASSWORD}
+        if host != "redfish":
+            credential["ipmi"] = {"username": IPMI_USERNAME, "password": IPMI_PASSWORD}
+        source = editor.expect("POST", READERS, 201, {
+            "adapter": "bmc", "name": f"Synthetic {host} BMC", "host": address, "port": 8444,
+            "options": options, "credential": credential,
+        })
+        path = f"{READERS}/{source['id']}"
+        expected = "ipmi:" + IPMI_GUID
+        pin = None
+        if provenance == "Redfish":
+            preview = editor.expect("POST", path + "/discover", 200)
+            assert preview["identities"] == []
+            pin = preview["presented_certificate_sha256"]
+            assert len(pin) == 64
+            source = editor.expect(
+                "PATCH", path, 200, {"options": {**options, "redfish_sha256": pin}},
+                **{"If-Match": f'"reader-{preview["revision"]}"'},
+            )
+            expected = "redfish:" + (DUAL_UUID if host == "dual" else REDFISH_UUID)
+        found = editor.expect("POST", path + "/discover", 200)
+        assert (found["provenance"], found["identities"]) == (provenance, [expected])
+        editor.expect("POST", path + "/enable", 200, {"identity": expected},
+                      **{"If-Match": f'"reader-{source["revision"]}"'})
+        markers = (address, expected, REDFISH_USERNAME, REDFISH_PASSWORD, IPMI_USERNAME, IPMI_PASSWORD)
+        if pin is not None:
+            markers += (pin,)
+        deadline = time.monotonic() + 60
+        while True:
+            response = viewer.expect("GET", f"/api/v1/nodes/{source['asset_id']}", 200)
+            assert_bmc_viewer_fields(response, markers)
+            reading = response["node"]["bmc"] or {}
+            if (reading.get("observation") or {}).get("quality") == "fresh" or time.monotonic() >= deadline:
+                assert_fresh_bmc(reading, provenance, power)
+                break
+            time.sleep(0.25)
+        print(json.dumps({"peer": host, "provenance": provenance, "power": power, "quality": "fresh"}))
+
+
 def main() -> None:
     hub = Hub()
     hub.sign_in()
@@ -308,6 +380,8 @@ def main() -> None:
         switch(hub)
     elif sys.argv[1] == "redfish":
         test_packaged_redfish_source(hub)
+    elif sys.argv[1] == "bmc":
+        test_packaged_bmc_detects_both_protocols(hub)
     else:
         restart(hub, sys.argv[2])
 

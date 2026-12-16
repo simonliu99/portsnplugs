@@ -28,6 +28,8 @@ class Target:
     options: BaseModel = field(repr=False)
     community: str | None = field(default=None, repr=False)
     credentials: BaseModel | None = field(default=None, repr=False)
+    timeout_seconds: float = 10
+    deadline: float | None = None
 
 
 @dataclass(frozen=True)

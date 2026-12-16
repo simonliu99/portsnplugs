@@ -13,6 +13,7 @@ type FixtureInfo = {
   switchPort: number | null;
   bmcPort: number | null;
   bmcFingerprint: string | null;
+  bmcIpmiPort: number | null;
   accounts: { viewer: Credentials; editor?: Credentials; otherEditor?: Credentials };
   exportFile: string | null;
 };
