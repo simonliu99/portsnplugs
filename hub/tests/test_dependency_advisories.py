@@ -14,13 +14,25 @@ def package(ecosystem: str, name: str, version: str) -> dict[str, Any]:
     return {"package": {"name": name, "version": version, "ecosystem": ecosystem}}
 
 
+HASH_A = "sha256:" + "a1" * 32
+HASH_B = "sha256:" + "b2" * 32
+# The runtime lock's emitted syntax: continued lines and one or more SHA-256 options per pin.
+HASHED_LOCK = f"""# Resolved for Python 3.13 from the corresponding .in file.
+idna==3.21 \\
+    --hash={HASH_A}
+typing_extensions==4.16.0 \\
+    --hash={HASH_A} \\
+    --hash={HASH_B}
+"""
+
+
 @pytest.fixture
 def scan_results(tmp_path: Path) -> list[dict[str, Any]]:
     """Reduced from the recorded OSV-Scanner 2.7.1 lockfile report."""
     (tmp_path / "hub").mkdir()
     (tmp_path / "web").mkdir()
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "hub/requirements.lock").write_text("typing_extensions==4.16.0\n")
+    (tmp_path / "hub/requirements.lock").write_text(HASHED_LOCK)
     (tmp_path / "hub/requirements-dev.lock").write_text("pytest==9.0.3\n")
     (tmp_path / "web/package-lock.json").write_text(json.dumps({
         "lockfileVersion": 3,
@@ -49,7 +61,9 @@ def scan_results(tmp_path: Path) -> list[dict[str, Any]]:
         {"source": {"type": "lockfile", "path": str(tmp_path / lock)}, "packages": rows}
         for lock, rows in (
             ("run/canary/requirements.txt", [canary]),
-            ("hub/requirements.lock", [package("PyPI", "typing-extensions", "4.16.0")]),
+            ("hub/requirements.lock", [
+                package("PyPI", "typing-extensions", "4.16.0"), package("PyPI", "idna", "3.21"),
+            ]),
             ("hub/requirements-dev.lock", [package("PyPI", "pytest", "9.0.3")]),
             ("web/package-lock.json", [
                 package("npm", "@esbuild/darwin-arm64", "0.27.3"),
@@ -94,6 +108,7 @@ def test_complete_report_passes_with_only_the_canary(
     ("quiet-canary", 1, "advisory backend returned no canary finding"),
     ("missing-canary", 1, "advisory backend returned no canary finding"),
     ("omitted-package", 1, "web/package-lock.json inventory mismatch: missing"),
+    ("omitted-hashed-package", 1, "hub/requirements.lock inventory mismatch: missing [('idna', '3.21')]"),
     ("tool-error", 127, "OSV-Scanner exited 127"),
     ("missing-json", 1, "report.json"),
     ("invalid-json", 1, "Expecting value"),
@@ -108,6 +123,8 @@ def test_incomplete_scan_errors(
         scan_results.pop(0)
     if problem == "omitted-package":
         scan_results[-1]["packages"].pop(0)
+    if problem == "omitted-hashed-package":
+        scan_results[1]["packages"].pop()
     report: str | None = json.dumps({"results": scan_results})
     if problem == "invalid-json":
         report = "not JSON"
@@ -238,3 +255,46 @@ def test_inconsistent_report_errors(
     output = capsys.readouterr()
     assert message in output.err
     assert output.out.splitlines()[-1].endswith("outcome=error")
+
+
+def test_hashed_runtime_lock_inventory(tmp_path: Path) -> None:
+    lock = tmp_path / "requirements.lock"
+    lock.write_text(HASHED_LOCK)
+    assert check.python_pins(lock, hashed=True) == {("idna", "3.21"), ("typing-extensions", "4.16.0")}
+    assert check.inventory(lock, "PyPI", hashed=True) == {("idna", "3.21"), ("typing-extensions", "4.16.0")}
+    bare = tmp_path / "requirements-dev.lock"
+    bare.write_text("pytest==9.0.3\n")
+    assert check.python_pins(bare) == {("pytest", "9.0.3")}
+
+
+@pytest.mark.parametrize(("text", "hashed", "message"), [
+    ("idna==3.21\n", True, "requirements.lock:1 must give a SHA-256 hash for idna==3.21"),
+    (f"idna==3.21 \\\n    --hash={HASH_A}\nanyio==4.16.0\n", True, "requirements.lock:3 must give a SHA-256 hash"),
+    ("idna==3.21 --hash=sha256:a1\n", True, "unsupported requirement option '--hash=sha256:a1'"),
+    (f"idna==3.21 --hash=md5:{'a1' * 16}\n", True, "unsupported requirement option '--hash=md5:"),
+    (f"idna==3.21 --hash=sha256:{'A1' * 32}\n", True, "unsupported requirement option '--hash=sha256:A1"),
+    (f"idna==3.21 --index-url https://example.invalid --hash={HASH_A}\n", True,
+     "unsupported requirement option '--index-url'"),
+    (f"idna==3.21 --hash={HASH_A} # comment\n", True, "unsupported requirement option '#'"),
+    (f"idna>=3.21 --hash={HASH_A}\n", True, "requirements.lock:1 must contain an exact Python pin"),
+    (f"-r requirements.in --hash={HASH_A}\n", True, "must contain an exact Python pin"),
+    ("idna==3.21 \\\n", True, "requirements.lock:1 ends with a line continuation"),
+    (f"idna==3.21 \\\n# via anyio\n    --hash={HASH_A}\n", True,
+     "requirements.lock:2 interrupts the continued requirement from line 1"),
+    (f"pytest==9.0.3 --hash={HASH_A}\n", False, "unsupported requirement option '--hash=sha256:"),
+])
+def test_lock_input_rejections(tmp_path: Path, text: str, hashed: bool, message: str) -> None:
+    lock = tmp_path / "requirements.lock"
+    lock.write_text(text)
+    with pytest.raises(check.CheckError) as error:
+        check.python_pins(lock, hashed=hashed)
+    assert message in str(error.value)
+
+
+def test_runtime_lock_requires_hashes_in_the_project_inventory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    scan_results: list[dict[str, Any]], capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "hub/requirements.lock").write_text("idna==3.21\ntyping_extensions==4.16.0\n")
+    assert run_with_report(monkeypatch, tmp_path, json.dumps({"results": scan_results}), 1) == 2
+    assert "requirements.lock:1 must give a SHA-256 hash for idna==3.21" in capsys.readouterr().err
