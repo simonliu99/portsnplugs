@@ -135,6 +135,15 @@ A switch can report VLAN membership using a local index instead of the VLAN ID. 
 
 Saving a source or changing the switch's management address disables it. Enable it again to check the bound bridge MAC address and discover newly reported ports. A port the switch stops reporting stays in inventory with its assignment. Renaming a port in inventory preserves its device key and assignment.
 
+### Node BMCs over Redfish
+
+1. Provision a dedicated account with effective read-only access to the Redfish service root, Systems collection and one physical ComputerSystem. Restrict HTTPS access to the hub's management network. Obtain the SHA-256 fingerprint of the current leaf certificate from the BMC console, host local management access or a vendor tool running on that host.
+2. In **Sources**, add a **Node BMC over Redfish** source with the BMC's IP address and HTTPS port (443 by default). Create a node or select an existing node without a reader. Enter the Redfish username and password. You can enter the independently obtained fingerprint now.
+3. If the fingerprint is empty, select **Discover** to preview the TLS peer fingerprint. Compare the preview with the value obtained locally and save it only if they match. The hub sends no HTTP during this preview. Each later read checks the current leaf before sending credentials. The pin trusts the saved leaf directly throughout its lifetime.
+4. Select **Discover** and compare the system UUID with the intended system's displayed UUID, then confirm. **Nodes** shows power state and health after the first scheduled read. The health value comes from the system's Redfish status. A system that reports Off can still have energized PDU outlets.
+
+For certificate rotation, disable the source, clear the saved fingerprint, save and repeat the independent fingerprint comparison, then select **Enable**; the hub checks the bound system UUID on the new pin. The source keeps its system UUID binding. If the BMC reports another UUID or leaf during a read, the hub marks the identity mismatch and keeps the prior verified values and collection time. Verify the intended device before changing any source settings. Redfish uses Basic authentication over pinned HTTPS. The source must expose one ComputerSystem and accept these reads without creating a Redfish session. The hub closes Redfish connections without sending a TLS `close_notify` alert. During commissioning, check whether the BMC logs an unexpected connection close.
+
 ## Address
 
 With `PORTSNPLUGS_ORIGIN` unset, the hub answers on any name or address that reaches port 8443. It binds each sign-in and change to the address the browser used, and credentials and CSRF checks still apply. It does not bind the hub to a name. Any device that can reach the port can load the sign-in page, or the Setup page before the first account exists. Setup needs the newest code from the container log.
@@ -310,7 +319,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 | PDU | Synthetic Sentry3 and Sentry4 SNMP walks | No device capture | Pending commissioning on the operator's PDU. The packaged suite uses isolated net-snmp agents. |
 | UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |
-| BMC | No packaged response | No device capture | Pending identity and separate commissioning |
+| BMC | Synthetic Redfish HTTPS responses | No device capture | Pending separate commissioning for the operator's BMCs |
 
 ## Removed staff profile
 
