@@ -8,7 +8,6 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from secrets import token_hex
 from threading import Event
 from typing import Literal
 
@@ -25,7 +24,18 @@ from hub.auth import store
 from hub.auth.http import DEVICE_COOKIE, SESSION_COOKIE
 from hub.db import connect, transaction
 from hub.demo import fixture_initialize, fixture_open
-from hub.tests.support import ORIGIN, Account, TestClock, cli, cli_argv, login, mounted_api, provision, seeded
+from hub.readers.refresh import Clock
+from hub.tests.support import (
+    ORIGIN,
+    Account,
+    TestClock,
+    cli,
+    cli_argv,
+    login,
+    mounted_api,
+    provision,
+    seeded,
+)
 from hub.tests.test_auth import cookie_lane, sign_in
 from hub.tests.test_backup import local_storage as local_storage
 
@@ -124,7 +134,10 @@ def call(
             body = {"role": "editor"}
         elif action == "password":
             body = {"current_password": current, "new_password": NEXT_PASSWORD}
-    return client.request(operation.method, API + operation.suffix.format(account_id=target), headers=security, json=body)
+    response: httpx.Response = client.request(
+        operation.method, API + operation.suffix.format(account_id=target), headers=security, json=body,
+    )
+    return response
 
 
 def host_change(db: Path, account: Account, action: str, *args: str, password: str | None = None) -> None:
@@ -152,7 +165,7 @@ def test_mounted_account_boundary(
     stores: list[store.Store] = []
     initialize = store.Store.__init__
 
-    def capture(instance: store.Store, database: Path, clock: store.Clock, verify_site: store.SiteCheck) -> None:
+    def capture(instance: store.Store, database: Path, clock: Clock, verify_site: store.SiteCheck) -> None:
         initialize(instance, database, clock, verify_site)
         stores.append(instance)
 
@@ -559,7 +572,8 @@ def session_count(db: Path, account_id: str) -> int:
 
 
 def replay(client: TestClient, token: str) -> httpx.Response:
-    return client.get("/auth/session", headers={"Cookie": f"{SESSION_COOKIE}={token}"})
+    response: httpx.Response = client.get("/auth/session", headers={"Cookie": f"{SESSION_COOKIE}={token}"})
+    return response
 
 
 EXPIRED_SESSION = f'{SESSION_COOKIE}=""; HttpOnly; Max-Age=0; Path=/; SameSite=strict; Secure'

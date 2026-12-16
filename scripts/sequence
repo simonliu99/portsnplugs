@@ -239,7 +239,7 @@ for phase in "${steps[@]}"; do
                         hub/tests/test_inventory_http.py::test_inventory_validation_contract_advertises_each_typed_edit) ;;
                 site-settings) tests=(hub/tests/test_site_settings.py) ;;
                 site-import) tests=(hub/tests/test_site_import.py) ;;
-                accounts-hub) tests=(hub/tests/test_accounts.py) ;;
+                accounts-hub) tests=(hub/tests/test_accounts.py); verbosity=-v ;;
                 readiness-hub) tests=(hub/tests/test_readiness.py) ;;
                 browser-http-hub) tests=(hub/tests/test_browser_http.py) ;;
                 origin-any) tests=(hub/tests/test_auth.py::test_unset_origin_accepts_any_host_and_requires_matching_origin) ;;
