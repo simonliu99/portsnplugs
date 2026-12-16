@@ -85,12 +85,14 @@ class Devices:
         self.calls: Counter[str] = Counter()
         self.hooks: dict[str, Callable[[], Coroutine[Any, Any, None]]] = {}
         self.tasks: dict[str, asyncio.Task[Any] | None] = {}
+        self.deadlines: dict[str, float | None] = {}
 
     async def read(self, target: Target, required: str | None) -> Found:
         assert isinstance(target.options, nut.NutOptions)
         serial = target.options.ups_name
         self.calls[serial] += 1
         self.tasks[serial] = asyncio.current_task()
+        self.deadlines[serial] = target.deadline
         hook = self.hooks.pop(serial, None)
         if hook is not None:
             await hook()
@@ -232,10 +234,9 @@ class Writes:
         submit = self.loop.run_in_executor
 
         def record(executor: Executor | None, fn: Callable[..., Any], *args: Any) -> asyncio.Future[Any]:
-            if fn.__name__ != "commit":
+            if len(args) != 3 or not isinstance(args[1], store.Probe):
                 return submit(executor, fn, *args)
             probe = args[1]
-            assert isinstance(probe, store.Probe)
             before = self.before.pop(probe.source_id, None)
             after = self.after.pop(probe.source_id, None)
 
@@ -530,6 +531,7 @@ async def test_reader_cleanup_owns_claim_until_exit(
         monkeypatch.setattr("hub.readers.refresh.failure_code", map_failure)
         holder: asyncio.Task[None] | asyncio.Task[Response]
         result: Response | None = None
+        detached: asyncio.Task[Any] | None = None
         if owner == "poll":
             case.refresh.tick()
             holder = case.refresh.pending[primary.id]
@@ -537,10 +539,14 @@ async def test_reader_cleanup_owns_claim_until_exit(
             holder = asyncio.create_task(case.action(primary, owner))
         try:
             await reading.entered.wait()
+            detached = devices.tasks["a"]
             if owner == "poll":
                 await case.disable(primary)
             if outcome == "timeout":
-                expire(timers.get(devices.tasks["a"], []))
+                expire([
+                    timer for group in timers.values() for timer in group
+                    if timer.when() == devices.deadlines["a"]
+                ])
             elif outcome == "cancel":
                 holder.cancel()
             else:
@@ -562,6 +568,8 @@ async def test_reader_cleanup_owns_claim_until_exit(
                     await holder
             else:
                 result = await holder
+            if detached is not None and detached is not holder:
+                await asyncio.gather(detached, return_exceptions=True)
         if owner == "poll":
             assert mapped == ["timeout"] and not case.observations(primary)
         elif outcome == "timeout":
@@ -1033,16 +1041,78 @@ async def test_lifespan_joins_commissioning_commit_after_request_cancel(
         assert serving.done()
 
 
+def one_commissioning_worker(*, max_workers: int) -> ThreadPoolExecutor:
+    assert max_workers == 4
+    return ThreadPoolExecutor(max_workers=1)
+
+
+@bounded
+async def test_failed_enable_submission_cannot_reach_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    devices, gate = Devices(), WorkerGate()
+    monkeypatch.setattr(admission, "ThreadPoolExecutor", one_commissioning_worker)
+    async with live_case(tmp_path, devices.read) as case:
+        active, refused = await case.add("active"), await case.add("refused")
+        executor = case.claims._executor
+        assert executor is not None
+        queue = getattr(executor, "_work_queue")
+        writes = Writes(monkeypatch)
+        writes.before[active.id] = gate
+        write_entries = 0
+        failures = 0
+
+        @contextmanager
+        def count_transactions(conn: sqlite3.Connection, *, write: bool = False) -> Iterator[None]:
+            nonlocal write_entries
+            if write:
+                write_entries += 1
+            with transaction(conn, write=write):
+                yield
+
+        def fail_after_insertion() -> None:
+            nonlocal failures
+            # The only worker is held. The real executor inserts its item before calling this hook.
+            assert queue.qsize() == 1
+            failures += 1
+            raise RuntimeError("Synthetic commissioning thread-start failure")
+
+        monkeypatch.setattr(api, "transaction", count_transactions)
+        first = asyncio.create_task(case.enable(active))
+        try:
+            submitted = await writes.submissions.get()
+            assert submitted.probe.source_id == active.id
+            await gate.entered.wait()
+            assert queue.empty() and write_entries == 0
+            with monkeypatch.context() as inject:
+                inject.setattr(executor, "_adjust_thread_count", fail_after_insertion)
+                with pytest.raises(RuntimeError, match="Synthetic commissioning thread-start failure"):
+                    await case.enable(refused)
+            assert failures == 1 and devices.calls["refused"] == 1
+            assert case.claims._outstanding_writes == {submitted.future}
+            assert case.claims._held == {active.id}
+        finally:
+            gate.release.set()
+            await first
+            # A marker on the same single worker establishes that it processed the refused item.
+            await asyncio.get_running_loop().run_in_executor(executor, lambda: None)
+
+        assert write_entries == 1, "A refused commissioning write entered its transaction"
+        assert not case.claims._held and not case.claims._outstanding_writes
+        assert not query(case.database, "SELECT id FROM source_bindings WHERE id = ?", refused.id)
+        enable_audits = "SELECT id FROM audit_events WHERE action = 'reader_source.enable' AND subject_id = ?"
+        assert not query(case.database, enable_audits, refused.id)
+        await case.enable(refused)
+        assert devices.calls["refused"] == 2 and write_entries == 2
+        bound, = query(case.database, "SELECT object_id FROM source_bindings WHERE id = ?", refused.id)
+        assert bound["object_id"] == refused.identity and len(query(case.database, enable_audits, refused.id)) == 1
+
+
 @bounded
 async def test_enable_write_capacity_survives_source_replacement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     devices, gate = Devices(), WorkerGate()
-
-    def one_commissioning_worker(*, max_workers: int) -> ThreadPoolExecutor:
-        assert max_workers == 4
-        return ThreadPoolExecutor(max_workers=1)
-
     monkeypatch.setattr(admission, "ThreadPoolExecutor", one_commissioning_worker)
     async with live_case(tmp_path, devices.read) as case:
         old = await case.add("old")
