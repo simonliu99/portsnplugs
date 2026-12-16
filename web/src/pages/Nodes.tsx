@@ -72,7 +72,12 @@ export function NodeDetail({ id }: { id: string }) {
               <SourceDetails source={node.bmc.observation} />
               <dl className="facts">
                 <div><dt>Power state</dt><dd className="capitalize">{amount(node.bmc.power).replaceAll('_', ' ')}</dd></div>
-                <div><dt>Health</dt><dd className="capitalize">{amount(node.bmc.health)}</dd></div>
+                <div>
+                  <dt>{node.bmc.observation.provenance === 'IPMI 2.0' ? 'Chassis health' : 'Health'}</dt>
+                  <dd className="capitalize">{amount(node.bmc.health)}</dd>
+                  {node.bmc.observation.provenance === 'IPMI 2.0' && node.bmc.health.value === 'ok'
+                    && <dd>No chassis fault reported</dd>}
+                </div>
               </dl>
             </Panel>
           )}

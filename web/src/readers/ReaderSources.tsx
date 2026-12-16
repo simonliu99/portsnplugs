@@ -23,25 +23,39 @@ const readerTypes = {
   nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493 },
   'snmp-sentry': { title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161 },
   'snmp-switch': { title: 'Dell OS9 switch over SNMP', asset: 'Switch', kind: 'switch', port: 161 },
-  bmc: { title: 'Node BMC over Redfish', asset: 'Node', kind: 'node', port: 443 },
+  bmc: { title: 'Node BMC', asset: 'Node', kind: 'node', port: 443 },
 } as const satisfies Record<Adapter, { title: string; asset: string; kind: string; port: number }>;
 
 function isAdapter(value: unknown): value is Adapter {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(readerTypes, value);
 }
 
-function redfishPin(source?: ReaderSource) {
-  return source && 'protocol' in source.options ? source.options.redfish_sha256 : undefined;
+type BmcProtocol = Schema['BmcOptions']['protocol'];
+const protocolNames = { auto: 'Auto', redfish: 'Redfish', ipmi: 'IPMI 2.0' };
+
+function bmcOptions(source?: ReaderSource): Schema['BmcOptions'] | undefined {
+  if (source?.adapter === 'bmc') return source.options as Schema['BmcOptions'];
+  return undefined;
 }
 
-function target(source: ReaderSource) {
+function needsDiscovery(source: ReaderSource) {
+  return source.identity === null
+    || (source.adapter === 'bmc' && source.identity.startsWith('redfish:') && !bmcOptions(source)?.redfish_sha256);
+}
+
+function target(source: ReaderSource, protocol?: string) {
   const host = source.host.includes(':') ? '[' + source.host + ']' : source.host;
-  return host + ':' + source.port;
+  const options = bmcOptions(source);
+  const ipmi = protocol === 'IPMI 2.0' || (protocol === undefined
+    && (source.identity?.startsWith('ipmi:') || options?.protocol === 'ipmi'));
+  return host + ':' + (ipmi ? options?.ipmi_port ?? 623 : source.port);
 }
 
 function SettingsFields({ source, availableAssets }: { source?: ReaderSource; availableAssets: InventoryAsset[] }) {
   const [existing, setExisting] = useState(false);
   const [adapter, setAdapter] = useState<Adapter>(source?.adapter ?? 'nut');
+  const options = bmcOptions(source);
+  const [protocol, setProtocol] = useState<BmcProtocol>(options?.protocol ?? 'auto');
   const [clear, setClear] = useState(false);
   const type = readerTypes[adapter];
   const matching = availableAssets.filter((asset) => asset.kind === type.kind);
@@ -73,11 +87,18 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
           )}
         </>
       )}
+      {adapter === 'bmc' && (
+        <Field as="select" label="Protocol" name="protocol" value={protocol}
+          onChange={(event) => setProtocol(event.target.value as BmcProtocol)}>
+          {Object.entries(protocolNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </Field>
+      )}
       <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
         <Field label="IP address" name="host" defaultValue={source?.host} maxLength={64} spellCheck={false} required mono />
-        <Field key={adapter} label={adapter === 'bmc' ? 'HTTPS port' : 'Port'} name="port"
-          defaultValue={source?.port ?? type.port}
-          type="number" min={1} max={65535} required />
+        {adapter === 'bmc' && protocol === 'ipmi'
+          ? <input type="hidden" name="port" value={source?.port ?? type.port} />
+          : <Field key={adapter} label={adapter === 'bmc' ? 'HTTPS port' : 'Port'} name="port"
+            defaultValue={source?.port ?? type.port} type="number" min={1} max={65535} required />}
       </div>
       {adapter === 'nut' ? (
         <Field label="NUT UPS name" name="ups_name" defaultValue={ups}
@@ -96,21 +117,43 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
         </>
       ) : (
         <>
-          <Field label="Certificate SHA-256 fingerprint" name="redfish_sha256" defaultValue={redfishPin(source) ?? ''}
-            maxLength={95} spellCheck={false} mono />
-          <p className="text-sm text-muted-foreground">
-            Enter the fingerprint from the BMC console, or leave it blank and compare it when you discover the device.
-          </p>
-          <Field label="Redfish username" name="redfish_username" maxLength={128} autoComplete="off"
-            spellCheck={false} disabled={clear} />
-          <Field label="Redfish password" name="redfish_password" type="password" maxLength={128}
-            autoComplete="new-password" disabled={clear} />
-          {source?.redfish_credential_set && (
+          {protocol === 'auto' && <p className="text-sm text-muted-foreground">
+            Auto tries Redfish over HTTPS first. If Redfish is absent, it uses the IPMI port and IPMI credentials.
+          </p>}
+          {protocol !== 'redfish' && (
+            <Field label="IPMI port" name="ipmi_port" defaultValue={options?.ipmi_port ?? 623}
+              type="number" min={1} max={65535} required />
+          )}
+          {protocol !== 'ipmi' && <>
+            <Field label="Certificate SHA-256 fingerprint" name="redfish_sha256"
+              defaultValue={options?.redfish_sha256 ?? ''} maxLength={95} spellCheck={false} mono />
+            <p className="text-sm text-muted-foreground">
+              Enter the fingerprint from the BMC console, or leave it blank and compare it when you discover the device.
+            </p>
+          </>}
+          {(protocol !== 'ipmi' || source?.redfish_credential_set) && <>
+            <Field label="Redfish username" name="redfish_username" maxLength={128} autoComplete="off"
+              spellCheck={false} disabled={clear} />
+            <Field label="Redfish password" name="redfish_password" type="password" maxLength={128}
+              autoComplete="new-password" disabled={clear} />
+          </>}
+          {(protocol !== 'redfish' || source?.ipmi_credential_set) && <>
+            <Field label="IPMI username" name="ipmi_username" maxLength={16} autoComplete="off"
+              spellCheck={false} disabled={clear} />
+            <Field label="IPMI password" name="ipmi_password" type="password" maxLength={20}
+              autoComplete="new-password" disabled={clear} />
+          </>}
+          {source?.credential_set && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="clear_credential" checked={clear}
                 onChange={(event) => setClear(event.target.checked)} />
-              Clear the stored Redfish credentials
+              Clear all stored BMC credentials
             </label>
+          )}
+          {source?.credential_set && (
+            <p className="text-sm text-muted-foreground">
+              Entering any credentials replaces the saved set. Re-enter each pair you want to keep.
+            </p>
           )}
         </>
       )}
@@ -215,7 +258,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
   }
 
   async function enable(source: ReaderSource, opener: HTMLButtonElement) {
-    if (source.identity !== null && (source.adapter !== 'bmc' || redfishPin(source))) {
+    if (!needsDiscovery(source)) {
       await finishEnable(source);
       return;
     }
@@ -260,19 +303,15 @@ export function ReaderSources({ observations, refresh, onChanged }: {
     } else if (dialog.action === 'delete') {
       void run(() => writeReader({ action: 'delete', source: dialog.source }, session.csrf_token));
     } else if (dialog.action === 'pin') {
-      const options = { protocol: 'redfish' as const, redfish_sha256: dialog.fingerprint };
+      const current = bmcOptions(dialog.source);
+      if (!current) return;
+      const options = { ...current, redfish_sha256: dialog.fingerprint };
       void run(() => writeReader({ action: 'edit', source: dialog.source, body: { options } }, session.csrf_token));
     } else {
       const adapter = dialog.action === 'edit' ? dialog.source.adapter : fields.get('adapter');
       if (!isAdapter(adapter)) return;
       const community = String(fields.get('community') ?? '');
-      const username = String(fields.get('redfish_username') ?? '');
-      const password = String(fields.get('redfish_password') ?? '');
       const clear = fields.has('clear_credential');
-      if (adapter === 'bmc' && !clear && Boolean(username) !== Boolean(password)) {
-        setError('Enter both the Redfish username and password.');
-        return;
-      }
       const settings: ReaderSettings = {
         host: String(fields.get('host')).trim(),
         port: Number(fields.get('port')),
@@ -284,9 +323,30 @@ export function ReaderSources({ observations, refresh, onChanged }: {
       if (adapter === 'nut') {
         settings.options = { ups_name: String(fields.get('ups_name')).trim() };
       } else if (adapter === 'bmc') {
-        settings.options = { protocol: 'redfish', redfish_sha256: String(fields.get('redfish_sha256')).trim() || null };
-        if (clear) settings.credential = null;
-        else if (username && password) settings.credential = { redfish: { username, password } };
+        const previous = dialog.action === 'edit' ? bmcOptions(dialog.source) : undefined;
+        const protocol = fields.get('protocol') as BmcProtocol;
+        settings.options = {
+          protocol,
+          ipmi_port: Number(fields.get('ipmi_port') ?? previous?.ipmi_port ?? 623),
+          redfish_sha256: protocol === 'ipmi'
+            ? previous?.redfish_sha256 ?? null : String(fields.get('redfish_sha256') ?? '').trim() || null,
+        };
+        if (clear) {
+          settings.credential = null;
+        } else {
+          const credential: Partial<Schema['BmcCredential']> = {};
+          for (const transport of ['redfish', 'ipmi'] as const) {
+            const username = String(fields.get(transport + '_username') ?? '');
+            const password = String(fields.get(transport + '_password') ?? '');
+            if (Boolean(username) !== Boolean(password)) {
+              setError('Enter both the ' + protocolNames[transport] + ' username and password.');
+              return;
+            }
+            if (username && password) credential[transport] = { username, password };
+          }
+          if (credential.redfish) settings.credential = { ...credential, redfish: credential.redfish };
+          else if (credential.ipmi) settings.credential = { ipmi: credential.ipmi };
+        }
       } else if (clear || community) {
         settings.credential = clear ? null : { community };
       }
@@ -345,7 +405,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
               const asset = assetById.get(source.asset_id);
               const observation = observationById.get(source.id);
               const snmp = source.adapter === 'snmp-sentry' || source.adapter === 'snmp-switch';
-              const bmc = source.adapter === 'bmc';
+              const options = bmcOptions(source);
               const discovery = discoveries[source.id];
               return (
                 <DataTable.Row key={source.id}>
@@ -353,6 +413,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                     <strong>{asset?.name ?? source.asset_id}</strong>
                     <div className="link-proof">
                       {readerTypes[source.adapter].title} · {target(source)}
+                      {options && <> · {protocolNames[options.protocol]}</>}
                       {'ups_name' in source.options && <> · {source.options.ups_name}</>}
                     </div>
                   </DataTable.Cell>
@@ -360,17 +421,20 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                     {source.enabled ? 'Enabled' : 'Disabled'}
                     {source.restore_inhibited && <div className="link-proof">Needs re-enable after restore</div>}
                     {snmp && <div className="link-proof">{source.credential_set ? 'Community set' : 'Community needed'}</div>}
-                    {bmc && (
+                    {options && (options.protocol !== 'ipmi' || source.redfish_credential_set) && (
                       <div className="link-proof">
-                        {source.redfish_credential_set ? 'Credentials set' : 'Credentials needed'}
-                        {' · '}{redfishPin(source) ? 'Certificate pin set' : 'Certificate unconfirmed'}
+                        {source.redfish_credential_set ? 'Redfish credentials set' : 'Redfish credentials needed'}
+                        {options.protocol !== 'ipmi' && <> · {options.redfish_sha256 ? 'Certificate pin set' : 'Certificate unconfirmed'}</>}
                       </div>
+                    )}
+                    {options && (options.protocol !== 'redfish' || source.ipmi_credential_set) && (
+                      <div className="link-proof">{source.ipmi_credential_set ? 'IPMI credentials set' : 'IPMI credentials needed'}</div>
                     )}
                   </DataTable.Cell>
                   <DataTable.Cell>{source.identity ?? 'Unconfirmed'}</DataTable.Cell>
                   <DataTable.Cell>
                     <ObservationQuality quality={observation?.quality ?? 'unknown'} />
-                    {(snmp || bmc) && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
+                    {(snmp || options) && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
                     {discovery && (
                       <div className="link-proof">
                         {discovery.created} added · {discovery.adopted} adopted · {discovery.missing} missing
@@ -384,7 +448,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                         onClick={(event) => open({ action: 'edit', opener: event.currentTarget, source })}>Edit</Button>
                       <Button size="sm" variant="outline" disabled={blocked || (!source.enabled && !!asset?.retired_at)}
                         onClick={(event) => toggleSource(event, source)}>
-                        {source.enabled ? 'Disable' : bmc && (!source.identity || !redfishPin(source)) ? 'Discover' : 'Enable'}
+                        {source.enabled ? 'Disable' : options && needsDiscovery(source) ? 'Discover' : 'Enable'}
                       </Button>
                       <Button size="sm" variant="outline" disabled={blocked}
                         onClick={(event) => open({ action: 'delete', opener: event.currentTarget, source })}>Delete</Button>
@@ -426,8 +490,9 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             {dialog.action === 'enable' && (
               <>
                 <p>
-                  Compare the identity reported by {target(dialog.source)} with
-                  {dialog.source.adapter === 'bmc' ? ' the system UUID at the BMC console.'
+                  Compare the identity reported by {target(dialog.source, dialog.provenance)} with
+                  {dialog.source.adapter === 'bmc' ? (dialog.provenance === 'IPMI 2.0'
+                    ? ' the managed system GUID in wire byte order.' : ' the system UUID at the BMC console.')
                     : dialog.source.adapter === 'snmp-switch' ? ' the bridge MAC address on the device.'
                       : ' the serial number on the device.'}
                 </p>
