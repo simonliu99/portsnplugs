@@ -24,7 +24,7 @@ test('follows an Ethernet port and both verified PSU feeds', async ({ page, fixt
   for (const [pdu, psu] of [['A', 'ps1'], ['B', 'ps2']]) {
     await page.getByRole('link', { name: 'Demo PDU ' + pdu + ' / o1' }).click();
     await expect(page.getByText('Unmapped').first()).toBeVisible();
-    await expect(page.getByText('Verified by fixture-author').first()).toBeVisible();
+    await expect(page.getByText(/Verified by fixture-author · synthetic-demo · Dec 5, 2026, 12:00:00 AM UTC/).first()).toBeVisible();
     await page.getByRole('link', { name: 'Dual-fed node / ' + psu }).click();
     await expect(page.getByRole('heading', { name: 'Dual-fed node', level: 1 })).toBeVisible();
   }
@@ -44,9 +44,9 @@ test('shows loss for each power source while retaining its verified outlet link'
   );
   await expect.poll(async () => {
     await page.getByRole('button', { name: 'Refresh' }).click();
-    return pdus[0].textContent();
-  }).toContain('fresh');
-  await expect(pdus[1]).toContainText('fresh');
+    return pdus[0].getByText('Fresh', { exact: true }).count();
+  }).toBe(1);
+  await expect(pdus[1].getByText('Fresh', { exact: true })).toBeVisible();
 
   const updated = control + '.next';
   await writeFile(updated, JSON.stringify({ seconds: 70, lost: ['source-pdu-a', 'source-pdu-b', 'source-ups'] }));
@@ -55,6 +55,7 @@ test('shows loss for each power source while retaining its verified outlet link'
     await page.getByRole('button', { name: 'Refresh' }).click();
     return pdus[1].textContent();
   }).toContain('Source read failed');
+  for (const pdu of pdus) await expect(pdu.getByText('Stale', { exact: true })).toBeVisible();
   await expect(pdus[0]).toContainText('Source read failed');
   await expect(page.getByRole('row').filter({ hasText: 'source-ups' })).toContainText('Source read failed');
   await expect(page.getByRole('row').filter({ hasText: 'source-switch' })).toContainText('Observation has expired');
@@ -63,6 +64,7 @@ test('shows loss for each power source while retaining its verified outlet link'
   await expect(page.getByRole('link', { name: 'Dual-fed node / ps1' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Dual-fed node / ps2' })).toBeVisible();
   await expect(page.getByText('Source read failed')).toHaveCount(3);
+  await expect(page.getByText('Stale', { exact: true })).toHaveCount(3);
   await expect(page.getByText('Energized', { exact: true })).toHaveCount(2);
 });
 

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { CircleAlert, CircleCheck, CircleHelp, Clock, ShieldX, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
 import { Notice } from '@/components/ui/notice';
@@ -14,6 +15,44 @@ const time = new Intl.DateTimeFormat('en-US', {
 
 export function timestamp(value?: string | null) {
   return value ? time.format(new Date(value)) : 'Unknown';
+}
+
+const qualityDisplay = {
+  fresh: { label: 'Fresh', icon: CircleCheck },
+  stale: { label: 'Stale', icon: Clock },
+  unknown: { label: 'Unknown', icon: CircleHelp },
+  uncertain: { label: 'Time uncertain', icon: CircleAlert },
+  mismatch: { label: 'Identity mismatch', icon: ShieldX },
+} satisfies Record<Schema['SourceState']['quality'], { label: string; icon: LucideIcon }>;
+
+export function ObservationQuality({ quality }: { quality: Schema['SourceState']['quality'] }) {
+  const { label, icon: Icon } = qualityDisplay[quality];
+  return (
+    <span className="inline-flex items-center gap-1 align-middle font-semibold text-foreground">
+      <Icon className="size-4 shrink-0" aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+const relativeTime = new Intl.RelativeTimeFormat('en-US', { numeric: 'always' });
+
+function observationAge(seconds: number) {
+  if (seconds < -60) return 'Future timestamp';
+  if (seconds < 60) return 'Just now';
+  if (seconds < 3600) return relativeTime.format(-Math.floor(seconds / 60), 'minute');
+  if (seconds < 86400) return relativeTime.format(-Math.floor(seconds / 3600), 'hour');
+  return relativeTime.format(-Math.floor(seconds / 86400), 'day');
+}
+
+export function ObservationTime({ value, now }: { value?: string | null; now: number }) {
+  const instant = value ? Date.parse(value) : NaN;
+  if (!value || !Number.isFinite(instant)) return <>Unknown</>;
+  return (
+    <time dateTime={value} className="whitespace-normal">
+      {observationAge((now - instant) / 1000)} · <span>{timestamp(value)}</span>
+    </time>
+  );
 }
 
 export function amount(reading: {
@@ -33,15 +72,19 @@ export function sequence<T>(reading: { value: T[] | null; reason?: string | null
 
 export function SourceDetails({ source }: { source: Schema['SourceState'] | null }) {
   if (!source) return <p className="source-meta">No observation binding</p>;
+  const now = Date.now();
   return (
     <div className="source-meta">
       <p>
-        <strong>{source.quality}</strong> · {source.mode.replaceAll('_', ' ')}
+        <ObservationQuality quality={source.quality} /> · {source.mode.replaceAll('_', ' ')}
         {source.provenance && <> · {source.provenance}</>}
         {source.identity === 'mismatch' && source.quality !== 'mismatch' && <> · <strong>Identity mismatch</strong></>}
       </p>
-      <p>Sample {timestamp(source.sample_at)} · Collected {timestamp(source.collected_at)}</p>
-      <p>Last attempt {timestamp(source.last_attempt_at)}</p>
+      <dl className="my-1 flex flex-wrap gap-x-4 gap-y-1">
+        <div><dt className="font-medium">Sample</dt><dd><ObservationTime value={source.sample_at} now={now} /></dd></div>
+        <div><dt className="font-medium">Collected</dt><dd><ObservationTime value={source.collected_at} now={now} /></dd></div>
+        <div><dt className="font-medium">Last attempt</dt><dd><ObservationTime value={source.last_attempt_at} now={now} /></dd></div>
+      </dl>
       {source.reason && <p>{source.reason}</p>}
     </div>
   );

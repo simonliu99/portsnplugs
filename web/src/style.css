@@ -8,10 +8,6 @@
   margin: 0.2rem 0;
 }
 
-.source-meta strong {
-  text-transform: capitalize;
-}
-
 .facts {
   display: flex;
   flex-wrap: wrap;
@@ -48,7 +44,7 @@
   margin: 0;
 }
 
-[id]:target {
+[id]:target:not(main) {
   outline: 2px solid currentColor;
   outline-offset: 0.2rem;
 }

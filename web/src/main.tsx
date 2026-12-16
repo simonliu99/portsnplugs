@@ -23,28 +23,30 @@ const editorNavigation = [
   { label: 'Settings', href: '/settings', icon: <SettingsIcon /> },
 ];
 
+const path = window.location.pathname;
+const node = path.startsWith('/nodes/') ? path.slice('/nodes/'.length) : null;
+const active = path === '/' ? '/networking' : node ? '/nodes' : path;
+const pages = new Map([
+  ['/networking', { title: 'Networking', element: <Networking /> }],
+  ['/power', { title: 'Power', element: <Power /> }],
+  ['/nodes', { title: 'Nodes', element: <Nodes /> }],
+  ['/sources', { title: 'Sources', element: <Sources /> }],
+  ['/audit', { title: 'Audit', element: <Audit /> }],
+  ['/settings', { title: 'Settings', element: <Settings /> }],
+]);
+const page = node ? { title: 'Node details', element: <NodeDetail id={node} /> } : pages.get(active);
+
 function App() {
   const { session } = useSession();
   const isEditor = session.role === 'editor';
-  const path = window.location.pathname;
-  const node = path.startsWith('/nodes/') ? path.slice('/nodes/'.length) : null;
-  const active = path === '/' ? '/networking' : node ? '/nodes' : path;
-  const page = node ? <NodeDetail id={node} /> : {
-    '/networking': <Networking />,
-    '/power': <Power />,
-    '/nodes': <Nodes />,
-    '/sources': <Sources />,
-    '/audit': <Audit />,
-    '/settings': <Settings />,
-  }[active];
 
   return (
     <AppShell items={navigation} moreItems={isEditor ? editorNavigation : undefined} active={active}>
       <AccountControls />
-      {page}
+      {page?.element}
     </AppShell>
   );
 }
 
 const root = document.getElementById('root');
-if (root) createRoot(root).render(<RequireSession><App /></RequireSession>);
+if (root) createRoot(root).render(<RequireSession title={page?.title}><App /></RequireSession>);

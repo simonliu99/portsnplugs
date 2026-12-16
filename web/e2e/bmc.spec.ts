@@ -1,6 +1,17 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import type { Schema } from '../src/api';
 import { signIn, test } from './fixtures';
+
+async function captureCollectionTime(panel: Locator) {
+  const time = panel.getByText('Collected', { exact: true }).locator('xpath=following-sibling::dd[1]').locator('time');
+  await expect(time).toHaveAttribute('datetime', /\S/);
+  const exact = time.locator('span');
+  await expect(exact).toBeVisible();
+  await expect(exact).toHaveText(/UTC$/);
+  const datetime = await time.getAttribute('datetime');
+  if (!datetime) throw new Error('The Collected time has no datetime');
+  return { time, exact, datetime, utc: await exact.innerText() };
+}
 
 test.describe('Redfish BMC commissioning', () => {
   test.use({ live: true, manualBmc: true });
@@ -68,7 +79,7 @@ test.describe('Redfish BMC commissioning', () => {
       await readOnly.reload();
       await expect(panel.getByText('on', { exact: true })).toBeVisible();
       await expect(panel.getByText('ok', { exact: true })).toBeVisible();
-      const collected = await panel.getByText(/Collected/).textContent();
+      const collected = await captureCollectionTime(panel);
       const response = await readOnly.request.get('/api/v1/nodes/' + assetId);
       expect(response.ok()).toBe(true);
       const payload = await response.text();
@@ -77,14 +88,15 @@ test.describe('Redfish BMC commissioning', () => {
       }
       await fixtureServer.pollBmcCase('bmc-mismatch');
       await fixtureServer.pollBmcCase('bmc-timeout');
-      for (const quality of ['stale', 'uncertain'] as const) {
-        if (quality === 'uncertain') await fixtureServer.pollBmcCase('bmc-uncertain');
+      for (const quality of ['Stale', 'Time uncertain']) {
+        if (quality === 'Time uncertain') await fixtureServer.pollBmcCase('bmc-uncertain');
         await readOnly.reload();
         await expect(panel.getByText(quality, { exact: true })).toBeVisible();
         await expect(panel.getByText('Identity mismatch', { exact: true })).toBeVisible();
         await expect(panel.getByText('on', { exact: true })).toBeVisible();
         await expect(panel.getByText('ok', { exact: true })).toBeVisible();
-        await expect(panel.getByText(/Collected/)).toHaveText(collected ?? 'missing collection time');
+        await expect(collected.time).toHaveAttribute('datetime', collected.datetime);
+        await expect(collected.exact).toHaveText(collected.utc);
       }
     } finally {
       await viewerContext.close();
@@ -100,13 +112,14 @@ test.describe('shared identity status', () => {
     await signIn(page, '/power', fixtureServer.accounts.viewer);
     const ups = page.getByRole('region').filter({ has: page.getByText('Charge', { exact: true }) });
     await expect(ups.getByText('96 %', { exact: true })).toBeVisible();
-    const collected = await ups.getByText(/Collected/).textContent();
+    const collected = await captureCollectionTime(ups);
     await fixtureServer.pollBmcCase('ups-mismatch');
     await fixtureServer.pollBmcCase('ups-timeout');
     await page.reload();
-    await expect(ups.getByText('stale', { exact: true })).toBeVisible();
+    await expect(ups.getByText('Stale', { exact: true })).toBeVisible();
     await expect(ups.getByText('Identity mismatch', { exact: true })).toBeVisible();
     await expect(ups.getByText('96 %', { exact: true })).toBeVisible();
-    await expect(ups.getByText(/Collected/)).toHaveText(collected ?? 'missing collection time');
+    await expect(collected.time).toHaveAttribute('datetime', collected.datetime);
+    await expect(collected.exact).toHaveText(collected.utc);
   });
 });

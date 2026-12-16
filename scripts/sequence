@@ -62,7 +62,7 @@ case "$focus" in
     readers-switch) steps=(checkout image readers-switch) ;;
     readers-redfish) steps=(checkout image readers-redfish) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
-    browser-navigation|browser-loss|browser-edit|browser-stale|browser-inventory-feedback|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc)
+    browser-navigation|browser-loss|browser-edit|browser-stale|browser-inventory-feedback|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc|browser-readability)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     container-start|container-setup|container-browser-http|container-browser-upgrade)
@@ -409,6 +409,8 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" readers.spec.ts ;;
                 browser-bmc)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" bmc.spec.ts ;;
+                browser-readability)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" readability.spec.ts ;;
                 browser-settings)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" settings.spec.ts ;;
                 browser-theme-image)

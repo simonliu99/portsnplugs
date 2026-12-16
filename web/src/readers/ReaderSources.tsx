@@ -8,6 +8,7 @@ import { Panel } from '@/components/ui/panel';
 import type { Schema } from '../api';
 import { useSession } from '../auth';
 import { InventoryError, readInventory, type InventoryAsset } from '../inventory/api';
+import { ObservationQuality } from '../pages/shared';
 import { discoverReader, ReaderError, readReaderSources, writeReader, type ReaderSettings, type ReaderSource } from './api';
 
 type Configuration = { sources: ReaderSource[]; assets: InventoryAsset[] };
@@ -368,7 +369,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                   </DataTable.Cell>
                   <DataTable.Cell>{source.identity ?? 'Unconfirmed'}</DataTable.Cell>
                   <DataTable.Cell>
-                    {observation?.quality ?? 'Unknown'}
+                    <ObservationQuality quality={observation?.quality ?? 'unknown'} />
                     {(snmp || bmc) && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
                     {discovery && (
                       <div className="link-proof">
