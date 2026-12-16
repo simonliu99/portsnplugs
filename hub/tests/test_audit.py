@@ -425,6 +425,7 @@ def test_audit_keeps_unprojectable_rows_in_order(tmp_path: Path, failure: str) -
         last = client.get(AUDIT, params={**filters, "limit": 2, "cursor": broken})
         assert last.status_code == 200, last.text
         assert last.json()["next_cursor"] is None
+        assert [event["id"] for event in last.json()["events"]] == [older]
         [created] = last.json()["events"]
         assert created["id"] == older and created["action"] == "asset.create"
         assert created["before"] is None and created["after"] == before
