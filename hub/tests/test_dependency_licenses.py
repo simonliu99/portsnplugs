@@ -78,7 +78,7 @@ def test_installed_scope_and_unreviewed_native_path(tmp_path: Path) -> None:
     site = tmp_path / "site"
     install(site, "pkg", "1")
     install(site, "pip", "1")
-    policy = {"python": {}, "native": {PLATFORM: {}}}
+    policy: dict[str, Any] = {"python": {}, "native": {PLATFORM: {}}}
 
     assert [entry.row.name for entry in wheel_entries(tmp_path, site, PLATFORM, policy)] == ["pkg"]
 
