@@ -2,7 +2,7 @@
 
 Ports and Plugs supports packaged fixture transports and transport-free live sites, with named accounts on a local volume. The locked toolchains require Python 3.13, Node 22 or later, and npm. The maintainer sequence also requires Docker with Compose 2.24.4 or later and installs the locked Chromium and Firefox browser builds.
 
-Use `scripts/check` for the same locked installs, lint, type checks, generated API comparison, and hub tests as the maintainer sequence. The portable pull request workflow invokes that runner. See the [contributor guide](../CONTRIBUTING.md) for source prerequisites and when to run the maintainer sequence on contributions.
+Use `scripts/check` for the same locked installs, lint, type checks, generated API comparison, Bash statement check, and hub tests as the maintainer sequence. The portable pull request workflow invokes that runner. See the [contributor guide](../CONTRIBUTING.md) for source prerequisites and when to run the maintainer sequence on contributions.
 
 Run the worker sequence and merge gate as Switchboard local jobs using the project block in AGENTS.md. Use a single token for the job purpose, such as `issue-2-worker-sequence`. The run verifies there are no gitlinks in the clean pushed checkout or the recorded clean merge checkout before building. Give each job a fresh absolute path with the sequence's optional `--run` argument, or use the worker's artifact directory. Reserve the checkout until its run has finished.
 
@@ -12,6 +12,7 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 
 - Check source dependencies, web lint and types, and the generated API with `source-check`, `web-checks`, and `api-contract`.
 - Use `portable-checks` to run all the portable source phases through the sequence, with the checkout check and locked installs.
+- Use `bash-statements` to check Bash source with the pinned parser and its fixture controls. The check discovers regular Git files with an absolute Bash shebang, `/usr/bin/env bash`, or `/usr/bin/env -S bash`, including nonignored untracked files in a working-tree run. Handle each `[[ ]]` or `(( ))` status explicitly in a condition, an AND or OR list that consumes it, or as the direct final statement of a function. The check excludes POSIX shell files, symlinks, gitlinks, comments, heredoc bodies, quoted scripts and runtime-generated code. POSIX `test` and `[ ]`, arithmetic expansions, and arithmetic `for` headers are outside its rule. It requires curl and HTTPS access to GitHub release assets.
 - Claim the Docker resource for `container-setup-firefox`, which installs the locked Firefox build and verifies first-account setup, sign-in, and session restoration after reloading the packaged HTTPS site.
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.
 - Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its steps against a synthetic registry, attestation store and verifier, from staging by digest through attestation, verification and promotion. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision and source labels. Every sequence selection that builds the image checks those labels.

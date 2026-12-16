@@ -1,11 +1,12 @@
 #!/bin/bash
 # Definitions shared by the portable runner and the maintainer sequence.
-portable_phases=(hub-lint hub-types web-lint web-types api-types hub-tests)
+portable_phases=(hub-lint hub-types web-lint web-types api-types bash-statements hub-tests)
 
 run_portable_phase() {
     local phase=$1 execute=$2 run=$3
     local python="$run/venv/bin/python"
-    local hub_sources=(hub scripts/check_dependency_advisories.py scripts/image-inputs deploy/debian/install.py)
+    local hub_sources=(hub scripts/check_dependency_advisories.py scripts/image-inputs deploy/debian/install.py
+        scripts/check_bash_statements.py deploy/tests/bash_statements.py)
     shift 3
     case "$phase" in
         python-env) "$execute" "$phase" 45 python3.13 -m venv "$run/venv" ;;
@@ -24,6 +25,7 @@ run_portable_phase() {
                 web/node_modules/.bin/openapi-typescript "$2/schema.json" --output "$2/api.generated.ts"
                 diff -u web/src/api.generated.ts "$2/api.generated.ts"
             ' api-types "$python" "$run" ;;
+        bash-statements) "$execute" "$phase" 150 "$python" -m deploy.tests.bash_statements --run "$run/bash-statements" ;;
         hub-tests)
             local verbosity=${1:--q}
             if (( $# > 0 )); then shift; fi

@@ -502,7 +502,9 @@ anchor = "      <AccountControls />"
 assert source.count(anchor) == 1, "Expected one application marker insertion point"
 path.write_text(source.replace(anchor, anchor + "\n      <p>Browser upgrade B</p>"))
 PY
-        diff -u web/src/main.tsx "$build/src/main.tsx" > "$artifact/marker.diff" || [[ $? == 1 ]]
+        diff_status=0
+        diff -u web/src/main.tsx "$build/src/main.tsx" > "$artifact/marker.diff" || diff_status=$?
+        if (( diff_status != 0 && diff_status != 1 )); then exit "$diff_status"; fi
         npm --prefix "$build" run build
     )
     start_hub
