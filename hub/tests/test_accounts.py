@@ -1,4 +1,5 @@
 import json
+import logging
 import select
 import sqlite3
 import subprocess
@@ -880,7 +881,7 @@ def test_password_change_keeps_this_browser_known(site: Site, monkeypatch: pytes
         assert new_device is not None
         cookies = changed.headers.get_list("set-cookie")
         device_header, = [header for header in cookies if header.startswith(DEVICE_COOKIE + "=")]
-        assert device_header.partition(";")[2].split("; ")[1:] == [
+        assert device_header.split("; ")[1:] == [
             "HttpOnly", "Max-Age=7776000", "Path=/", "SameSite=strict", "Secure",
         ]
 
@@ -890,7 +891,10 @@ def absent(channel: str, content: bytes, secrets: tuple[str, ...]) -> None:
         pytest.fail(f"An account secret was present in {channel}", pytrace=False)
 
 
-def test_account_secrets_confined_to_auth_and_reset_delivery(site: Site, caplog: pytest.LogCaptureFixture) -> None:
+def test_account_secrets_confined_to_auth_and_reset_delivery(
+    site: Site, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str],
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="hub")
     editor, viewer = provision(site.db, "editor"), provision(site.db)
     secure = login(site.client, editor)
     token = site.client.cookies[SESSION_COOKIE]
@@ -916,12 +920,14 @@ def test_account_secrets_confined_to_auth_and_reset_delivery(site: Site, caplog:
     export = site.db.parent / "account-canary-export.json"
     exported = cli(site.db, "export", "--for-web", "--file", str(export), "--operator", HOST)
     assert exported.returncode == 0, exported.stderr
+    stdout, stderr = capsys.readouterr()
     secrets = (PASSWORD, viewer.password, delivered, target["credential_hash"], account_row(site.db, viewer)["credential_hash"],
                token, store.token_digest(token), secure["X-CSRF-Token"], device)
     for name, content in (
         ("create response", initial.content), ("validation error", rejected.content), ("account list", later.content),
         ("handler error", bad_target.content), ("audit API", evidence.content), ("inventory export", export.read_bytes()),
         ("audit rows", repr(snapshot(site.db)[3]).encode()), ("application log", caplog.text.encode()),
+        ("application stdout", stdout.encode()), ("application stderr", stderr.encode()),
     ):
         absent(name, content, secrets)
 
