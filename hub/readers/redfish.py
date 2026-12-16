@@ -7,7 +7,7 @@ import re
 import socket
 import ssl
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
 from hmac import compare_digest
@@ -33,7 +33,6 @@ _AUTH_PART = re.compile(rb'(?:[^",]|"(?:[^"\\]|\\.)*")+')
 _BASIC = re.compile(rb"\s*basic(?:[ \t]+realm[ \t]*=|\s*$)", re.IGNORECASE)
 _HEADER_LIMIT = 16 * 1024
 _BODY_LIMIT = 256 * 1024
-_CLOSE_SECONDS = 0.2
 _POWER: dict[str, BmcPower] = {
     "On": "on", "Off": "off", "PoweringOn": "powering_on", "PoweringOff": "powering_off",
     "Paused": "paused", "Sleeping": "sleeping", "Hibernating": "hibernating",
@@ -85,7 +84,7 @@ async def _tls(target: Target, pin: str | None) -> AsyncIterator[_Connection]:
     try:
         reader, writer = await asyncio.open_connection(
             str(address), target.port, family=family, flags=socket.AI_NUMERICHOST,
-            ssl=context, server_hostname="", ssl_shutdown_timeout=_CLOSE_SECONDS, limit=_HEADER_LIMIT,
+            ssl=context, server_hostname="", limit=_HEADER_LIMIT,
         )
     except ssl.SSLError:
         raise ReaderFailure("invalid_reply") from None
@@ -93,23 +92,11 @@ async def _tls(target: Target, pin: str | None) -> AsyncIterator[_Connection]:
         tls = writer.get_extra_info("ssl_object")
         certificate = tls.getpeercert(binary_form=True) if tls is not None else None
         fingerprint = sha256(certificate).hexdigest() if certificate else None
-    except BaseException:
-        writer.transport.abort()
-        raise
-    if fingerprint is None or (pin is not None and not compare_digest(fingerprint, pin)):
-        # A rejected peer gets no graceful close: its stall must not outlast the read's deadline.
-        writer.transport.abort()
-        raise ReaderFailure("certificate_mismatch")
-    try:
+        if fingerprint is None or (pin is not None and not compare_digest(fingerprint, pin)):
+            raise ReaderFailure("certificate_mismatch")
         yield _Connection(reader, writer, fingerprint, pin_verified=pin is not None)
     finally:
-        writer.close()
-        try:
-            with suppress(OSError, TimeoutError):
-                async with asyncio.timeout(_CLOSE_SECONDS):
-                    await writer.wait_closed()
-        finally:
-            writer.transport.abort()
+        writer.transport.abort()
 
 
 async def preview(target: Target) -> Found:

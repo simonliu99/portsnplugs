@@ -348,7 +348,7 @@ for phase in "${steps[@]}"; do
                                      hub/tests/test_bmc_reader.py::test_redfish_identity_mismatch_retains_marked_sample
                                      hub/tests/test_bmc_reader.py::test_redfish_late_reply_keeps_the_prior_sample
                                      hub/tests/test_bmc_reader.py::test_redfish_certificate_mismatch_retains_marked_sample
-                                     hub/tests/test_bmc_reader.py::test_redfish_rejected_leaf_close_keeps_the_mismatch
+                                     hub/tests/test_bmc_reader.py::test_redfish_outcome_never_waits_for_close
                                      hub/tests/test_bmc_reader.py::test_redfish_certificate_mismatch_survives_clock_rollback
                                      hub/tests/test_refresh.py::test_ups_identity_mismatch_during_clock_rollback) ;;
                 bmc-node) tests=(hub/tests/test_bmc_reader.py::test_bmc_node_projection) ;;

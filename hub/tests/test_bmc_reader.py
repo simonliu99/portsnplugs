@@ -286,14 +286,19 @@ def test_redfish_certificate_mismatch_retains_marked_sample(
             assert current["observation"]["collected_at"] == original["observation"]["collected_at"]
 
 
-def test_redfish_rejected_leaf_close_keeps_the_mismatch(
+@pytest.mark.parametrize("failure", [
+    pytest.param("certificate_mismatch", id="wrong-leaf"),
+    pytest.param("identity_mismatch", id="other-uuid"),
+    pytest.param(None, id="same-system"),
+])
+def test_redfish_outcome_never_waits_for_close(
     readers: ReaderCase, peer_at: Callable[..., Peer], leaves: tuple[Certificate, Certificate],
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, failure: str | None,
 ) -> None:
     closes: list[str] = []
 
     async def stalled(_writer: asyncio.StreamWriter) -> None:
-        closes.append("stalled")
+        closes.append("wait_closed")
         await asyncio.get_running_loop().create_future()
 
     peer = peer_at()
@@ -303,23 +308,36 @@ def test_redfish_rejected_leaf_close_keeps_the_mismatch(
         enable(client, security, source["id"], 1, IDENTITY)
         poll(readers)
         original = node(client, source)["bmc"]
-        peer.leaf = leaves[1]
-        # The rejected peer never completes its close; only the read's deadline would end the wait.
-        monkeypatch.setattr(redfish, "_CLOSE_SECONDS", 3600)
+        assert (original["observation"]["quality"], original["observation"]["identity"]) == ("fresh", "verified")
+        assert (original["power"]["value"], original["health"]["value"]) == ("on", "ok")
+        assert original["observation"]["collected_at"] is not None
+        if failure == "certificate_mismatch":
+            peer.leaf = leaves[1]
+        elif failure == "identity_mismatch":
+            peer.uuid = OTHER_UUID
+        peer.power = "Off"
+        peer.health = "Warning"
         monkeypatch.setattr(asyncio.StreamWriter, "wait_closed", stalled)
         readers.clock.advance(60)
         poll(readers)
-        mismatched = node(client, source)["bmc"]
+        current = node(client, source)["bmc"]
         stored = observation(readers.database, source["id"])
-        assert mismatched["observation"]["failure"] == "certificate_mismatch", closes
-        assert stored is not None and stored["identity_mismatch"] == 1
-        assert mismatched["observation"]["identity"] == "mismatch"
-        assert mismatched["power"] == original["power"]
-        assert mismatched["health"] == original["health"]
-        assert mismatched["observation"]["collected_at"] == original["observation"]["collected_at"]
-        assert client.post(f"{READERS}/{source['id']}/disable", headers=security).status_code == 200
-        response = client.post(f"{READERS}/{source['id']}/discover", headers=security)
-        assert (response.status_code, response.json()["detail"]) == (409, "certificate_mismatch"), closes
+        assert current["observation"]["failure"] == failure, closes
+        assert stored is not None and stored["identity_mismatch"] == (failure is not None), closes
+        if failure is None:
+            assert current["observation"]["identity"] == "verified", closes
+            assert (current["power"]["value"], current["health"]["value"]) == ("off", "warning"), closes
+            assert current["observation"]["collected_at"] > original["observation"]["collected_at"], closes
+        else:
+            assert current["observation"]["identity"] == "mismatch", closes
+            assert current["power"] == original["power"], closes
+            assert current["health"] == original["health"], closes
+            assert current["observation"]["collected_at"] == original["observation"]["collected_at"], closes
+        if failure == "certificate_mismatch":
+            assert client.post(f"{READERS}/{source['id']}/disable", headers=security).status_code == 200, closes
+            response = client.post(f"{READERS}/{source['id']}/discover", headers=security)
+            assert (response.status_code, response.json()["detail"]) == (409, "certificate_mismatch"), closes
+        assert closes == []
 
 
 def test_redfish_certificate_mismatch_survives_clock_rollback(
