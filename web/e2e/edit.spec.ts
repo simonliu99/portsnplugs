@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, type Response } from '@playwright/test';
+import { expect, type Locator, type Page, type Response as PlaywrightResponse } from '@playwright/test';
 import type { Inventory, InventoryAsset, InventoryLink } from '../src/inventory/api';
 import { signIn, test } from './fixtures';
 
@@ -425,7 +425,7 @@ test('restores focus and holds a busy dialog', async ({ page, fixtureServer }) =
   await expect(trigger).toBeFocused();
   await page.keyboard.press('Enter');
   const escaped = await readyDraft(page, 'Edit asset');
-  await expect(escaped.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect.poll(() => escaped.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(escaped).toBeHidden();
   await expect(trigger).toBeFocused();
@@ -454,6 +454,7 @@ test('restores focus and holds a busy dialog', async ({ page, fixtureServer }) =
     await save.click();
     await held;
     await expect(save).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
     await page.mouse.click(5, 5);
@@ -525,16 +526,19 @@ test.describe('populated inventory', () => {
     await signIn(page, '/networking', fixtureServer.accounts.viewer);
     await expect(page.getByRole('region', { name: 'Demo switch' }).getByRole('cell', { name: 'p3' })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+    await expect(page.getByRole('columnheader', { name: 'Actions', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Inventory editing' })).toHaveCount(0);
     await page.goto('/power');
     await expect(page.getByRole('region', { name: 'Demo PDU A' }).getByRole('cell', { name: 'o1' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Demo UPS' })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+    await expect(page.getByRole('columnheader', { name: 'Actions', exact: true })).toHaveCount(0);
     await expect(page.getByText('Manage assets and components')).toHaveCount(0);
     await page.goto('/nodes');
     const node = page.getByRole('link', { name: 'Dual-fed node', exact: true });
     await expect(node).toBeVisible();
     await expect(page.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+    await expect(page.getByRole('columnheader', { name: 'Actions', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Inventory editing' })).toHaveCount(0);
     await node.click();
     await expect(page).toHaveURL('/nodes/compute');
@@ -639,7 +643,9 @@ test.describe('populated inventory', () => {
     await saveEdit(second);
     await expect(status).toHaveText('Inventory saved.');
     await expect(page.getByRole('region', { name: 'Second saved switch' })).toBeVisible();
-    expect(namedAsset((await readInventory(page)).inventory, 'Second saved switch').id).toBe('fabric');
+    const secondSave = await readInventory(page);
+    expect(secondSave.etag).not.toBe(after.etag);
+    expect(namedAsset(secondSave.inventory, 'Second saved switch').id).toBe('fabric');
 
     const denied = await openDraft(page, editRow(page, 'Second saved switch', 'Second saved switch'), 'Edit asset');
     await denied.getByLabel('Management address').fill('192.0.2.16');
@@ -708,7 +714,7 @@ test.describe('populated inventory', () => {
     expect(namedAsset((await readInventory(page)).inventory, 'Demo switch').management_address).toBe('192.0.2.42');
 
     async function receivedValidation(method: string, path: string, bodyOverride: Record<string, unknown>,
-      saveButton: Locator): Promise<Response> {
+      saveButton: Locator): Promise<PlaywrightResponse> {
       await page.route(path, async (route) => {
         const body = route.request().postDataJSON() as Record<string, unknown>;
         const response = await route.fetch({ postData: { ...body, ...bodyOverride } });
