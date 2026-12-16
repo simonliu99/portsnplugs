@@ -4,6 +4,7 @@ from pathlib import Path
 from hub.db import initialize
 from hub.demo import fixture_open
 from hub.inventory.seed import import_seed
+from hub.readers.claims import SourceClaims
 from hub.readers.fixture import demo_seed
 from hub.readers.refresh import Refresh
 from hub.tests.support import CAPTURED, TestClock, fixture_client, login, provision, seeded
@@ -12,7 +13,7 @@ from hub.tests.support import CAPTURED, TestClock, fixture_client, login, provis
 def test_read_round_trip(tmp_path: Path) -> None:
     database = seeded(tmp_path)
     clock = TestClock()
-    refresh = Refresh(database, fixture_open(database, "dual"), clock=clock)
+    refresh = Refresh(database, fixture_open(database, "dual"), claims=SourceClaims(), clock=clock)
 
     async def populate() -> None:
         refresh.tick()

@@ -327,7 +327,8 @@ for phase in "${steps[@]}"; do
                            "$nut_tests::test_reader_error_is_contained" "$nut_tests::test_dispatch_snapshot_cannot_cross_a_change"
                            "$nut_tests::test_new_generation_keeps_its_own_deadline"
                            hub/tests/test_sentry_reader.py::test_dispatch_snapshot_cannot_cross_a_change
-                           hub/tests/test_reader_discovery.py::test_late_reply_cannot_cross_component_retirement) ;;
+                           hub/tests/test_reader_discovery.py::test_late_reply_cannot_cross_component_retirement
+                           hub/tests/test_reader_slot.py) ;;
                 reader-identity)
                     tests=("$nut_tests::test_wrong_identity_is_refused" "$nut_tests::test_first_enable_binds_the_confirmed_identity"
                            "$nut_tests::test_identity_field_is_chosen_by_presence") ;;
