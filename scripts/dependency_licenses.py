@@ -274,7 +274,7 @@ def wheel_entries(
             if not matches:
                 raise CheckError(f"{identity}: missing License-File {declared}")
             attribution.update(matches)
-        notices = [Notice(str(path), path.locate().read_bytes()) for path in attribution]
+        notices = [Notice(str(path), Path(path.locate()).read_bytes()) for path in attribution]
         rule = policy["python"].get(key, {})
         notices.extend(supplemental(root, rule.get("notices", []), identity))
         upstream = dist.metadata.get("License-Expression")
@@ -285,7 +285,7 @@ def wheel_entries(
         entries.append(make_entry("PyPI", name, version, platform, upstream, wheel, notices, rule))
 
         compiled = {
-            str(path): sha256(path.locate().read_bytes()) for path in paths
+            str(path): sha256(Path(path.locate()).read_bytes()) for path in paths
             if EXTENSION.search(path.name) or any(part.endswith(".libs") for part in path.parts[:-1])
         }
         if not compiled:
