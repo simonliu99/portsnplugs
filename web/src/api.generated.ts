@@ -2277,3 +2277,4 @@ export interface operations {
         };
     };
 }
+// Deliberate stale API type evidence.
