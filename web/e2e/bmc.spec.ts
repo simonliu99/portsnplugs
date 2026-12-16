@@ -49,6 +49,11 @@ test.describe('Redfish BMC commissioning', () => {
     await edit.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(edit).toBeHidden();
     await expect(state).toHaveText(/^Disabled\s*Redfish credentials set · Certificate pin set$/);
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(edit.getByText(
+      'Entering any credentials replaces the saved set. Re-enter each pair you want to keep.',
+    )).toBeVisible();
+    await edit.getByRole('button', { name: 'Cancel' }).click();
     await row.getByRole('button', { name: 'Discover' }).click();
     const identity = page.getByRole('dialog', { name: 'Confirm device identity' });
     const qualifiedId = await identity.getByLabel('Device identity').inputValue();

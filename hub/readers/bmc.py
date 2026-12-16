@@ -2,9 +2,10 @@
 
 import asyncio
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, StringConstraints, field_validator, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from hub.inventory.write import EditInput
 from hub.readers import ipmi, redfish
@@ -29,9 +30,22 @@ class BmcOptions(EditInput):
         return value
 
 
+def _credential_schema(schema: dict[str, Any]) -> None:
+    properties = schema.pop("properties")
+    schema.pop("additionalProperties")
+    for pair in properties.values():
+        pair.pop("default", None)
+    schema["anyOf"] = [
+        {"required": [protocol], "properties": properties, "additionalProperties": False}
+        for protocol in properties
+    ]
+
+
 class BmcCredential(EditInput):
-    redfish: RedfishCredential | None = Field(None, repr=False)
-    ipmi: IpmiCredential | None = Field(None, repr=False)
+    model_config = ConfigDict(json_schema_extra=_credential_schema)
+
+    redfish: RedfishCredential | SkipJsonSchema[None] = Field(None, repr=False)
+    ipmi: IpmiCredential | SkipJsonSchema[None] = Field(None, repr=False)
 
     @model_validator(mode="after")
     def configured_pairs(self) -> "BmcCredential":
