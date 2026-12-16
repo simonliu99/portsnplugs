@@ -1,0 +1,81 @@
+name: Dependency advisories
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/dependency-advisories.yml
+      - scripts/check_dependency_advisories.py
+      - scripts/dependency-advisories.toml
+      - hub/requirements.lock
+      - hub/requirements-dev.lock
+      - web/package-lock.json
+      - hub/tests/test_dependency_advisories.py
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            machine: aarch64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Scan locked dependencies
+        shell: bash
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run="$RUNNER_TEMP/dependency-advisories"
+          evidence="$RUNNER_TEMP/dependency-advisories.txt"
+          system=$(uname -s)
+          machine=$(uname -m)
+          {
+            printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')"
+            printf 'pull request head %s\n' "${PR_HEAD:-unavailable}"
+            printf 'system=%s machine=%s expected_machine=%s\n' "$system" "$machine" "$EXPECTED_MACHINE"
+          } | tee "$evidence"
+          if [[ "$system" != Linux || "$machine" != "$EXPECTED_MACHINE" ]]; then
+            printf 'expected Linux %s, got %s %s\n' "$EXPECTED_MACHINE" "$system" "$machine" | tee -a "$evidence" >&2
+            exit 2
+          fi
+          status=0
+          timeout 220s python3.13 scripts/check_dependency_advisories.py --run "$run" 2>&1 | tee -a "$evidence" || status=$?
+          if [[ -f "$run/osv-scanner" ]]; then
+            digest=$(sha256sum "$run/osv-scanner")
+            printf 'scanner_sha256=%s\n' "${digest%% *}" | tee -a "$evidence"
+          fi
+          printf 'scan exit=%s\n' "$status" | tee -a "$evidence"
+          if (( status != 0 )); then exit "$status"; fi
+          for file in report.json scanner.stderr scanner.exit; do
+            if [[ ! -f "$run/$file" ]]; then
+              printf 'missing scan artifact %s\n' "$file" >&2
+              exit 1
+            fi
+          done
+      - name: Retain advisory evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-advisories-${{ matrix.machine }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/dependency-advisories.txt
+            ${{ runner.temp }}/dependency-advisories/report.json
+            ${{ runner.temp }}/dependency-advisories/scanner.stderr
+            ${{ runner.temp }}/dependency-advisories/scanner.exit

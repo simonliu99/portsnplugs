@@ -1,0 +1,54 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+if (( $# != 0 )); then
+    echo 'Usage: scripts/check' >&2
+    exit 2
+fi
+source scripts/check-steps.sh
+
+clean=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
+revision=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
+if [[ -z "$clean" ]]; then
+    printf 'revision %s tree %s\n' "$revision" "$tree"
+else
+    printf 'working-tree run from base revision %s tree %s\n' "$revision" "$tree"
+fi
+run=$(mktemp -d "${TMPDIR:-/tmp}/portsnplugs-check.XXXXXX")
+
+cleanup() {
+    local status=$?
+    trap - EXIT
+    rm -rf -- "$run" || { if (( status == 0 )); then status=1; fi; }
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+step() {
+    local name=$1 bound=$2 status=0 last= log="$run/$1.log"
+    shift 2
+    perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$bound" "$@" > "$log" 2>&1 || status=$?
+    cat "$log"
+    last=$(tail -n 1 "$log")
+    printf '%s exit=%s last=%s\n' "$name" "$status" "$last"
+    return "$status"
+}
+
+for phase in python-env python-deps web-deps; do
+    run_portable_phase "$phase" step "$run"
+done
+
+failures=0
+for phase in "${portable_phases[@]}"; do
+    run_portable_phase "$phase" step "$run" || failures=1
+done
+if (( failures != 0 )); then
+    echo 'Portable checks failed'
+    exit 1
+fi
+echo 'Portable checks passed'

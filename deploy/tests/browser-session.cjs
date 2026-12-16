@@ -4,7 +4,7 @@ const { createRequire } = require("node:module");
 const { join } = require("node:path");
 
 const webRequire = createRequire(join(__dirname, "../../web/package.json"));
-const { chromium } = webRequire("playwright");
+const { chromium, firefox } = webRequire("playwright");
 
 async function request(page, path, { method = "GET", headers = {}, body } = {}) {
     return page.evaluate(async ({ path, method, headers, body }) => {
@@ -70,11 +70,11 @@ async function login(page, origin, { username, password }, role) {
     return csrf;
 }
 
-async function withBrowser(artifact, check, args = []) {
+async function withBrowser(artifact, check, args = [], engine = chromium) {
     const browserHome = join(artifact, "browser-home");
     mkdirSync(browserHome, { mode: 0o700 });
-    const browser = await chromium.launch({
-        args,
+    const browser = await engine.launch({
+        ...(engine === chromium ? { args } : {}),
         timeout: 20_000,
         env: { ...process.env, HOME: browserHome, TMPDIR: browserHome },
     });
@@ -85,4 +85,4 @@ async function withBrowser(artifact, check, args = []) {
     }
 }
 
-module.exports = { request, newPage, open, login, withBrowser };
+module.exports = { request, newPage, open, login, withBrowser, firefox };

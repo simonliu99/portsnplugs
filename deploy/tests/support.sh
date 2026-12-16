@@ -1,3 +1,4 @@
+#!/bin/bash
 # Sourced by the staged-image checks. Each check owns one Compose project.
 configure_test() {
     local profile=$1

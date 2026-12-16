@@ -18,18 +18,21 @@ if [[ -z "$run" && -n "${RUN_QUEUE_OUT:-}" ]]; then run="$RUN_QUEUE_OUT/sequence
 "$rq" inside >/dev/null
 clean=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
 [[ -z "$clean" ]] || { printf 'Sequence checkout is dirty\n%s\n' "$clean" >&2; exit 2; }
+source scripts/check-steps.sh
 mkdir "$run"
 summary="$run/summary.txt"
 printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" | tee "$summary"
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
+    portable-checks) steps=(checkout python-env python-deps web-deps "${portable_phases[@]}") ;;
     dependency-advisories) steps=(checkout dependency-advisories) ;;
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
+    bash-statements) steps=(checkout python-env bash-statements) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
     runtime-policy) steps=(checkout runtime-policy) ;;
     image-metadata) steps=(checkout image) ;;
@@ -63,6 +66,7 @@ case "$focus" in
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     container-start|container-setup|container-browser-http|container-browser-upgrade)
         steps=(checkout web-deps image browser-install container) ;;
+    container-setup-firefox) steps=(checkout web-deps image firefox-install container-setup-firefox) ;;
     deploy) steps=(checkout web-deps image browser-install deploy) ;;
     container-tls|container-address|container-mode|container-readiness) steps=(checkout image container) ;;
     profile-demo) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
@@ -175,11 +179,9 @@ for phase in "${steps[@]}"; do
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
         dependency-advisories)
             check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ;;
-        python-env) step "$phase" 45 python3.13 -m venv "$run/venv" ;;
-        python-deps) step "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
+        python-env|python-deps|web-deps) run_portable_phase "$phase" step "$run" ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
         runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
-        web-deps) step "$phase" 180 npm --prefix web ci --no-audit --no-fund ;;
         image)
             revision=$(git rev-parse HEAD)
             step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
@@ -193,22 +195,9 @@ for phase in "${steps[@]}"; do
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;
         web-build) step "$phase" 120 npm --prefix web run build -- --outDir "$run/static" ;;
-        hub-lint)
-            check "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml hub scripts/check_dependency_advisories.py \
-                scripts/image-inputs deploy/debian/install.py ;;
-        hub-types)
-            check "$phase" 90 "$python" -m mypy --config-file hub/pyproject.toml --explicit-package-bases hub \
-                scripts/check_dependency_advisories.py scripts/image-inputs deploy/debian/install.py ;;
-        web-lint) check "$phase" 60 npm --prefix web run lint ;;
-        web-types) check "$phase" 60 npm --prefix web run typecheck ;;
-        api-types)
-            check "$phase" 90 bash -eo pipefail -c '
-                "$1" -m hub.openapi > "$2/schema.json"
-                web/node_modules/.bin/openapi-typescript "$2/schema.json" --output "$2/api.generated.ts"
-                diff -u web/src/api.generated.ts "$2/api.generated.ts"
-            ' api-types "$python" "$run" ;;
+        hub-lint|hub-types|web-lint|web-types|api-types|bash-statements) run_portable_phase "$phase" check "$run" ;;
         hub-tests)
-            tests=(hub/tests)
+            tests=()
             verbosity=-q
             live_tests=hub/tests/test_live_readers.py
             nut_tests=hub/tests/test_nut_reader.py
@@ -389,8 +378,9 @@ for phase in "${steps[@]}"; do
             esac
             # List each parameter for the focused setup and site cases.
             if [[ "$focus" == setup-* || "$focus" == site-* ]]; then verbosity=-v; fi
-            check "$phase" 420 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "${tests[@]}" ;;
+            run_portable_phase "$phase" check "$run" "$verbosity" ${tests[@]+"${tests[@]}"} ;;
         browser-install) step "$phase" 300 web/node_modules/.bin/playwright install chromium --only-shell ;;
+        firefox-install) step "$phase" 300 web/node_modules/.bin/playwright install firefox ;;
         browser)
             mkdir "$run/browser"
             case "$focus" in
@@ -440,6 +430,7 @@ for phase in "${steps[@]}"; do
             else
                 check "$phase" 600 deploy/tests/container.sh "$image" "$run" "$project"
             fi ;;
+        container-setup-firefox) check "$phase" 300 deploy/tests/container.sh "$image" "$run" "$project" setup-firefox ;;
         authenticated-profiles)
             case "$focus" in
                 profile-demo)
