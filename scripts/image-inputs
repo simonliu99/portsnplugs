@@ -26,7 +26,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = Path("deploy/Dockerfile")
-WORKFLOW = Path(".github/workflows/image.yml")
+WORKFLOW = Path(".github/workflows/release-image.yml")
 INPUTS = Path("deploy/image-inputs.json")
 PACKAGES = Path("deploy/debian/packages")
 SOURCES = Path("deploy/debian/snapshot.sources")
