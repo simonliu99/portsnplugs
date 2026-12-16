@@ -17,7 +17,7 @@ if [[ -z "$case_name" ]]; then
 fi
 [[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
    "$case_name" == setup || "$case_name" == readiness || "$case_name" == browser-http ||
-   "$case_name" == browser-upgrade ]] ||
+   "$case_name" == browser-upgrade || "$case_name" == setup-firefox ]] ||
     { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
 
 source deploy/tests/support.sh
@@ -346,7 +346,7 @@ raise SystemExit(0 if matched else 1)
     expect_status 200 GET /readyz "Host=portsnplugs.localhost:$PORTSNPLUGS_PORT"
     expect_status 400 GET /readyz "Host=a.test:$PORTSNPLUGS_PORT"
     result='1 case passed: any-Host reads and Origin binding without an origin, fixed origin refuses loopback and other hosts, configured origin refuses other hosts'
-elif [[ "$case_name" == setup ]]; then
+elif [[ "$case_name" == setup || "$case_name" == setup-firefox ]]; then
     # A2h: web setup on the generic site with the origin unset. Codes stay in shell variables and reach the
     # helper and the scanner only on stdin. The project is torn down without dumping the hub log.
     capture=
@@ -368,9 +368,26 @@ elif [[ "$case_name" == setup ]]; then
         line=$("${compose[@]}" logs --no-log-prefix hub | grep '^Setup code: ' | tail -n 1)
         printf '%s' "${line#Setup code: }"
     }
+    run_setup_browser() {
+        # Playwright debug output would bypass the helper's redaction.
+        local helper=(env -u DEBUG -u DEBUG_FILE -u PWDEBUG node deploy/tests/setup-browser.cjs
+            "$1" "$browser_origin" "$artifact/browser")
+        if [[ "$(uname -s)" == Darwin ]]; then helper=(caffeinate -d -i "${helper[@]}"); fi
+        "${helper[@]}"
+    }
     start_hub
     [[ "$(codes_logged)" == 1 ]] || { echo 'setup: expected one Setup code line after the first start' >&2; exit 1; }
     older=$(newest_code)
+    if [[ "$case_name" == setup-firefox ]]; then
+        mkdir "$artifact/browser"
+        helper_status=0
+        printf '%s\n' "$older" | run_setup_browser --firefox > "$artifact/browser.log" 2>&1 || helper_status=$?
+        printf '%s\n' "$older" | python3 deploy/tests/scan-codes.py "$artifact"
+        cat "$artifact/browser.log"
+        if (( helper_status != 0 )); then exit "$helper_status"; fi
+        result='1 case passed: Firefox web setup, sign-in, and session restoration'
+        exit 0
+    fi
     "${compose[@]}" restart --timeout 10 hub
     start_hub
     [[ "$(codes_logged)" == 2 ]] || { echo 'setup: expected two Setup code lines after a restart' >&2; exit 1; }
@@ -381,10 +398,7 @@ elif [[ "$case_name" == setup ]]; then
     fi
     echo 'setup codes: one line after the first start, two different lines after a restart'
     mkdir "$artifact/browser"
-    # As run_browser_test, without Playwright debug output, which would bypass the helper's redaction.
-    helper=(env -u DEBUG -u DEBUG_FILE -u PWDEBUG node deploy/tests/setup-browser.cjs --run "$browser_origin" "$artifact/browser")
-    if [[ "$(uname -s)" == Darwin ]]; then helper=(caffeinate -d -i "${helper[@]}"); fi
-    printf '%s\n%s\n' "$older" "$newest" | "${helper[@]}"
+    printf '%s\n%s\n' "$older" "$newest" | run_setup_browser --run
 
     # Once an account exists, a restart arms nothing.
     "${compose[@]}" restart --timeout 10 hub
