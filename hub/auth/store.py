@@ -23,6 +23,7 @@ from hub.readers.refresh import Clock
 Username = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]{0,63}$")]
 SiteCheck = Callable[[sqlite3.Connection], sqlite3.Row]
 AccountAction = Literal["enable", "disable", "role", "reset"]
+AccountMutation = AccountAction | Literal["password.change", "sessions.revoke"]
 SESSION_SECONDS = 8 * 60 * 60
 WINDOW_SECONDS = 60
 ACCOUNT_LIMIT = 5
@@ -82,6 +83,16 @@ class AccountsExist(Exception):
     """An account exists, so first-account setup is closed."""
 
 
+class DuplicateAccount(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Account already exists")
+
+
+class LastEditor(ValueError):
+    def __init__(self) -> None:
+        super().__init__("The site must keep an enabled editor")
+
+
 def accounts_exist(conn: sqlite3.Connection) -> bool:
     # Any row closes setup, whatever its state: enabled, disabled or pending recovery.
     return bool(conn.execute("SELECT EXISTS (SELECT 1 FROM accounts)").fetchone()[0])
@@ -92,6 +103,21 @@ def lookup_account(conn: sqlite3.Connection, username: str) -> sqlite3.Row | Non
         "SELECT * FROM accounts WHERE username = ?", (username,),
     ).fetchone()
     return account
+
+
+def insert_account(
+    conn: sqlite3.Connection, username: str, role: Role, credential_hash: str,
+    actor: audit.Actor, now: datetime,
+) -> str:
+    if lookup_account(conn, username) is not None:
+        raise DuplicateAccount
+    account_id = token_hex(16)
+    conn.execute(
+        "INSERT INTO accounts (id, username, role, credential_hash, enabled) VALUES (?, ?, ?, ?, 1)",
+        (account_id, username, role, credential_hash),
+    )
+    audit.append(conn, actor, now, audit.AccountEvent("account.create", account_id, None, audit.AccountState(role, True)))
+    return account_id
 
 
 def create_account(
@@ -108,22 +134,65 @@ def create_account(
     username = TypeAdapter(Username).validate_python(username)
     operator = TypeAdapter(Label).validate_python(operator)
     credential_hash = hash_password(password)
-    account_id = token_hex(16)
-    with closing(connect(database)) as conn, transaction(conn, write=True):
-        if verify_site is not None:
-            verify_site(conn)
-        if first and accounts_exist(conn):
-            raise AccountsExist
-        if lookup_account(conn, username) is not None:
-            raise ValueError("Account already exists")
-        conn.execute(
-            "INSERT INTO accounts (id, username, role, credential_hash, enabled) VALUES (?, ?, ?, ?, 1)",
-            (account_id, username, role, credential_hash),
-        )
-        audit.append(
-            conn, audit.host_actor(operator), now,
-            audit.AccountEvent("account.create", account_id, None, audit.AccountState(role, True)),
-        )
+    try:
+        with closing(connect(database)) as conn, transaction(conn, write=True):
+            if verify_site is not None:
+                verify_site(conn)
+            if first and accounts_exist(conn):
+                raise AccountsExist
+            insert_account(conn, username, role, credential_hash, audit.host_actor(operator), now)
+    except DuplicateAccount as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def mutate_account(
+    conn: sqlite3.Connection, row: sqlite3.Row, action: AccountMutation, actor: audit.Actor, now: datetime,
+    *, role: Role | None = None, new_hash: str | None = None,
+) -> None:
+    if action in {"enable", "reset", "password.change"}:
+        require_ordinary_credentials(row)
+    before = audit.AccountState(row["role"], bool(row["enabled"]))
+    after = before
+    credential_hash = None
+    event: audit.AccountEventKind
+    match action:
+        case "role":
+            if role is None:
+                raise ValueError("Role is required")
+            event, after = "account.role", audit.AccountState(role, before.enabled)
+        case "reset" | "password.change":
+            if new_hash is None:
+                raise ValueError("Password is required")
+            credential_hash = new_hash
+            event = "account.reset" if action == "reset" else "account.password.change"
+        case "enable":
+            event, after = "account.enable", audit.AccountState(before.role, True)
+        case "disable":
+            event, after = "account.disable", audit.AccountState(before.role, False)
+        case "sessions.revoke":
+            event = "account.sessions.revoke"
+
+    if before.role == "editor" and before.enabled and (after.role != "editor" or not after.enabled):
+        other = conn.execute(
+            """
+            SELECT 1 FROM accounts WHERE role = 'editor' AND enabled = 1
+                AND recovery_pending = 0 AND credential_hash IS NOT NULL AND id != ? LIMIT 1
+            """,
+            (row["id"],),
+        ).fetchone()
+        if other is None:
+            raise LastEditor
+
+    conn.execute(
+        """
+        UPDATE accounts
+        SET role = ?, enabled = ?, credential_hash = COALESCE(?, credential_hash), epoch = epoch + 1
+        WHERE id = ?
+        """,
+        (after.role, int(after.enabled), credential_hash, row["id"]),
+    )
+    conn.execute("DELETE FROM sessions WHERE account_id = ?", (row["id"],))
+    audit.append(conn, actor, now, audit.AccountEvent(event, row["id"], before, after))
 
 
 def change_account(
@@ -139,42 +208,16 @@ def change_account(
 ) -> None:
     operator = TypeAdapter(Label).validate_python(operator)
     new_hash = hash_password(password) if password is not None else None
-    with closing(connect(database)) as conn, transaction(conn, write=True):
-        if verify_site is not None:
-            verify_site(conn)
-        row = lookup_account(conn, username)
-        if row is None:
-            raise ValueError("Account does not exist")
-        if action in {"enable", "reset"}:
-            require_ordinary_credentials(row)
-        before = audit.AccountState(row["role"], bool(row["enabled"]))
-        event: audit.AccountEventKind
-        match action:
-            case "role":
-                if role is None:
-                    raise ValueError("Role is required")
-                event, after = "account.role", audit.AccountState(role, before.enabled)
-            case "reset":
-                if new_hash is None:
-                    raise ValueError("Password is required")
-                event, after = "account.reset", before
-            case "enable":
-                event, after = "account.enable", audit.AccountState(before.role, True)
-            case "disable":
-                event, after = "account.disable", audit.AccountState(before.role, False)
-        conn.execute(
-            """
-            UPDATE accounts
-            SET role = ?, enabled = ?, credential_hash = COALESCE(?, credential_hash), epoch = epoch + 1
-            WHERE id = ?
-            """,
-            (after.role, int(after.enabled), new_hash, row["id"]),
-        )
-        conn.execute("DELETE FROM sessions WHERE account_id = ?", (row["id"],))
-        audit.append(
-            conn, audit.host_actor(operator), now,
-            audit.AccountEvent(event, row["id"], before, after),
-        )
+    try:
+        with closing(connect(database)) as conn, transaction(conn, write=True):
+            if verify_site is not None:
+                verify_site(conn)
+            row = lookup_account(conn, username)
+            if row is None:
+                raise ValueError("Account does not exist")
+            mutate_account(conn, row, action, audit.host_actor(operator), now, role=role, new_hash=new_hash)
+    except LastEditor as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def require_ordinary_credentials(row: sqlite3.Row) -> None:
@@ -247,6 +290,10 @@ def reserve_attempt(
         (bucket, start, count + 1),
     )
     return "admitted" if count < ACCOUNT_LIMIT else "refused"
+
+
+def reserve_password_check(conn: sqlite3.Connection, account_id: str, now: datetime) -> bool:
+    return reserve_attempt(conn, f"password-change:{account_id}", now) == "admitted"
 
 
 def restore_generation(conn: sqlite3.Connection) -> str:

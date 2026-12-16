@@ -76,6 +76,7 @@ def denied_login(client: TestClient, username: str, password: str) -> None:
 def test_audit_requires_current_editor(tmp_path: Path) -> None:
     database = seeded(tmp_path)
     viewer, editor = provision(database), provision(database, "editor")
+    provision(database, "editor")
     with closing(connect(database)) as conn:
         bad = insert_audit_row(conn, action="synthetic-incompatible-event", asset="fabric")
     with fixture_client(database) as client:

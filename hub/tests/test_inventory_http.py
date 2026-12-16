@@ -289,6 +289,7 @@ def test_real_cli_demotion_at_writer_lock(
 ) -> None:
     database = seeded(tmp_path)
     account = provision(database, "editor")
+    provision(database, "editor")
     entered, proceed = Event(), Event()
 
     @contextmanager

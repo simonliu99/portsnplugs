@@ -234,7 +234,7 @@ test.describe('with a CLI export', () => {
     const another = await context.newPage();
     try {
       await another.goto(fixtureServer.origin + '/networking');
-      await another.getByRole('button', { name: 'Sign out' }).click();
+      await another.getByRole('button', { name: 'Sign out', exact: true }).click();
       await expect(another.getByLabel('Username')).toBeVisible();
       await page.getByRole('button', { name: 'Import into ' + siteName }).click();
       await expect(page.getByLabel('Username')).toBeVisible();
