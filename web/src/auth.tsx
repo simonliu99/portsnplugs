@@ -137,7 +137,7 @@ function Setup({ onDone }: { onDone: (created: boolean) => void }) {
   );
 }
 
-export function RequireSession({ children }: { children: ReactNode }) {
+export function RequireSession({ children, title }: { children: ReactNode; title?: string }) {
   const [state, setState] = useState<AuthState>({ pending: true });
   const [attempt, setAttempt] = useState(0);
   const expire = useCallback(() => setState({ pending: false }), []);
@@ -164,6 +164,14 @@ export function RequireSession({ children }: { children: ReactNode }) {
     void restore();
     return () => controller.abort();
   }, [attempt]);
+
+  useEffect(() => {
+    let screen;
+    if (!state.pending && !state.error) {
+      screen = state.setup ? 'Setup' : state.session ? title : 'Sign in';
+    }
+    document.title = screen ? screen + ' | Ports and Plugs' : 'Ports and Plugs';
+  }, [state, title]);
 
   if (state.pending || state.error) {
     return (
