@@ -2,7 +2,7 @@ import sqlite3
 from typing import Annotated, Literal, TypeAlias
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from hub.audit.write import CommissionCode, ReaderOutcome, SnapshotCode, host_actor
 from hub.auth.http import AuthHTTP, ReadAccess
@@ -205,8 +205,15 @@ class AuditEntry(BaseModel):
     after: AuditDetail | None
 
 
+class UnavailableAuditEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    action: Literal["unavailable"]
+
+
 class AuditPage(BaseModel):
-    events: list[AuditEntry]
+    events: list[AuditEntry | UnavailableAuditEntry]
     next_cursor: int | None
 
 
@@ -214,20 +221,26 @@ def project_detail(model: type[AuditDetail] | None, raw: str | None) -> AuditDet
     return model.model_validate_json(raw, strict=True) if model is not None and raw is not None else None
 
 
-def project(row: sqlite3.Row, site_id: str) -> AuditEntry:
+def project(row: sqlite3.Row, site_id: str) -> AuditEntry | UnavailableAuditEntry:
     action = row["action"]
-    before, after = _DETAILS[action]
-    actor_id, subject_kind, subject_id = row["actor_id"], row["subject_kind"], row["subject_id"]
-    if action == "seed" and row["actor_kind"] == "host" and actor_id is None:
-        # PR 1 recorded the operator label and associations, but had no IDs for this event.
-        actor_id = host_actor(row["actor_label"]).id
-        subject_kind, subject_id = "site", site_id
-    return AuditEntry(
-        id=row["id"], occurred_at=row["occurred_at"], action=action, revision=row["revision"],
-        actor=AuditActor(kind=row["actor_kind"], id=actor_id, label=row["actor_label"]),
-        subject=AuditSubject(kind=subject_kind, id=subject_id),
-        before=project_detail(before, row["before_json"]), after=project_detail(after, row["after_json"]),
-    )
+    models = _DETAILS.get(action)
+    if models is not None:
+        before, after = models
+        try:
+            actor_id, subject_kind, subject_id = row["actor_id"], row["subject_kind"], row["subject_id"]
+            if action == "seed" and row["actor_kind"] == "host" and actor_id is None:
+                # PR 1 recorded the operator label and associations, but had no IDs for this event.
+                actor_id = host_actor(row["actor_label"]).id
+                subject_kind, subject_id = "site", site_id
+            return AuditEntry(
+                id=row["id"], occurred_at=row["occurred_at"], action=action, revision=row["revision"],
+                actor=AuditActor(kind=row["actor_kind"], id=actor_id, label=row["actor_label"]),
+                subject=AuditSubject(kind=subject_kind, id=subject_id),
+                before=project_detail(before, row["before_json"]), after=project_detail(after, row["after_json"]),
+            )
+        except ValidationError:
+            pass
+    return UnavailableAuditEntry(id=row["id"], action="unavailable")
 
 
 def select_events(
@@ -306,10 +319,8 @@ def audit_router(auth: AuthHTTP) -> APIRouter:
         if actor_id is not None and actor_kind not in {"account", "host"}:
             raise HTTPException(422, "An actor ID requires an account or host actor kind")
         rows = select_events(access.conn, actor_kind, actor_id, asset_id, cursor, limit + 1, action)
-        try:
-            events = [project(row, access.site["id"]) for row in rows[:limit]]
-        except (KeyError, ValidationError) as exc:
-            raise HTTPException(503, "Audit history is unavailable") from exc
-        return AuditPage(events=events, next_cursor=events[-1].id if len(rows) > limit else None)
+        displayed = rows[:limit]
+        events = [project(row, access.site["id"]) for row in displayed]
+        return AuditPage(events=events, next_cursor=displayed[-1]["id"] if len(rows) > limit else None)
 
     return router

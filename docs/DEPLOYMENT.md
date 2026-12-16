@@ -76,7 +76,7 @@ Browsers that have signed in to an account successfully share a separate allowan
 
 Sign in as an editor and open Settings to save a site name and optional description. The name and description appear in the inventory headers and Audit records each save.
 
-Use Networking for switches, Power for PDUs and UPSs, and Nodes for hosts. For each physical link, select both endpoints, confirm the cable or feed, and enter an evidence note. Leave unverified links unmapped. Audit shows the recorded changes and supports asset and actor filters.
+Use Networking for switches, Power for PDUs and UPSs, and Nodes for hosts. For each physical link, select both endpoints, confirm the cable or feed, and enter an evidence note. Leave unverified links unmapped. To open the history for an asset, expand **Manage assets and components** and choose **View audit history** beside the asset. Audit supports asset and actor filters.
 
 ## Move inventory to an empty site
 
