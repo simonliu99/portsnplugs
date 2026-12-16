@@ -145,7 +145,12 @@ test('shows filtered changes to an editor and clears them when the session ends'
   await expect(change).toBeVisible();
   await expect(page).toHaveURL('/audit?asset_id=' + asset);
   await page.getByLabel('Asset ID').fill('');
-  await page.getByRole('button', { name: 'Filter by asset' }).click();
+  const actorOnly = await auditResponse(page, () => page.getByRole('button', { name: 'Filter by asset' }).click());
+  expect(actorOnly.status()).toBe(200);
+  const actorQuery = new URL(actorOnly.url()).searchParams;
+  expect(actorQuery.get('actor_kind')).toBe('account');
+  expect(actorQuery.has('asset_id')).toBe(false);
+  await expect(change).toBeVisible();
   await expect(page).toHaveURL('/audit');
   const unfiltered = await auditResponse(page, () => page.reload());
   expect(unfiltered.status()).toBe(200);
