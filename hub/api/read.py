@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Generic, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 
 from hub.auth.http import AuthHTTP, ReadAccess
 from hub.inventory.write import component_order
@@ -25,6 +25,19 @@ from hub.readers.refresh import Clock
 T = TypeVar("T")
 Quality = Literal["fresh", "stale", "unknown", "uncertain", "mismatch"]
 Identity = Literal["verified", "mismatch", "unknown", "attested"]
+ReasonCode = Literal[
+    "certificate_mismatch", "identity_mismatch", "time_uncertain", "awaiting_observation",
+    "read_failed", "capture_time_unknown", "expired",
+]
+_REASONS: dict[ReasonCode, str] = {
+    "certificate_mismatch": "Redfish certificate mismatch",
+    "identity_mismatch": "Source identity mismatch",
+    "time_uncertain": "Observation time is uncertain",
+    "awaiting_observation": "Waiting for an observation",
+    "read_failed": "Source read failed",
+    "capture_time_unknown": "Snapshot capture time is unknown",
+    "expired": "Observation has expired",
+}
 
 
 @dataclass(frozen=True)
@@ -89,6 +102,11 @@ class SourceState(BaseModel):
     collected_at: datetime | None
     last_attempt_at: datetime | None
     failure: str | None
+    _reason_code: ReasonCode | None = PrivateAttr(default=None)
+
+    @property
+    def reason_code(self) -> ReasonCode | None:
+        return self._reason_code
 
 
 class Reading(BaseModel):
@@ -210,31 +228,32 @@ def interpret(
     elif reading is not None:
         identity = "attested" if source.capability == "snapshot" else "verified"
     quality: Quality = "unknown"
-    reason: str | None = None
+    reason: ReasonCode | None = None
     if failure == "certificate_mismatch":
-        quality, reason = "mismatch", "Redfish certificate mismatch"
+        quality, reason = "mismatch", "certificate_mismatch"
     elif failure == "identity_mismatch":
-        quality, reason = "mismatch", "Source identity mismatch"
+        quality, reason = "mismatch", "identity_mismatch"
     elif (row and row["time_uncertain"]) or (attempt and now < attempt) or (
         collected and now < collected
     ):
-        quality, reason = "uncertain", "Observation time is uncertain"
+        quality, reason = "uncertain", "time_uncertain"
     elif reading is None:
-        reason = "Waiting for an observation" if failure is None else "Source read failed"
+        reason = "awaiting_observation" if failure is None else "read_failed"
     elif failure:
-        quality, reason = "stale", "Source read failed"
+        quality, reason = "stale", "read_failed"
     elif source.mode == "captured_snapshot" and sampled is None:
-        reason = "Snapshot capture time is unknown"
+        reason = "capture_time_unknown"
     elif (collected and now - collected > expiry) or (sampled and now - sampled > expiry):
-        quality, reason = "stale", "Observation has expired"
+        quality, reason = "stale", "expired"
     else:
         quality = "fresh"
     state = SourceState(
         id=source.id, asset_id=source.asset_id, kind=source.kind, mode=source.mode,
         capability=source.capability, identity=identity, quality=quality,
-        provenance=reading.provenance if reading else None, reason=reason,
+        provenance=reading.provenance if reading else None, reason=_REASONS[reason] if reason else None,
         sample_at=sampled, collected_at=collected, last_attempt_at=attempt, failure=failure,
     )
+    state._reason_code = reason
     return state, reading.sample if reading else None
 
 

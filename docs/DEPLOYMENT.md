@@ -190,6 +190,29 @@ To listen on the local machine only, change the port line to `127.0.0.1:8443:844
 
 The generated certificate names the origin from the first start. If you set `PORTSNPLUGS_ORIGIN` after the first start, remove `/data/tls` from the data volume and restart to generate a certificate for the new name.
 
+## Machine access
+
+Machine access is off by default. To enable it, set `PORTSNPLUGS_MACHINE_API=1` in the hub service environment in your Compose file, set `PORTSNPLUGS_ORIGIN` to the exact HTTPS origin, and recreate the hub with the Compose helper. The origin must match the client's hostname and port. Machine clients use the existing HTTPS listener over an operator-authorized network path.
+
+```sh
+hub_compose up -d hub
+```
+
+Each client verifies the configured hostname and certificate. Use a certificate issued for the origin, or share the generated public leaf certificate over a trusted operator channel and use it as the client's sole trust file for that origin. OpenSSL-based clients such as Python's SSL module and OpenSSL-backed curl can trust the generated leaf directly. An issued certificate is required for clients that refuse leaf trust anchors. Keep the leaf out of shared system trust.
+
+Use the interactive Compose helper from [Start](#start) and substitute your site file and operator label as needed. Issue a separate credential for each client. The default and maximum lifetime is 30 days. The ID shown by `list` identifies the credential to rotate or revoke.
+
+```sh
+hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials issue agent-client --operator operator
+hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials list
+hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials rotate "$CLIENT_ID" --operator operator --expires-days 14
+hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials revoke "$CLIENT_ID" --operator operator
+```
+
+Issue and rotate require a terminal and display the complete credential once after the change commits. Transfer it directly to the client's protected credential store or trusted header injector. Keep it out of command arguments, environment variables, logs, prompts, and deployment files. Send it as an `Authorization: Bearer` header over verified HTTPS. Rotation replaces the secret for the same public ID, and rotation and revocation take effect on the next request. After restoring a backup, issue new credentials for clients.
+
+The five GET routes are `/api/machine/v1/networking`, `/api/machine/v1/power`, `/api/machine/v1/nodes`, `/api/machine/v1/nodes/{node_id}`, and `/api/machine/v1/sources`. They return cached inventory and readings with freshness and identity status. Ports and outlets use opaque inventory component IDs across lists and links. Link endpoints contain asset references and component IDs, with no component labels. The response withholds stored binding identities and device keys, and omits all port and outlet labels, including serial numbers or addresses copied into labels by discovery.
+
 ## Certificate
 
 On first start the hub generates a self-signed server certificate and key in `/data/tls` (`cert.pem` and `key.pem`), valid for 825 days. The certificate's subject alternative name is the host name or IP address in `PORTSNPLUGS_ORIGIN`, or `localhost` when the origin is unset. Browsers do not trust it, so each browser shows a warning until you accept a certificate exception for this site.

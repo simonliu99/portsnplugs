@@ -4,6 +4,7 @@ import argparse
 import http.client
 import ipaddress
 import json
+import logging
 import os
 import shutil
 import ssl
@@ -14,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from hub.auth.http import Origin, canonical_origin
+from hub.auth.machine import MACHINE_LOGGER
 from hub.db import data_volume_lock, initialize
 from hub.demo import fixture_initialize
 from hub.live import LiveVolume, load_site
@@ -25,6 +27,8 @@ DEFAULT_DATABASE = "/data/inventory.db"
 def require_https_origin() -> Origin | None:
     value = os.environ.get("PORTSNPLUGS_ORIGIN", "")
     if not value:
+        if os.environ.get("PORTSNPLUGS_MACHINE_API") == "1":
+            raise SystemExit("Machine access requires an exact HTTPS origin")
         return None
     if urlsplit(value).scheme.lower() != "https":
         raise SystemExit("PORTSNPLUGS_ORIGIN must be an https origin")
@@ -118,9 +122,16 @@ def ensure_certificate(
 def run(cert: Path, key: Path) -> None:
     import uvicorn
 
+    machine_enabled = os.environ.get("PORTSNPLUGS_MACHINE_API") == "1"
+    if machine_enabled:
+        logger = logging.getLogger(MACHINE_LOGGER)
+        logger.handlers = [logging.StreamHandler()]
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
     uvicorn.run(
         "hub.app:create_app", factory=True, host="0.0.0.0", port=PORT,
         ssl_certfile=str(cert), ssl_keyfile=str(key), proxy_headers=False, workers=1,
+        access_log=not machine_enabled,
     )
 
 

@@ -75,7 +75,7 @@ def test_v3_database_upgrades_and_keeps_fixture_bindings(tmp_path: Path) -> None
         assert prior_bindings and len(prior_bindings) == len(prior_observations)
     fixture_open(database, "dual")
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 8
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 9
         assert [tuple(row) for row in conn.execute(bindings)] == prior_bindings
         assert [tuple(row) for row in conn.execute(observations)] == prior_observations
         assert [row[0] for row in conn.execute("SELECT manifest_digest FROM source_bindings")] == [
@@ -123,7 +123,7 @@ def test_v4_database_upgrades_with_empty_reader_sources(tmp_path: Path) -> None:
         ) VALUES (?, ?, 'nut', '192.0.2.10', 3493, '{"ups_name":"ups"}', 60, 5, 300)
     """
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 8
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 9
         assert conn.execute("SELECT count(*) FROM reader_sources").fetchone()[0] == 0
         assert [tuple(row) for row in conn.execute(bindings)] == prior
         conn.execute(insert, ("rs-000000000001", "standby"))
@@ -147,7 +147,7 @@ def test_v6_database_preserves_reader_configuration(tmp_path: Path) -> None:
         binding = tuple(conn.execute("SELECT * FROM source_bindings").fetchone())
         with transaction(conn, write=True):
             migrate_site(conn, "fixture-v6", "live:fixture-v6")
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 8
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 9
         assert tuple(conn.execute("SELECT * FROM reader_sources").fetchone()) == before
         assert tuple(conn.execute("SELECT * FROM source_bindings").fetchone()) == binding
         assert conn.execute("SELECT count(*) FROM reader_credentials").fetchone()[0] == 0
