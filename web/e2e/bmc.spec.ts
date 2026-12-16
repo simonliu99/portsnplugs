@@ -2,6 +2,10 @@ import { expect } from '@playwright/test';
 import type { Schema } from '../src/api';
 import { signIn, test } from './fixtures';
 
+function confirmIpmiProvenance(text: string | null) {
+  expect(text, 'IPMI protocol provenance').toContain('IPMI 2.0');
+}
+
 test.describe('Redfish BMC commissioning', () => {
   test.use({ live: true, manualBmc: true });
 
@@ -129,6 +133,8 @@ test.describe('IPMI BMC commissioning', () => {
     await page.getByRole('row').filter({ hasText: title }).click();
     const panel = page.getByRole('region', { name: 'BMC' });
     await expect(panel.getByText(/IPMI 2\.0/)).toBeVisible();
+    confirmIpmiProvenance(await panel.textContent());
+    expect(() => confirmIpmiProvenance('fresh · verified')).toThrow();
     await expect(panel.getByText('Chassis health', { exact: true })).toBeVisible();
     await expect(panel.getByText('No chassis fault reported')).toBeVisible();
   });

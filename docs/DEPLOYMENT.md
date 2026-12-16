@@ -152,7 +152,7 @@ For certificate rotation, disable the source, clear the saved fingerprint, save 
 
 #### IPMI 2.0
 
-1. Confirm the target address and restrict access to UDP port 623 or your configured IPMI port to the hub's management network. Provision a dedicated device-local User account with a random 20-byte password. Verify the account's effective User privilege and suite 17 support in the BMC's administration interface.
+1. Confirm the target address and restrict access to UDP port 623 or your configured IPMI port to the hub's management network. Provision a dedicated device-local User account with a password of 20 random visible ASCII characters. Verify the account's effective User privilege and suite 17 support in the BMC's administration interface.
 2. Enter the IPMI port and account in **Sources**. Select **Discover** and compare the authenticated managed system GUID with the intended system through the BMC console or host local access. The hub displays its 16 bytes as 32 lowercase hexadecimal digits in the order received. For comparison, use the same wire byte order.
 3. Confirm the matching GUID to enable the source. During re-enable and scheduled reads, the hub authenticates the BMC's challenge and checks its GUID before sending the console proof. The hub completes peer authentication and checks the session's effective User privilege before reading chassis status.
 

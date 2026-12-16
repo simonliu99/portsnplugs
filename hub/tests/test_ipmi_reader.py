@@ -3,7 +3,7 @@ import asyncio
 import random
 import runpy
 import socket
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -367,12 +367,20 @@ def test_ipmi_defensive_checkers() -> None:
     with pytest.raises(AssertionError, match="message count"):
         _check_accounting([1] * 65)
 
-    def transport(cleanup: bool) -> None:
-        _assert_cleanup(cleanup, cleanup)
+    def transport(cleanup: Callable[[], None] | None) -> None:
+        if cleanup is not None:
+            cleanup()
+        _assert_cleanup(closed, released)
 
-    transport(True)
+    def cleanup() -> None:
+        nonlocal closed, released
+        closed = released = True
+
+    closed = released = False
+    transport(cleanup)
+    closed = released = False
     with pytest.raises(AssertionError, match="closed socket and released read slot"):
-        transport(False)
+        transport(None)
     _check_sample(BmcSample(kind="bmc", power="off", health="ok"), "off", "ok")
     with pytest.raises(AssertionError, match="current chassis power"):
         _check_sample(BmcSample(kind="bmc", power="on", health="ok"), "off", "ok")
@@ -411,7 +419,9 @@ def _check_error_record(name: str, value: str, markers: tuple[str, ...]) -> None
 ])
 def test_ipmi_recorder_detects_trace_regressions(alteration: str, message: str) -> None:
     events: list[dict[str, Any]] = [
+        {"direction": "request", "kind": "legacy", "auth_type": 0},
         {"event": "command", "netfn": 6, "command": 0x38, "data_length": 2, "completion": 0},
+        {"direction": "response", "kind": "legacy", "auth_type": 0},
         {"direction": "request", "kind": 0x10, "maximum": 2, "algorithms": [3, 4, 1], "console": 9},
         {"direction": "response", "kind": 0x11, "maximum": 2, "algorithms": [3, 4, 1], "console": 9, "managed": 11},
         {"direction": "request", "kind": 0x12, "role": 0x12, "managed": 11},

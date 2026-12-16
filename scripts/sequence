@@ -215,6 +215,8 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_ipmi_reader.py::test_ipmi_socket_closes_on_timeout_and_cancellation
                            hub/tests/test_ipmi_reader.py::test_ipmi_decoder_rejects_bad_frames
                            hub/tests/test_ipmi_reader.py::test_ipmi_decoder_authenticates_before_decrypting
+                           hub/tests/test_ipmi_reader.py::test_ipmi_bounds_refuse_expired_send_and_over_budget_receive
+                           hub/tests/test_bmc_auto.py::test_ipmi_discover_timeout_releases_reader_slot
                            hub/tests/test_ipmi_reader.py::test_ipmi_defensive_checkers) ;;
                 ipmi-read)
                     tests=(hub/tests/test_ipmi_reader.py::test_ipmi_guid_and_chassis_status

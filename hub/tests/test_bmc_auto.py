@@ -93,7 +93,7 @@ def test_bmc_auto_prefers_redfish_and_falls_back_only_for_absence(
             assert udp.trace() == []
         else:
             _assert_selected(result, ipmi.IDENTITY, "IPMI 2.0")
-            assert udp.trace(6) == ["capabilities", "open", "rakp1", "rakp3", "privilege", "close"]
+            _assert_fallback_trace(udp.trace(6))
             if outcome in {"404", "410"}:
                 request = https.trace(1)[0].request
                 assert request and request.path == ROOT and "authorization" not in request.headers
@@ -155,6 +155,10 @@ def test_bmc_unbound_auto_terminal_redfish_failures_never_try_ipmi(
 
 def _assert_no_switch(alternate: list[str]) -> None:
     assert not alternate, "unexpected second transport"
+
+
+def _assert_fallback_trace(trace: list[str]) -> None:
+    assert trace == ["capabilities", "open", "rakp1", "rakp3", "privilege", "close"], "expected IPMI fallback exchange"
 
 
 @pytest.mark.parametrize(("outcome", "failure"), [
@@ -412,6 +416,9 @@ def test_bmc_defensive_decision_checkers() -> None:
         _assert_selected({"provenance": "IPMI 2.0", "identities": [ipmi.IDENTITY]}, IDENTITY, "Redfish")
     with pytest.raises(AssertionError, match="expected IPMI 2.0 result"):
         _assert_selected({"provenance": "IPMI 2.0", "identities": []}, ipmi.IDENTITY, "IPMI 2.0")
+    typed_absence: dict[str, list[str]] = {"redfish": ["absent"], "ipmi": []}
+    with pytest.raises(AssertionError, match="expected IPMI fallback exchange"):
+        _assert_fallback_trace(typed_absence["ipmi"])
     with pytest.raises(AssertionError, match="unexpected second transport"):
         _assert_no_switch(["capabilities"])
     with pytest.raises(AssertionError, match="bound protocol continuity"):
