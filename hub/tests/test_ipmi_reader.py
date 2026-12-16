@@ -367,18 +367,18 @@ def test_ipmi_defensive_checkers() -> None:
     with pytest.raises(AssertionError, match="message count"):
         _check_accounting([1] * 65)
 
+    state = {"closed": False, "released": False}
+
     def transport(cleanup: Callable[[], None] | None) -> None:
         if cleanup is not None:
             cleanup()
-        _assert_cleanup(closed, released)
+        _assert_cleanup(state["closed"], state["released"])
 
     def cleanup() -> None:
-        nonlocal closed, released
-        closed = released = True
+        state.update(closed=True, released=True)
 
-    closed = released = False
     transport(cleanup)
-    closed = released = False
+    state.update(closed=False, released=False)
     with pytest.raises(AssertionError, match="closed socket and released read slot"):
         transport(None)
     _check_sample(BmcSample(kind="bmc", power="off", health="ok"), "off", "ok")
