@@ -581,7 +581,8 @@ test.describe('populated inventory', () => {
     const move = await openDraft(page, editRow(page, 'Demo PDU A / o2', 'Demo PDU A'), 'Edit component');
     await move.getByLabel('Bank').selectOption({ label: 'Second bank' });
     await saveEdit(move);
-    await expect(page.getByRole('table', { name: 'Bank Second bank' }).getByRole('cell', { name: 'o2' })).toBeVisible();
+    const bankTable = page.getByRole('table', { name: 'Bank Second bank', exact: true });
+    await expect(bankTable.getByRole('cell', { name: 'o2', exact: true })).toBeVisible();
     await expect(inventoryFeedback(page)).toBeFocused();
     await expect(inventoryStatus(page)).toHaveText('Inventory saved.');
 
