@@ -1,10 +1,11 @@
 import { AppButton as Button } from '@/components/ui/app-button';
+import { AppDialog } from '@/components/ui/app-dialog';
 import { CenteredPage } from '@/components/ui/centered-page';
 import { FormField as Field } from '@/components/ui/form-field';
 import { Notice } from '@/components/ui/notice';
 import { Panel } from '@/components/ui/panel';
 import { Spinner } from '@/components/ui/spinner';
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
 import type { Schema } from './api';
@@ -14,7 +15,7 @@ type AuthState =
   | { pending: true }
   | { pending: false; session?: Session; setup?: boolean; notice?: string; error?: string };
 
-const SessionContext = createContext<{ session: Session; expire: () => void } | null>(null);
+const SessionContext = createContext<{ session: Session; expire: (notice?: string) => void } | null>(null);
 
 export function useSession() {
   const value = useContext(SessionContext);
@@ -140,7 +141,7 @@ function Setup({ onDone }: { onDone: (created: boolean) => void }) {
 export function RequireSession({ children, title }: { children: ReactNode; title?: string }) {
   const [state, setState] = useState<AuthState>({ pending: true });
   const [attempt, setAttempt] = useState(0);
-  const expire = useCallback(() => setState({ pending: false }), []);
+  const expire = useCallback((notice?: string) => setState({ pending: false, notice }), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -203,6 +204,7 @@ export function AccountControls() {
   const { session, expire } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [action, setAction] = useState<{ kind: 'password' | 'revoke'; opener: HTMLButtonElement }>();
 
   async function signOut() {
     if (busy) return;
@@ -225,8 +227,75 @@ export function AccountControls() {
   return (
     <div className="account-controls">
       <span>{session.username} · {session.role}</span>
+      <Button size="sm" onClick={(event) => setAction({ kind: 'password', opener: event.currentTarget })}>
+        Change password
+      </Button>
       <Button size="sm" onClick={signOut} loading={busy}>Sign out</Button>
+      <Button size="sm" onClick={(event) => setAction({ kind: 'revoke', opener: event.currentTarget })}>
+        Sign out everywhere
+      </Button>
+      {action && <PersonalAccountDialog {...action} close={() => setAction(undefined)} />}
       {error && <Notice tone="neg">{error}</Notice>}
     </div>
+  );
+}
+
+function PersonalAccountDialog({ kind, opener, close }: {
+  kind: 'password' | 'revoke'; opener: HTMLButtonElement; close: () => void;
+}) {
+  const { session, expire } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const formId = useId();
+  const isPassword = kind === 'password';
+  const title = isPassword ? 'Change password' : 'Sign out everywhere';
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    if (isPassword && fields.get('new_password') !== fields.get('confirm')) {
+      setError('The passwords do not match.');
+      return;
+    }
+    const body = isPassword ? JSON.stringify({
+      current_password: fields.get('current_password'), new_password: fields.get('new_password'),
+    }) : undefined;
+    form.reset();
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(isPassword ? '/api/v1/me/password' : '/api/v1/me/sessions/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
+        body,
+      });
+      if (response.status === 401) expire();
+      else if (response.ok) expire(isPassword ? 'Password changed. Sign in again.' : 'Signed out everywhere.');
+      else if (response.status === 403 && isPassword) setError('Could not verify the current password.');
+      else if (response.status === 429 && isPassword) setError('Too many password checks. Wait a minute and try again.');
+      else setError(isPassword ? 'Could not change your password.' : 'Could not sign out everywhere.');
+    } catch {
+      setError(isPassword ? 'Could not change your password.' : 'Could not sign out everywhere.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AppDialog open title={title} opener={opener} onOpenChange={(open) => { if (!open && !busy) close(); }} footer={<>
+      <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
+      <Button type="submit" form={formId} loading={busy}>{title}</Button>
+    </>}>
+      <form id={formId} className="entry-form" onSubmit={submit}>
+        {error && <Notice tone="neg">{error}</Notice>}
+        {isPassword ? <>
+          <Field label="Current password" name="current_password" type="password" autoComplete="current-password" maxLength={1024} required />
+          <Field label="New password" name="new_password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required />
+          <Field label="Confirm new password" name="confirm" type="password" autoComplete="new-password" maxLength={1024} required />
+        </> : <p>End every session for your account, including this one.</p>}
+      </form>
+    </AppDialog>
   );
 }

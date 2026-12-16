@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp
 
+from hub.api.accounts import accounts_router
 from hub.api.audit import audit_router
 from hub.api.inventory import inventory_router
 from hub.api.read import Catalog, read_router
@@ -180,6 +181,7 @@ def create_app(
     api.include_router(inventory_router(auth))
     api.include_router(site_router(auth))
     api.include_router(audit_router(auth))
+    api.include_router(accounts_router(auth))
     api.include_router(reader_router(auth, live_assets, egress, readers, claims))
     app.include_router(api)
 
@@ -208,7 +210,7 @@ def create_app(
         def node_page(request: Request, node_id: str) -> Response:
             return shell.respond(request)
 
-        for route in ("/", "/networking", "/power", "/nodes", "/sources", "/audit", "/settings"):
+        for route in ("/", "/networking", "/power", "/nodes", "/sources", "/audit", "/settings", "/accounts"):
             app.add_api_route(route, shell.respond, methods=["GET"], include_in_schema=False)
         app.add_api_route("/nodes/{node_id}", node_page, methods=["GET"], include_in_schema=False)
     return app

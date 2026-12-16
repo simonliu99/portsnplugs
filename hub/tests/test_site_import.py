@@ -93,6 +93,7 @@ def test_web_import_checks_editor_before_receiving(tmp_path: Path) -> None:
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
     editor, viewer = provision(database, "editor"), provision(database)
+    provision(database, "editor")
     with fixture_client(database) as admin, fixture_client(database) as reader, fixture_client(database) as anon:
         signed = write_headers(admin, login(admin, editor))
         # A viewer cannot read the snapshot, so it carries the editor's current ETag.

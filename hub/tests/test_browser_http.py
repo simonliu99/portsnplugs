@@ -13,7 +13,7 @@ from hub.demo import fixture_initialize
 from hub.tests.support import ORIGIN, login, provision
 
 SHELL = b"<!doctype html><html><title>Fixture A</title><div>Shell A</div></html>"
-PAGES = ("/", "/networking", "/power", "/nodes", "/nodes/fixture-node", "/sources", "/audit", "/settings")
+PAGES = ("/", "/networking", "/power", "/nodes", "/nodes/fixture-node", "/sources", "/audit", "/settings", "/accounts")
 HASHED = "/assets/bundle-Alpha123.js"
 LOOSE = "/assets/loose-Loose123.js"
 STABLE = "/assets/stable.css"
