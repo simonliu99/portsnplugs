@@ -24,7 +24,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets hub-lint hub-types web-lint web-types api-types hub-tests browser-install browser demo container deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     dependency-advisories) steps=(checkout dependency-advisories) ;;
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
@@ -50,12 +50,15 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     reader-config|reader-schedule|reader-identity|reader-bounds|reader-egress|reader-discovery|reader-restore|reader-site-file|reader-mapping|reader-secrets|nut-read|nut-commands|nut-malformed|snmp-client|pdu-read|switch-read|switch-same-sample|schema-upgrade-reader)
         steps=(checkout python-env python-deps hub-tests) ;;
+    bmc-schema|bmc-config|bmc-secrets|redfish-trust|redfish-commands|redfish-read|bmc-node)
+        steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
     readers-nut) steps=(checkout image readers) ;;
     readers-pdu) steps=(checkout image readers-pdu) ;;
     readers-switch) steps=(checkout image readers-switch) ;;
+    readers-redfish) steps=(checkout image readers-redfish) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
-    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers)
+    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     container-start|container-setup|container-browser-http|container-browser-upgrade)
@@ -324,7 +327,31 @@ for phase in "${steps[@]}"; do
                                        hub/tests/test_reader_sources.py::test_single_credential_reader
                                        hub/tests/test_switch_reader.py::test_switch_peer_cannot_echo_community) ;;
                 reader-restore) tests=("$live_tests::test_live_restore"
-                                        hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential) ;;
+                                        hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential
+                                        hub/tests/test_bmc_backup.py::test_bmc_plain_backup_preserves_credentials_and_dispatch) ;;
+                bmc-schema) tests=(hub/tests/test_bmc_reader.py::test_bmc_adapter_admitted) ;;
+                bmc-config) tests=(hub/tests/test_bmc_reader.py::test_bmc_create_attach_and_detect_safe_scope
+                                   hub/tests/test_bmc_reader.py::test_bmc_duplicate_host_refused_on_create_and_patch
+                                   hub/tests/test_bmc_reader.py::test_bmc_changed_during_enable_cannot_land
+                                   hub/tests/test_bmc_backup.py::test_bmc_clear_credentials_disables_dispatch) ;;
+                bmc-secrets) tests=(hub/tests/test_bmc_backup.py::test_bmc_credentials_stay_out_of_public_surfaces
+                                    hub/tests/test_bmc_backup.py::test_bmc_invalid_credentials_get_constant_422) ;;
+                redfish-trust) tests=(hub/tests/test_redfish_reader.py::test_redfish_pins_the_socket_that_sends_basic
+                                      hub/tests/test_redfish_reader.py::test_redfish_send_requires_verified_pin
+                                      hub/tests/test_redfish_reader.py::test_redfish_basic_refusal_stops_after_the_root
+                                      hub/tests/test_bmc_reader.py::test_redfish_unpinned_discover) ;;
+                redfish-commands) tests=(hub/tests/test_redfish_reader.py::test_redfish_send_allows_only_same_peer_read_requests
+                                         hub/tests/test_redfish_reader.py::test_redfish_application_writes_use_guarded_entry
+                                         hub/tests/test_redfish_reader.py::test_redfish_writes_only_from_send_get) ;;
+                redfish-read) tests=(hub/tests/test_redfish_reader.py::test_redfish_identity_and_system_shape
+                                     hub/tests/test_bmc_reader.py::test_redfish_required_identity_missing_on_enable
+                                     hub/tests/test_bmc_reader.py::test_redfish_identity_mismatch_retains_marked_sample
+                                     hub/tests/test_bmc_reader.py::test_redfish_late_reply_keeps_the_prior_sample
+                                     hub/tests/test_bmc_reader.py::test_redfish_certificate_mismatch_retains_marked_sample
+                                     hub/tests/test_bmc_reader.py::test_redfish_outcome_never_waits_for_close
+                                     hub/tests/test_bmc_reader.py::test_redfish_certificate_mismatch_survives_clock_rollback
+                                     hub/tests/test_refresh.py::test_ups_identity_mismatch_during_clock_rollback) ;;
+                bmc-node) tests=(hub/tests/test_bmc_reader.py::test_bmc_node_projection) ;;
                 snmp-client) tests=(hub/tests/test_snmp_client.py) ;;
                 pdu-read) tests=(hub/tests/test_sentry_reader.py) ;;
                 switch-read) tests=(hub/tests/test_switch_reader.py) ;;
@@ -347,7 +374,8 @@ for phase in "${steps[@]}"; do
                         hub/tests/test_backup.py::test_known_browser_cookie_is_stale_after_reupgrade
                     ) ;;
                 backup-plain|restore-wal) tests=(hub/tests/test_backup.py::test_plain_backup_copies_online) ;;
-                backup-credentials) tests=(hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential) ;;
+                backup-credentials) tests=(hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential
+                                           hub/tests/test_bmc_backup.py::test_bmc_plain_backup_preserves_credentials_and_dispatch) ;;
                 backup-schema) tests=(hub/tests/test_backup.py::test_plain_backup_keeps_source_schema) ;;
                 backup-rotation) tests=(hub/tests/test_backup.py::test_backup_retains_last_n) ;;
                 backup-lock) tests=(hub/tests/test_backup.py::test_backup_serializes_publish_and_prune) ;;
@@ -380,6 +408,8 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" signin.spec.ts ;;
                 browser-readers)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" readers.spec.ts ;;
+                browser-bmc)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" bmc.spec.ts ;;
                 browser-settings)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" settings.spec.ts ;;
                 browser-theme-image)
@@ -422,6 +452,7 @@ for phase in "${steps[@]}"; do
         readers) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" ;;
         readers-pdu) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" pdu ;;
         readers-switch) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" switch ;;
+        readers-redfish) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" redfish ;;
         portability)
             if [[ "$focus" == portability-* ]]; then
                 check "$phase" 160 deploy/tests/portability.sh "$image" "$run" "$project" "${focus#portability-}"

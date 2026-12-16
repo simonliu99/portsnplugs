@@ -706,7 +706,7 @@ export interface components {
              * Adapter
              * @enum {string}
              */
-            adapter: "nut" | "snmp-sentry" | "snmp-switch";
+            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
             /** Changed */
             changed: string[];
             /** Target Changed */
@@ -796,6 +796,26 @@ export interface components {
             /** Outlets */
             outlets: components["schemas"]["Outlet"][];
         };
+        /** BmcCredential */
+        BmcCredential: {
+            redfish: components["schemas"]["RedfishCredential"];
+        };
+        /** BmcOptions */
+        BmcOptions: {
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "redfish";
+            /** Redfish Sha256 */
+            redfish_sha256?: string | null;
+        };
+        /** BmcView */
+        BmcView: {
+            observation: components["schemas"]["SourceState"];
+            power: components["schemas"]["Value_str_"];
+            health: components["schemas"]["Value_str_"];
+        };
         /** Bootstrap */
         Bootstrap: {
             /** Csrf Token */
@@ -842,6 +862,8 @@ export interface components {
             bound_identity: string | null;
             /** Revision */
             revision: number;
+            /** Presented Certificate Sha256 */
+            presented_certificate_sha256?: string | null;
         };
         /** EditAsset */
         EditAsset: {
@@ -1031,6 +1053,7 @@ export interface components {
             cpu: components["schemas"]["Value_float_"];
             memory: components["schemas"]["Value_int_"];
             filesystems: components["schemas"]["Value_tuple_FilesystemSample__________"];
+            bmc: components["schemas"]["BmcView"] | null;
             /** Grafana Url */
             grafana_url: string | null;
             /** Switches */
@@ -1103,7 +1126,7 @@ export interface components {
              * Adapter
              * @enum {string}
              */
-            adapter: "nut" | "snmp-sentry" | "snmp-switch";
+            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
             /** Host */
             host: string;
             /** Port */
@@ -1111,7 +1134,7 @@ export interface components {
             /** Identity */
             identity: string | null;
             /** Options */
-            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"];
+            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
             /** Interval Seconds */
             interval_seconds: number;
             /** Timeout Seconds */
@@ -1126,11 +1149,20 @@ export interface components {
             restore_inhibited: boolean;
             /** Credential Set */
             credential_set: boolean;
+            /** Redfish Credential Set */
+            redfish_credential_set: boolean;
         };
         /** ReaderSources */
         ReaderSources: {
             /** Sources */
             sources: components["schemas"]["ReaderSourceView"][];
+        };
+        /** RedfishCredential */
+        RedfishCredential: {
+            /** Username */
+            username: string;
+            /** Password */
+            password: string;
         };
         /** Retirement */
         Retirement: {
@@ -1212,7 +1244,7 @@ export interface components {
              * Options
              * @default {}
              */
-            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"];
+            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
             /**
              * Interval Seconds
              * @default 60
@@ -1232,12 +1264,13 @@ export interface components {
              * Adapter
              * @enum {string}
              */
-            adapter: "nut" | "snmp-sentry" | "snmp-switch";
+            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
             /** Name */
             name?: string | null;
             /** Asset Id */
             asset_id?: string | null;
-            credential?: components["schemas"]["Credential"] | null;
+            /** Credential */
+            credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
         };
         /** SourceState */
         SourceState: {
@@ -1249,7 +1282,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "switch" | "pdu" | "ups" | "metrics";
+            kind: "switch" | "pdu" | "ups" | "metrics" | "bmc";
             /**
              * Mode
              * @enum {string}
@@ -1290,14 +1323,15 @@ export interface components {
             /** Port */
             port?: number | null;
             /** Options */
-            options?: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | null;
+            options?: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"] | null;
             /** Interval Seconds */
             interval_seconds?: number | null;
             /** Timeout Seconds */
             timeout_seconds?: number | null;
             /** Freshness Seconds */
             freshness_seconds?: number | null;
-            credential?: components["schemas"]["Credential"] | null;
+            /** Credential */
+            credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
         };
         /** Sources */
         Sources: {

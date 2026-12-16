@@ -12,6 +12,7 @@ from hub.inventory.write import component_order
 from hub.live import ReadSource, live_eligible
 from hub.models import AssetKind, Mode, SourceKind
 from hub.readers.fixture import (
+    BmcSample,
     FilesystemSample,
     MetricsSample,
     PduSample,
@@ -145,12 +146,19 @@ class UpsView(BaseModel):
     runtime: Value[int]
 
 
+class BmcView(BaseModel):
+    observation: SourceState
+    power: Value[str]
+    health: Value[str]
+
+
 class NodeView(BaseModel):
     asset: AssetSummary
     observation: SourceState | None
     cpu: Value[float]
     memory: Value[int]
     filesystems: Value[tuple[FilesystemSample, ...]]
+    bmc: BmcView | None
     grafana_url: str | None
     switches: list[SwitchView]
     pdus: list[PduView]
@@ -203,7 +211,9 @@ def interpret(
         identity = "attested" if source.capability == "snapshot" else "verified"
     quality: Quality = "unknown"
     reason: str | None = None
-    if failure == "identity_mismatch":
+    if failure == "certificate_mismatch":
+        quality, reason = "mismatch", "Redfish certificate mismatch"
+    elif failure == "identity_mismatch":
         quality, reason = "mismatch", "Source identity mismatch"
     elif (row and row["time_uncertain"]) or (attempt and now < attempt) or (
         collected and now < collected
@@ -384,11 +394,22 @@ class Snapshot:
         observation, sample = self.observation(asset)
         metrics = sample if isinstance(sample, MetricsSample) else None
         reason = "No metrics binding" if observation is None else "Not observed"
+        bmc = None
+        managed = self.observations.get((asset.id, "bmc"))
+        if managed is not None:
+            state, reading = managed
+            bmc_sample = reading if isinstance(reading, BmcSample) else None
+            bmc = BmcView(
+                observation=state,
+                power=value(bmc_sample.power if bmc_sample else None),
+                health=value(bmc_sample.health if bmc_sample else None),
+            )
         return NodeView(
             asset=asset, observation=observation,
             cpu=value(metrics.cpu_percent if metrics else None, "%", reason),
             memory=value(metrics.memory_used_bytes if metrics else None, "bytes", reason),
             filesystems=value(metrics.filesystems if metrics else None, "bytes", reason),
+            bmc=bmc,
             grafana_url=self.catalog.grafana_url if observation else None,
             switches=self.switches(node_id), pdus=self.pdus(node_id),
         )
