@@ -241,7 +241,7 @@ class Refresh:
             if failure == "reader_error":
                 logger.error("Reader %s failed: %s", item.id, type(exc).__name__)
 
-        rejected_identity = failure == "identity_mismatch"
+        rejected_identity = failure in {"identity_mismatch", "certificate_mismatch"}
         collected = self.clock()
         expected = (job.source_id, job.asset_id, job.object_id, job.generation)
         with closing(connect(self.database)) as conn, transaction(conn, write=True):
