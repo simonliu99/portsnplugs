@@ -22,7 +22,7 @@ const readerTypes = {
   nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493 },
   'snmp-sentry': { title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161 },
   'snmp-switch': { title: 'Dell OS9 switch over SNMP', asset: 'Switch', kind: 'switch', port: 161 },
-  bmc: { title: 'Node BMC over Redfish', asset: 'node', kind: 'node', port: 443 },
+  bmc: { title: 'Node BMC over Redfish', asset: 'Node', kind: 'node', port: 443 },
 } as const satisfies Record<Adapter, { title: string; asset: string; kind: string; port: number }>;
 
 function isAdapter(value: unknown): value is Adapter {
@@ -414,7 +414,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
               <>
                 <p>Compare the fingerprint with the SHA-256 leaf fingerprint from the BMC console or host local access.</p>
                 <code className="wrap-anywhere">{dialog.fingerprint}</code>
-                <p>Save only if the fingerprints match. Then select Discover again to verify the system identity.</p>
+                <p>Save only if the fingerprints match. Then select Discover or Enable to verify the system identity.</p>
               </>
             )}
             {dialog.action === 'enable' && (

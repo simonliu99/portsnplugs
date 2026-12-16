@@ -329,7 +329,8 @@ for phase in "${steps[@]}"; do
                                       hub/tests/test_redfish_reader.py::test_redfish_basic_refusal_stops_after_the_root
                                       hub/tests/test_bmc_reader.py::test_redfish_unpinned_discover) ;;
                 redfish-commands) tests=(hub/tests/test_redfish_reader.py::test_redfish_send_allows_only_same_peer_read_requests
-                                         hub/tests/test_redfish_reader.py::test_redfish_application_writes_use_guarded_entry) ;;
+                                         hub/tests/test_redfish_reader.py::test_redfish_application_writes_use_guarded_entry
+                                         hub/tests/test_redfish_reader.py::test_redfish_writes_only_from_send_get) ;;
                 redfish-read) tests=(hub/tests/test_redfish_reader.py::test_redfish_identity_and_system_shape
                                      hub/tests/test_bmc_reader.py::test_redfish_required_identity_missing_on_enable
                                      hub/tests/test_bmc_reader.py::test_redfish_identity_mismatch_retains_marked_sample

@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import inspect
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TypeVar
@@ -8,7 +9,7 @@ import h11
 import pytest
 
 from hub.readers import bmc, redfish
-from hub.readers.device import ReaderFailure
+from hub.readers.device import ReaderFailure, Target
 from hub.tests.bmc import AUTHORIZATION, IDENTITY, leaves, peer_at, target
 from hub.tests.sim.redfish import COLLECTION, MEMBER, ROOT, UUID, Certificate, Peer, Reply
 
@@ -104,6 +105,17 @@ def test_redfish_send_allows_only_same_peer_read_requests(peer_at: Callable[...,
         assert failure == "refused"
 
 
+_SENDS = {"write", "writelines", "sendall", "send", "sendmsg", "sendfile", "sock_sendall", "sock_sendfile"}
+
+
+def _writer_use(function: str, node: ast.AST) -> bool:
+    if isinstance(node, ast.Attribute):
+        return node.attr in _SENDS or (
+            node.attr in {"writer", "transport"} and function not in {"_tls", "_send_get"}
+        )
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+
+
 def test_redfish_application_writes_use_guarded_entry() -> None:
     writers: list[tuple[str, str]] = []
     for module in (redfish, bmc):
@@ -114,9 +126,52 @@ def test_redfish_application_writes_use_guarded_entry() -> None:
                 writers.extend(
                     (module.__name__, function.name)
                     for node in ast.walk(function)
-                    if isinstance(node, ast.Attribute) and node.attr == "write"
+                    if _writer_use(function.name, node)
                 )
-    assert writers == [("hub.readers.redfish", "_send_get")]
+    assert writers == [("hub.readers.redfish", "_send_get")] * 3
+
+
+def test_redfish_writes_only_from_send_get(peer_at: Callable[..., Peer], monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[object] = []
+    writes: list[str | None] = []
+    real = asyncio.open_connection
+
+    def caller() -> str | None:
+        frame = inspect.currentframe()
+        while frame is not None:
+            if frame.f_globals.get("__name__") in {"hub.readers.redfish", "hub.readers.bmc"}:
+                return frame.f_code.co_name
+            frame = frame.f_back
+        return None
+
+    async def open_connection(*args: Any, **kwargs: Any) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        reader, writer = await real(*args, **kwargs)
+        transport: Any = writer.transport
+        write, writelines = transport.write, transport.writelines
+
+        def spy_write(data: Any) -> None:
+            writes.append(caller())
+            write(data)
+
+        def spy_writelines(data: Any) -> None:
+            writes.append(caller())
+            writelines(data)
+
+        transport.write, transport.writelines = spy_write, spy_writelines
+        opened.append(transport)
+        return reader, writer
+
+    monkeypatch.setattr(asyncio, "open_connection", open_connection)
+    peer = peer_at()
+    assert run(bmc.read(target(peer), IDENTITY)).identities == (IDENTITY,)
+    assert len(opened) == 4
+    assert writes == ["_send_get"] * 4
+    opened.clear()
+    writes.clear()
+    unpinned = Target(peer.host, peer.port, bmc.BmcOptions(protocol="redfish"))
+    assert run(bmc.discover(unpinned, None)).presented_certificate_sha256 == peer.leaf.fingerprint
+    assert len(opened) == 1
+    assert writes == []
 
 
 def test_redfish_identity_and_system_shape(peer_at: Callable[..., Peer]) -> None:

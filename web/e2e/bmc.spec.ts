@@ -17,7 +17,7 @@ test.describe('Redfish BMC commissioning', () => {
     await page.getByRole('button', { name: 'Add reader source' }).click();
     const source = page.getByRole('dialog', { name: 'Add reader source' });
     await source.getByLabel('Reader type').selectOption('bmc');
-    await source.getByLabel('node display name').fill(title);
+    await source.getByLabel('Node display name').fill(title);
     await source.getByLabel('IP address').fill('127.0.0.1');
     await source.getByLabel('HTTPS port').fill(String(bmcPort));
     await source.getByRole('button', { name: 'Save', exact: true }).click();
