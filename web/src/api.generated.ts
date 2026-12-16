@@ -798,15 +798,21 @@ export interface components {
         };
         /** BmcCredential */
         BmcCredential: {
-            redfish: components["schemas"]["RedfishCredential"];
+            redfish?: components["schemas"]["RedfishCredential"] | null;
+            ipmi?: components["schemas"]["IpmiCredential"] | null;
         };
         /** BmcOptions */
         BmcOptions: {
             /**
              * Protocol
-             * @constant
+             * @enum {string}
              */
-            protocol: "redfish";
+            protocol: "auto" | "redfish" | "ipmi";
+            /**
+             * Ipmi Port
+             * @default 623
+             */
+            ipmi_port: number;
             /** Redfish Sha256 */
             redfish_sha256?: string | null;
         };
@@ -995,6 +1001,13 @@ export interface components {
             /** Links */
             links: components["schemas"]["EditLink"][];
         };
+        /** IpmiCredential */
+        IpmiCredential: {
+            /** Username */
+            username: string;
+            /** Password */
+            password: string;
+        };
         /** Lag */
         Lag: {
             /** Id */
@@ -1151,6 +1164,8 @@ export interface components {
             credential_set: boolean;
             /** Redfish Credential Set */
             redfish_credential_set: boolean;
+            /** Ipmi Credential Set */
+            ipmi_credential_set: boolean;
         };
         /** ReaderSources */
         ReaderSources: {

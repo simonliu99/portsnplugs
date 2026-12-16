@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import socket
 import ssl
 from collections.abc import Callable
@@ -226,6 +227,7 @@ def serve() -> None:
 
     with TemporaryDirectory() as work:
         peer = Peer(Certificate.make(Path(work) / "cert"), authorization=f"Basic {pair}", host="0.0.0.0", port=8444)
+        peer.uuid = os.getenv("PORTSNPLUGS_SYNTHETIC_REDFISH_UUID", UUID)
         peer.on_exchange = report
         try:
             Event().wait()

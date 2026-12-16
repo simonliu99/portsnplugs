@@ -36,8 +36,8 @@ const details: Record<string, string> = {
 };
 
 const bmcDetails: Record<string, string> = {
-  credential_missing: 'Set a Redfish username and password before enabling this reader.',
-  unsupported: 'This BMC did not report a supported Redfish system.',
+  credential_missing: 'Set a username and password for the BMC protocol before enabling this reader.',
+  unsupported: 'This BMC did not report a supported Redfish system or IPMI suite.',
 };
 
 const statuses: Record<number, string> = {

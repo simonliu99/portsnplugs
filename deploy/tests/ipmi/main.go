@@ -100,7 +100,15 @@ func (r *recorder) recordCommand(next handlers.Handler) handlers.Handler {
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:0", "synthetic UDP listener")
+	ready := flag.String("ready-file", "", "optional file created when the synthetic socket is bound")
+	check := flag.String("check-ready", "", "verify the synthetic peer's readiness file exists")
 	flag.Parse()
+	if *check != "" {
+		if _, err := os.Stat(*check); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	addr, err := net.ResolveUDPAddr("udp", *listen)
 	if err != nil {
 		log.Fatal(err)
@@ -129,6 +137,11 @@ func main() {
 	handlers.RegisterChassisHandlers(registry)
 	peer := server.NewServer(b, r, server.WithHandlerRegistry(registry),
 		server.WithCipherSuites([]types.CipherSuiteID{17}), server.WithV15Disabled())
+	if *ready != "" {
+		if err := os.WriteFile(*ready, []byte("ready\n"), 0o600); err != nil {
+			log.Fatal(err)
+		}
+	}
 	r.event(map[string]any{"event": "ready", "port": conn.LocalAddr().(*net.UDPAddr).Port})
 	if err := peer.Serve(context.Background()); err != nil {
 		log.Fatal(err)

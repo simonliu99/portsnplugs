@@ -25,7 +25,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     portable-checks) steps=(checkout python-env python-deps web-deps "${portable_phases[@]}") ;;
     dependency-advisories) steps=(checkout dependency-advisories) ;;
@@ -55,11 +55,14 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     bmc-schema|bmc-config|bmc-secrets|redfish-trust|redfish-commands|redfish-read|bmc-node)
         steps=(checkout python-env python-deps hub-tests) ;;
+    ipmi-commands|ipmi-session|ipmi-bounds|ipmi-read|bmc-detect|bmc-generation)
+        steps=(checkout python-env python-deps hub-tests) ;;
     live-snapshot) steps=(checkout web-deps image browser-install live) ;;
     readers-nut) steps=(checkout image readers) ;;
     readers-pdu) steps=(checkout image readers-pdu) ;;
     readers-switch) steps=(checkout image readers-switch) ;;
     readers-redfish) steps=(checkout image readers-redfish) ;;
+    readers-bmc) steps=(checkout image readers-bmc) ;;
     ipmi-qualification) steps=(checkout python-env python-deps hub-tests ipmi-peer-build ipmi-qualification) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc)
@@ -203,7 +206,24 @@ for phase in "${steps[@]}"; do
             live_tests=hub/tests/test_live_readers.py
             nut_tests=hub/tests/test_nut_reader.py
             case "$focus" in
-                ipmi-qualification) tests=(hub/tests/test_ipmi_reader.py) ;;
+                ipmi-qualification|ipmi-commands) tests=(hub/tests/test_ipmi_reader.py) ;;
+                ipmi-session)
+                    tests=(hub/tests/test_ipmi_reader.py::test_ipmi_refuses_weaker_negotiation_and_wrong_peer
+                           hub/tests/test_ipmi_reader.py::test_ipmi_requests_and_requires_user
+                           hub/tests/test_ipmi_reader.py::test_legacy_ipmi_never_starts_a_session) ;;
+                ipmi-bounds)
+                    tests=(hub/tests/test_ipmi_reader.py::test_ipmi_socket_closes_on_timeout_and_cancellation
+                           hub/tests/test_ipmi_reader.py::test_ipmi_decoder_rejects_bad_frames
+                           hub/tests/test_ipmi_reader.py::test_ipmi_decoder_authenticates_before_decrypting
+                           hub/tests/test_ipmi_reader.py::test_ipmi_defensive_checkers) ;;
+                ipmi-read)
+                    tests=(hub/tests/test_ipmi_reader.py::test_ipmi_guid_and_chassis_status
+                           hub/tests/test_ipmi_reader.py::test_ipmi_refused_exchange_cannot_supply_a_sample
+                           hub/tests/test_ipmi_reader.py::test_ipmi_rejects_rakp2_authenticator
+                           hub/tests/test_ipmi_reader.py::test_ipmi_rejects_rakp4_authenticator) ;;
+                bmc-detect) tests=(hub/tests/test_bmc_auto.py) ;;
+                bmc-generation)
+                    tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
@@ -324,9 +344,12 @@ for phase in "${steps[@]}"; do
                 bmc-config) tests=(hub/tests/test_bmc_reader.py::test_bmc_create_attach_and_detect_safe_scope
                                    hub/tests/test_bmc_reader.py::test_bmc_duplicate_host_refused_on_create_and_patch
                                    hub/tests/test_bmc_reader.py::test_bmc_changed_during_enable_cannot_land
+                                   hub/tests/test_bmc_auto.py::test_bmc_enable_preflight_follows_confirmed_protocol
+                                   hub/tests/test_bmc_auto.py::test_bmc_redfish_only_rows_keep_their_protocol_after_upgrade
                                    hub/tests/test_bmc_backup.py::test_bmc_clear_credentials_disables_dispatch) ;;
                 bmc-secrets) tests=(hub/tests/test_bmc_backup.py::test_bmc_credentials_stay_out_of_public_surfaces
-                                    hub/tests/test_bmc_backup.py::test_bmc_invalid_credentials_get_constant_422) ;;
+                                    hub/tests/test_bmc_backup.py::test_bmc_invalid_credentials_get_constant_422
+                                    hub/tests/test_ipmi_reader.py::test_ipmi_credentials_are_not_logged) ;;
                 redfish-trust) tests=(hub/tests/test_redfish_reader.py::test_redfish_pins_the_socket_that_sends_basic
                                       hub/tests/test_redfish_reader.py::test_redfish_send_requires_verified_pin
                                       hub/tests/test_redfish_reader.py::test_redfish_basic_refusal_stops_after_the_root
@@ -446,6 +469,7 @@ for phase in "${steps[@]}"; do
         readers-pdu) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" pdu ;;
         readers-switch) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" switch ;;
         readers-redfish) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" redfish ;;
+        readers-bmc) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" bmc ;;
         ipmi-peer-build)
             step "$phase" 240 env GOCACHE="$run/go-cache" GOMODCACHE="$run/go-modules" \
                 go -C deploy/tests/ipmi build -mod=readonly -o "$run/ipmi-peer" . ;;

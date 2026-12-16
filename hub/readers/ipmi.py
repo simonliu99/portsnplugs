@@ -315,7 +315,7 @@ class _Session:
         self.authenticated = True
         return identity
 
-    async def read(self, required: str | None) -> Found:
+    async def read(self, required: str | None, *, identity_only: bool) -> Found:
         try:
             identity = await self._authenticate(required)
             self.phase = _Phase.PRIVILEGE
@@ -326,7 +326,7 @@ class _Session:
                 raise ReaderFailure("refused")
             self.user_verified = True
             sample = None
-            if required is not None:
+            if not identity_only:
                 self.phase = _Phase.CHASSIS
                 sample = _sample(await self._command(_Phase.CHASSIS))
             return Found((identity,), "IPMI 2.0", sample)
@@ -338,7 +338,10 @@ class _Session:
                     await self._send(_Phase.CLOSE, self._command_request(_Phase.CLOSE))
 
 
-async def read(host: str, port: int, credential: IpmiCredential, required: str | None, *, deadline: float) -> Found:
+async def read(
+    host: str, port: int, credential: IpmiCredential, required: str | None, *,
+    deadline: float, identity_only: bool = False,
+) -> Found:
     if required is not None and not is_identity(required):
         raise ReaderFailure("identity_mismatch")
     address = parse_target(host)
@@ -346,4 +349,4 @@ async def read(host: str, port: int, credential: IpmiCredential, required: str |
     with socket.socket(family, socket.SOCK_DGRAM) as sock:
         sock.setblocking(False)
         await asyncio.get_running_loop().sock_connect(sock, (str(address), port))
-        return await _Session(sock, credential, deadline).read(required)
+        return await _Session(sock, credential, deadline).read(required, identity_only=identity_only)

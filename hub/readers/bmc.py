@@ -1,20 +1,24 @@
-"""BMC configuration and the Redfish entry points used by Sources and the scheduler."""
+"""Dispatch BMC discovery and reads without switching a confirmed protocol."""
 
+import asyncio
 import re
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, field_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from hub.inventory.write import EditInput
-from hub.readers import redfish
-from hub.readers.device import Found, ReaderFailure, Target
+from hub.readers import ipmi, redfish
+from hub.readers.device import FailureCode, Found, ReaderFailure, Target
+from hub.readers.ipmi import IpmiCredential
 from hub.readers.redfish import RedfishCredential
 
 _FINGERPRINT = re.compile(r"(?:[0-9A-Fa-f]{64}|(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})")
+Protocol = Literal["redfish", "ipmi"]
 
 
 class BmcOptions(EditInput):
-    protocol: Literal["redfish"]
+    protocol: Literal["auto", "redfish", "ipmi"]
+    ipmi_port: Annotated[int, Field(ge=1, le=65535)] = ipmi.PORT
     redfish_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
 
     @field_validator("redfish_sha256", mode="before")
@@ -26,29 +30,99 @@ class BmcOptions(EditInput):
 
 
 class BmcCredential(EditInput):
-    redfish: RedfishCredential = Field(repr=False)
+    redfish: RedfishCredential | None = Field(None, repr=False)
+    ipmi: IpmiCredential | None = Field(None, repr=False)
+
+    @model_validator(mode="after")
+    def configured_pairs(self) -> "BmcCredential":
+        if self.redfish is None and self.ipmi is None:
+            raise ValueError("Supply a BMC credential pair")
+        if ((self.redfish is None and "redfish" in self.model_fields_set)
+            or (self.ipmi is None and "ipmi" in self.model_fields_set)):
+            raise ValueError("Each supplied protocol must have a credential pair")
+        return self
+
+
+def selected_protocol(options: BmcOptions, identity: str) -> Protocol:
+    protocol: Protocol
+    if redfish.is_identity(identity):
+        protocol = "redfish"
+    elif ipmi.is_identity(identity):
+        protocol = "ipmi"
+    else:
+        raise ReaderFailure("identity_mismatch")
+    if options.protocol not in {"auto", protocol}:
+        raise ReaderFailure("identity_mismatch")
+    return protocol
+
+
+def enable_failure(target: Target, identity: str) -> FailureCode | None:
+    options, credentials = target.options, target.credentials
+    assert isinstance(options, BmcOptions)
+    try:
+        protocol = selected_protocol(options, identity)
+    except ReaderFailure as error:
+        return error.code
+    if protocol == "redfish" and options.redfish_sha256 is None:
+        return "certificate_unconfirmed"
+    if not isinstance(credentials, BmcCredential):
+        return "credential_missing"
+    pair = credentials.redfish if protocol == "redfish" else credentials.ipmi
+    if pair is None:
+        return "credential_missing"
+    return None
 
 
 async def read(target: Target, required: str | None) -> Found:
-    if required is None or not redfish.is_identity(required):
+    if required is None:
         raise ReaderFailure("identity_mismatch")
     return await _read(target, required, discover=False)
 
 
 async def discover(target: Target, bound: str | None) -> Found:
-    if bound is not None and not redfish.is_identity(bound):
-        raise ReaderFailure("identity_mismatch")
     return await _read(target, bound, discover=True)
 
 
 async def _read(target: Target, required: str | None, *, discover: bool) -> Found:
     options = target.options
     assert isinstance(options, BmcOptions)
+    protocol = selected_protocol(options, required) if required is not None else options.protocol
+    credentials = target.credentials
+    pair = credentials.redfish if isinstance(credentials, BmcCredential) else None
+    if protocol == "ipmi":
+        return await _read_ipmi(target, options, required, discover=discover)
+    if protocol == "auto":
+        connect_seconds = min(2.0, target.timeout_seconds / 3)
+        try:
+            if options.redfish_sha256 is None:
+                return await redfish.preview(target, connect_seconds=connect_seconds)
+            return await redfish.read(
+                target, options.redfish_sha256, pair, None, connect_seconds=connect_seconds,
+            )
+        except (redfish.TcpAbsent, redfish.RootAbsent):
+            return await _read_ipmi(target, options, None, discover=True)
     if options.redfish_sha256 is None:
         if discover:
             return await redfish.preview(target)
         raise ReaderFailure("certificate_unconfirmed")
-    credential = target.credentials
-    if not isinstance(credential, BmcCredential):
+    if pair is None:
         raise ReaderFailure("credential_missing")
-    return await redfish.read(target, options.redfish_sha256, credential.redfish, required)
+    return await redfish.read(target, options.redfish_sha256, pair, required)
+
+
+async def _read_ipmi(target: Target, options: BmcOptions, required: str | None, *, discover: bool) -> Found:
+    credentials = target.credentials
+    if not isinstance(credentials, BmcCredential) or credentials.ipmi is None:
+        raise ReaderFailure("credential_missing")
+    deadline = target.deadline
+    if deadline is None:
+        deadline = asyncio.get_running_loop().time() + target.timeout_seconds
+        async with asyncio.timeout_at(deadline):
+            return await ipmi.read(
+                target.host, options.ipmi_port, credentials.ipmi, required,
+                deadline=deadline, identity_only=discover,
+            )
+    return await ipmi.read(
+        target.host, options.ipmi_port, credentials.ipmi, required,
+        deadline=deadline, identity_only=discover,
+    )
