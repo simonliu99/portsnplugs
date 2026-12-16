@@ -1,7 +1,7 @@
 #!/bin/bash
 # The promotion case: replay the workflow's own promotion step against a credential-free local registry.
-# The staged image's native manifest is pushed by digest, then the step copies it to the identifying tag
-# and edge and reads each tag back. A control runs the same step without --prefer-index=false and must fail
+# The staged image's native manifest is pushed by digest, then the step copies it to the version tag
+# and latest and reads each tag back. A control runs the same step without --prefer-index=false and must fail
 # the digest equality check. The registry listens on an ephemeral loopback port and is removed on exit.
 set -euo pipefail
 umask 077
@@ -128,7 +128,7 @@ PY
 printf 'staged %s@%s (%s)\n' "$repository" "$staged" "$media_type"
 
 # Extract the workflow's promotion step and run it with a Git shim that answers only the upstream lookup.
-"$python" - .github/workflows/image.yml "$artifact/promote.sh" <<'PY'
+"$python" - .github/workflows/release-image.yml "$artifact/promote.sh" <<'PY'
 import sys
 from pathlib import Path
 
@@ -139,23 +139,29 @@ step, = [step for step in workflow["jobs"]["publish"]["steps"] if step.get("name
 Path(sys.argv[2]).write_text(step["run"])
 PY
 revision=$(git rev-parse HEAD)
+version=v10.20.30
 mkdir "$artifact/bin"
 cat > "$artifact/bin/git" <<EOF
 #!/bin/bash
-if [[ \$1 == ls-remote ]]; then printf '%s\trefs/heads/master\n' '$revision'; exit 0; fi
-exec $(command -v git) "\$@"
+if [[ \$# == 7 && \$1 == ls-remote && \$2 == --exit-code && \$3 == --refs && \$4 == --tags &&
+      \$5 == --sort=-version:refname && \$6 == https://github.com/simonliu99/portsnplugs.git && \$7 == 'v*' ]]; then
+    printf '%s\trefs/tags/%s\n' '$revision' '$version' '$revision' 'v10.9.99'
+else
+    printf 'Unexpected upstream Git lookup\n' >&2
+    exit 1
+fi
 EOF
 chmod 0700 "$artifact/bin/git"
 promote() {
-    env PATH="$artifact/bin:$PATH" REGISTRY_IMAGE="$repository" DIGEST="$staged" GITHUB_REF=refs/heads/master \
+    env PATH="$artifact/bin:$PATH" REGISTRY_IMAGE="$repository" DIGEST="$staged" GITHUB_REF="refs/tags/$version" \
         bash --noprofile --norc -eo pipefail "$1"
 }
 promote "$artifact/promote.sh" > "$artifact/promote.log" 2>&1 || { cat "$artifact/promote.log" >&2; fail 'promotion step failed'; }
-for tag in "$revision" edge; do
+for tag in "$version" latest; do
     [[ "$(digest_of "$repository:$tag")" == "$staged" ]] || fail "$tag does not resolve to $staged"
     grep -Fxq "Promoted $repository:$tag at $staged" "$artifact/promote.log" || fail "no promotion line for $tag"
 done
-printf 'promoted %s and edge; both read back as %s\n' "$revision" "$staged"
+printf 'promoted %s and latest; both read back as %s\n' "$version" "$staged"
 
 # Control: the same step without --prefer-index=false wraps the manifest and fails its readback check.
 sed 's/ --prefer-index=false//' "$artifact/promote.sh" > "$artifact/promote-index.sh"
@@ -167,4 +173,4 @@ if (( control == 0 )) || ! grep -Fq "not the verified $staged" "$artifact/promot
     fail "control without --prefer-index=false exited $control without the digest mismatch"
 fi
 printf 'control without --prefer-index=false: exit %s, %s\n' "$control" "$(grep -F 'not the verified' "$artifact/promote-index.log")"
-echo '1 case passed: workflow promotion step copied the staged manifest by digest to SHA and edge, index control refused'
+echo '1 case passed: workflow promotion step copied the staged manifest by digest to the version and latest, index control refused'

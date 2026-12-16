@@ -4,7 +4,7 @@ Ports and Plugs runs as one container. It serves the UI and API over HTTPS on po
 
 ## Start
 
-The published image `ghcr.io/simonliu99/portsnplugs:edge` is built for `linux/amd64` only. Repository visibility and package visibility have separate controls. A newly published package starts private. While it remains private, sign in to the registry before pulling. The owner sets package access.
+The default image `ghcr.io/simonliu99/portsnplugs:latest` is built for `linux/amd64` only. Repository visibility and package visibility have separate controls. A newly published package starts private. While it remains private, sign in to the registry before pulling. The owner sets package access.
 
 ```sh
 docker login ghcr.io
@@ -12,7 +12,9 @@ docker login ghcr.io
 
 If an existing package with the same name denies the workflow token, the owner connects it to this repository and grants GitHub Actions write access before a rerun.
 
-Each publish from `master` pushes a full commit SHA tag. A publish advances `edge` when its commit matches the upstream `master` tip at the channel check. A stable version publish pushes its literal `vX.Y.Z` tag and advances `latest` when that tag is the highest stable upstream tag in Git version order. To run a specific build, change `image` in your copy of the Compose file to its published reference, such as `ghcr.io/simonliu99/portsnplugs:v1.2.3`.
+The Release image workflow publishes from stable release tags. Each run publishes its literal `vX.Y.Z` tag and advances `latest` when that version is the highest stable upstream tag in Git version order. To run a specific version, set `image` in your copy of the Compose file to a reference such as `ghcr.io/simonliu99/portsnplugs:v1.2.3`.
+
+Until the first stable publication creates `latest`, use [Local build](#local-build) for a new install or set `image` to a deliberately selected, available digest before pulling.
 
 Start with a new, empty data folder in the named volume Compose creates. For an existing volume, follow [Upgrade](#upgrade) or [Restore](#restore). Use Docker Compose 2.24.4 or later for the maintenance overrides.
 
@@ -31,15 +33,17 @@ The Compose file runs the hub with a read-only root filesystem, no Linux capabil
 
 ### Verify an image
 
-Images published by the provenance-enabled workflow carry a signed GitHub build provenance attestation for their manifest digest. To check a published tag before you run it, read the tag's digest from the registry and verify the attestation with the GitHub CLI signed in to an account that can read the package.
+Release images carry a signed GitHub build provenance attestation for their manifest digest. To check a release tag or `latest` before you run it, read the digest from the registry and verify the attestation with the GitHub CLI signed in to an account that can read the package.
 
 ```sh
-IMAGE=ghcr.io/simonliu99/portsnplugs:edge
+IMAGE=ghcr.io/simonliu99/portsnplugs:latest
 IMAGE_DIGEST=$(docker buildx imagetools inspect --raw "$IMAGE" | python3 -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
-gh attestation verify "oci://ghcr.io/simonliu99/portsnplugs@$IMAGE_DIGEST" --bundle-from-oci --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/image.yml --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+gh attestation verify "oci://ghcr.io/simonliu99/portsnplugs@$IMAGE_DIGEST" --bundle-from-oci --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/release-image.yml --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
 ```
 
 The attestation names the commit and the branch or tag the workflow built. To run exactly the verified build, set `image` in your copy of the Compose file to `ghcr.io/simonliu99/portsnplugs@` followed by the printed digest.
+
+For historical images with provenance, use the original signer workflow for that digest. For images attested by Container image, the signer is `simonliu99/portsnplugs/.github/workflows/image.yml`.
 
 Docker marks the hub unhealthy when its HTTPS readiness check keeps failing. If the hub process is running, review its logs with the `hub_compose` helper and check whether it can read the data volume and whether the reader scheduler is still running. The Compose restart policy acts on process exit. After resolving any storage problem, restart the hub. A stalled volume read can keep the hub process alive during shutdown. Docker may send its final kill signal after the stop grace period.
 
@@ -220,6 +224,8 @@ backup_compose run --rm --no-deps -T --pull never hub python -m hub.cli --site /
 
 Use this procedure on the running project before every upgrade, including moves between published and locally built images. Pulling the deployed tag first can move it to a different image. The upgrade keeps a local rollback tag for the running image and backs up the volume before replacing the service or building or pulling the deployed image. Starting a newer hub can migrate the volume.
 
+The retired `edge` tag and images already pulled from it retain their contents. If your copied Compose file still uses `edge`, use this procedure to move to `latest` once available, to a stable version, or to a [verified digest](#verify-an-image). Keep the running service and its deployed image in place until the procedure captures the rollback image and backs up the volume.
+
 For rollback to a plain-capable version, restore the pre-upgrade backup to a fresh project and volume as in [Restore](#restore), with the retained image selected for both the restore and the recovered hub. Do not use the in-place replacement for rollback. Its backup of the stopped volume refuses a schema newer than the retained image. The restore command uses the migrations in the selected image. An older image without the plain restore command needs a separate operator-managed volume rollback.
 
 For the first upgrade from an image that lacks the plain backup command, obtain a plain-capable image published under its own immutable digest. Set `PORTSNPLUGS_FIRST_BACKUP_IMAGE` to that full repository and digest reference. The procedure pulls that separate reference and selects it through a temporary Compose file containing only the hub image setting. The backup command uses it on the original project and volume. Keep the deployed reference and service in place through the backup. On later upgrades, leave `PORTSNPLUGS_FIRST_BACKUP_IMAGE` unset to back up with the image that is actually running.
@@ -300,7 +306,7 @@ Replace the example filename with the actual backup basename in either procedure
 
 ## Local build
 
-For an empty volume, build the configured image from a checkout and start it without pulling.
+For an empty volume, define `hub_compose` as shown under Start, then build the configured image from a checkout and start it without pulling.
 
 ```sh
 docker build --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile --tag "$(hub_compose config --images)" .
