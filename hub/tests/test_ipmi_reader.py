@@ -115,7 +115,8 @@ def _assert_socket_write_scope(sources: dict[str, str]) -> None:
 
         def visit_Call(self, node: ast.Call) -> None:
             if isinstance(node.func, ast.Attribute) and node.func.attr in {
-                "send", "sendall", "sendmsg", "sendto", "sock_sendall", "sock_sendto", "write",
+                "send", "sendall", "sendfile", "sendmsg", "sendto",
+                "sock_sendall", "sock_sendfile", "sock_sendto", "write", "writelines",
             }:
                 writes.append((module, self.function, node.func.attr))
             self.generic_visit(node)
@@ -292,7 +293,7 @@ def test_ipmi_socket_closes_on_timeout_and_cancellation(
             budget.reschedule(asyncio.get_running_loop().time())
         with pytest.raises(asyncio.CancelledError if cancel else TimeoutError):
             await task
-        _assert_cleanup(sockets[0].fileno() == -1, not task.cancelled() or task.done())
+        _assert_cleanup(sockets[0].fileno() == -1, task.done())
         assert peer.trace() == _EXCHANGE[:5]
         peer.hold = ""
         assert (await _read(peer)).identities == (simulator.IDENTITY,)
@@ -335,6 +336,25 @@ def test_ipmi_decoder_authenticates_before_decrypting(monkeypatch: pytest.Monkey
         ipmi._unseal(packet[:-1] + bytes((packet[-1] ^ 1,)), b"\x01" * 4, key, key)
 
 
+def test_ipmi_bounds_refuse_expired_send_and_over_budget_receive(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def check() -> None:
+        loop = asyncio.get_running_loop()
+
+        async def forbidden(*_args: object) -> None:
+            pytest.fail("An exhausted budget reached the socket")
+
+        monkeypatch.setattr(loop, "sock_sendall", forbidden)
+        monkeypatch.setattr(loop, "sock_recv", forbidden)
+        session = ipmi._Session(cast(socket.socket, object()), _PAIR, loop.time())
+        with pytest.raises(TimeoutError):
+            await session._send(ipmi._Phase.CAPABILITIES, session._command_request(ipmi._Phase.CAPABILITIES))
+        session.received = 64
+        with pytest.raises(ReaderFailure, match="^too_large$"):
+            await session._receive()
+
+    asyncio.run(check())
+
+
 def _check_accounting(sizes: list[int]) -> None:
     assert all(size <= 512 for size in sizes), "datagram byte count"
     assert len(sizes) <= 64, "datagram message count"
@@ -356,6 +376,14 @@ def test_ipmi_defensive_checkers() -> None:
     _check_sample(BmcSample(kind="bmc", power="off", health="ok"), "off", "ok")
     with pytest.raises(AssertionError, match="current chassis power"):
         _check_sample(BmcSample(kind="bmc", power="on", health="ok"), "off", "ok")
+    _assert_failed_sample(0xC1, None)
+    with pytest.raises(AssertionError, match="failed command produced a sample"):
+        _assert_failed_sample(0xC1, BmcSample(kind="bmc", power="on", health="ok"))
+
+
+def _assert_failed_sample(completion: int, sample: BmcSample | None) -> None:
+    if completion:
+        assert sample is None, "failed command produced a sample"
 
 
 def test_ipmi_credentials_are_not_logged(

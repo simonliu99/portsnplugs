@@ -32,8 +32,9 @@ function isAdapter(value: unknown): value is Adapter {
 type BmcProtocol = Schema['BmcOptions']['protocol'];
 const protocolNames = { auto: 'Auto', redfish: 'Redfish', ipmi: 'IPMI 2.0' };
 
-function bmcOptions(source?: ReaderSource) {
-  return source && 'protocol' in source.options ? source.options : undefined;
+function bmcOptions(source?: ReaderSource): Schema['BmcOptions'] | undefined {
+  if (source?.adapter === 'bmc') return source.options as Schema['BmcOptions'];
+  return undefined;
 }
 
 function needsDiscovery(source: ReaderSource) {
