@@ -86,7 +86,7 @@ import sys
 services = json.load(sys.stdin)["services"]
 assert list(services) == ["hub"], services
 hub = services["hub"]
-assert hub["image"] == "ghcr.io/simonliu99/portsnplugs:edge", hub["image"]
+assert hub["image"] == "ghcr.io/simonliu99/portsnplugs:latest", hub["image"]
 ports = hub["ports"]
 assert len(ports) == 1, ports
 assert ports[0]["target"] == 8443 and ports[0]["published"] == "8443" and "host_ip" not in ports[0], ports
@@ -100,7 +100,7 @@ assert policy == {
     "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
     "tmpfs": ["/tmp:size=64m,mode=1777,noexec,nosuid,nodev"],
 }, policy
-print("generic compose file: one service, published edge image, 8443 on all interfaces, one data volume, "
+print("generic compose file: one service, published latest image, 8443 on all interfaces, one data volume, "
       "read-only root, no capabilities, no-new-privileges, 64 MiB tmpfs /tmp")
 '
     # A4b: the test override keeps the generic site; the fixture override replaces it.

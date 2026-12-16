@@ -1,6 +1,6 @@
 services:
   hub:
-    image: ghcr.io/simonliu99/portsnplugs:edge
+    image: ghcr.io/simonliu99/portsnplugs:latest
     restart: unless-stopped
     init: true
     read_only: true

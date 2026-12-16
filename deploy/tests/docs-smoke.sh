@@ -107,6 +107,13 @@ assert [tokens(line) for line in start_block.splitlines()] == [
     ["hub_compose", "up", "-d", "--wait"],
 ], "Start must define hub_compose, then run hub_compose pull hub immediately before hub_compose up -d --wait"
 
+verify_image = section(guide, "Verify an image", level="###")
+verify_command, = [tokens(command) for command in examples((verify_image,))
+                   if tokens(command)[:3] == ["gh", "attestation", "verify"]]
+assert verify_command[verify_command.index("--signer-workflow") + 1] == (
+    "simonliu99/portsnplugs/.github/workflows/release-image.yml"
+), "Verify an image must use the Release image signer for new releases"
+
 # First account: the guide's setup-code pipeline and the CLI fallback.
 first = section(guide, "Create the first account")
 setup_blocks = [[tokens(line) for line in body.splitlines()] for body in fences(first)[0] if "Setup code" in body]
