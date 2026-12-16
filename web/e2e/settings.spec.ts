@@ -88,6 +88,32 @@ test('shows Settings only to editors', async ({ page, context, fixtureServer }) 
 test.describe('with a CLI export', () => {
   test.use({ webExport: true });
 
+  test('ends the session when inventory import is refused', async ({ page, context, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    const file = fixtureServer.exportFile;
+    if (!editor || !file) throw new Error('The fixture editor and export are required');
+    await signIn(page, '/settings', editor);
+    await page.getByLabel('Inventory export').setInputFiles(file);
+    await expect(page.getByRole('group', { name: 'Import preview' })).toContainText('Export revision');
+    await context.clearCookies();
+    const [response] = await Promise.all([
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname === importPath && response.request().method() === 'POST'),
+      page.getByRole('button', { name: /^Import into / }).click(),
+    ]);
+    expect(response.status()).toBe(401);
+    expect(response.request().headers()['content-type']).toBe('application/octet-stream');
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(page.getByText('Inventory imported.', { exact: true })).toHaveCount(0);
+    await signIn(page, '/settings', editor);
+    await expect(page.getByLabel('Inventory export')).toBeEnabled();
+    expect(await page.evaluate(async () => {
+      const response = await fetch('/api/v1/inventory');
+      if (!response.ok) throw new Error('Editor inventory is unavailable');
+      return (await response.json() as { assets: unknown[] }).assets;
+    })).toEqual([]);
+  });
+
   test('imports an export through Settings', async ({ page, fixtureServer }) => {
     const { editor } = fixtureServer.accounts;
     const file = fixtureServer.exportFile;

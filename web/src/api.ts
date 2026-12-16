@@ -8,6 +8,16 @@ type ReadPath = '/api/v1/networking' | '/api/v1/power' | '/api/v1/nodes' | '/api
 type ReadResponse<P extends ReadPath> = paths[P]['get']['responses'][200]['content']['application/json'];
 type ReadState<T> = { data?: T; etag?: string; error?: string; pending: boolean };
 
+export async function authenticatedFetch(expire: () => void, url: string, options: RequestInit) {
+  const response = await fetch(url, options);
+  if (options.signal?.aborted) return null;
+  if (response.status === 401) {
+    expire();
+    return null;
+  }
+  return response;
+}
+
 export function useRead<P extends ReadPath>(path: P, nodeId?: string) {
   const { expire } = useSession();
   const [state, setState] = useState<ReadState<ReadResponse<P>>>({ pending: true });
@@ -24,11 +34,8 @@ export function useRead<P extends ReadPath>(path: P, nodeId?: string) {
     async function request() {
       try {
         const url = nodeId ? path.replace('{node_id}', encodeURIComponent(nodeId)) : path;
-        const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
-        if (response.status === 401) {
-          if (!controller.signal.aborted) expire();
-          return;
-        }
+        const response = await authenticatedFetch(expire, url, { cache: 'no-store', signal: controller.signal });
+        if (!response) return;
         if (response.status === 404) {
           if (!controller.signal.aborted) setState({ error: 'Node not found', pending: false });
           return;

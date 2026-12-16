@@ -135,7 +135,7 @@ test.describe('IPMI BMC commissioning', () => {
     await expect(confirmation).toBeHidden();
     await fixtureServer.pollBmcCase('poll');
     await page.getByRole('link', { name: 'Nodes', exact: true }).click();
-    await page.getByRole('row').filter({ hasText: title }).click();
+    await page.getByRole('row').filter({ hasText: title }).getByRole('link', { name: title, exact: true }).click();
     const panel = page.getByRole('region', { name: 'BMC' });
     await expect(panel.getByText(/IPMI 2\.0/)).toBeVisible();
     confirmIpmiProvenance(await panel.textContent());

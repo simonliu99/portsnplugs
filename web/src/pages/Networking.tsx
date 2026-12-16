@@ -1,16 +1,18 @@
 import { DataTable } from '@/components/ui/data-table';
 import { Panel } from '@/components/ui/panel';
 import { type Schema, useRead } from '../api';
-import { InventoryTools } from '../inventory/InventoryTools';
+import { EditInventoryButton, InventoryTools, type OpenDraft } from '../inventory/InventoryTools';
 import { LinkCell, ReadPage, SourceDetails, amount, assetAnchor, sequence } from './shared';
 
-export function Switches({ switches, fromNode = false }: {
+export function Switches({ switches, fromNode = false, open }: {
   switches: Schema['SwitchView'][];
   fromNode?: boolean;
+  open?: OpenDraft;
 }) {
   if (!switches.length) return <Panel><p>{fromNode ? 'No verified Ethernet links' : 'No switches'}</p></Panel>;
   return switches.map((device) => (
-    <Panel key={device.asset.id} title={device.asset.name}>
+    <Panel key={device.asset.id} title={device.asset.name}
+      actions={open && <EditInventoryButton asset={device.asset} open={open} />}>
       <SourceDetails source={device.observation} />
       {!!device.lags.length && (
         <dl className="facts">
@@ -26,6 +28,7 @@ export function Switches({ switches, fromNode = false }: {
           <DataTable.Cell>VLANs</DataTable.Cell>
           <DataTable.Cell>Learned MACs</DataTable.Cell>
           <DataTable.Cell>Verified link</DataTable.Cell>
+          {open && <DataTable.Cell>Actions</DataTable.Cell>}
         </DataTable.Head>
         {device.ports.map((port) => (
           <DataTable.Row key={port.id}>
@@ -34,6 +37,7 @@ export function Switches({ switches, fromNode = false }: {
             <DataTable.Cell>{sequence(port.vlans)}</DataTable.Cell>
             <DataTable.Cell>{sequence(port.macs)}</DataTable.Cell>
             <DataTable.Cell><LinkCell link={port.link} fromNode={fromNode} /></DataTable.Cell>
+            {open && <DataTable.Cell><EditInventoryButton asset={device.asset} component={port} open={open} /></DataTable.Cell>}
           </DataTable.Row>
         ))}
       </DataTable>
@@ -45,8 +49,9 @@ export function Networking() {
   const page = useRead('/api/v1/networking');
   return (
     <ReadPage title="Networking" site={page.data?.site} loading={page.pending} error={page.error} retry={page.retry}>
-      <InventoryTools kinds={['switch']} linkKind="ethernet" onSaved={page.retry} />
-      {page.data && <Switches switches={page.data.switches} />}
+      <InventoryTools kinds={['switch']} linkKind="ethernet" onSaved={page.retry}>
+        {(open) => page.data && <Switches switches={page.data.switches} open={open} />}
+      </InventoryTools>
     </ReadPage>
   );
 }
