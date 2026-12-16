@@ -4,6 +4,7 @@ from base64 import b64encode
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -262,14 +263,14 @@ def test_bmc_plain_backup_preserves_credentials_and_dispatch(
     reading = observation(restored, running["id"])
     assert reading is not None
     received_active, received_inactive = active.connections - before_active, inactive.connections - before_inactive
-    assert eligible == [running["id"]], (
-        f"Restored eligibility changed, with {received_active} connections at the enabled peer "
-        f"and {received_inactive} at the disabled peer"
+    _assert_eligibility(
+        running["id"] in eligible and views[running["id"]]["enabled"],
+        disabled["id"] in eligible or views[disabled["id"]]["enabled"],
     )
-    assert views[running["id"]]["enabled"] and not views[disabled["id"]]["enabled"]
+    assert eligible == [running["id"]]
     assert views[running["id"]]["identity"] == bound and views[disabled["id"]]["identity"] == disabled_id
     _assert_restore_sample(reading["collected_at"], json.loads(reading["sample_json"])["sample"], stamp(expected_time))
-    assert inactive_udp.trace() == inactive_udp.trace()[:before_inactive_udp]
+    assert len(inactive_udp.trace()) == before_inactive_udp
     if uses_ipmi:
         assert received_active == received_inactive == 0
         assert active_udp.trace(before_udp + 7)[before_udp:] == [
@@ -323,6 +324,11 @@ def _assert_restore_sample(collected: str, sample: dict[str, Any], expected_at: 
     )
 
 
+def _assert_eligibility(enabled_source: bool, disabled_source: bool) -> None:
+    assert enabled_source, "restored enabled source is inhibited"
+    assert not disabled_source, "restored disabled source is eligible"
+
+
 def _assert_retained(rejected: dict[str, Any], previous: dict[str, Any], failure: str) -> None:
     assert rejected["failure"] == failure and (
         rejected["collected_at"], rejected["sample_json"],
@@ -337,6 +343,11 @@ def test_bmc_defensive_restore_checkers() -> None:
             _assert_exact_rows(surface, {"fixture": {"redfish": PAIR}}, {"fixture": {"redfish": PAIR, "ipmi": ipmi.PAIR}})
     with pytest.raises(AssertionError, match="restored read did not replace"):
         _assert_restore_sample("before", {"kind": "bmc", "power": "on", "health": "ok"}, "after")
+    _assert_eligibility(True, False)
+    with pytest.raises(AssertionError, match="restored enabled source is inhibited"):
+        _assert_eligibility(False, False)
+    with pytest.raises(AssertionError, match="restored disabled source is eligible"):
+        _assert_eligibility(True, True)
     for failure in ("auth_failed", "identity_mismatch"):
         with pytest.raises(AssertionError, match="rejected read replaced"):
             _assert_retained(

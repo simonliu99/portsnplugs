@@ -9,13 +9,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from hub.readers import ipmi as ipmi_reader
 from hub.readers import redfish, store
 from hub.readers.device import Found, Target
 from hub.tests.bmc import AUTHORIZATION, IDENTITY, PAIR, create, leaves, peer_at
 from hub.tests.readers import READERS, ReaderCase, change, enable, observation, query, write
 from hub.tests.sentry import poll
 from hub.tests.sim import ipmi
-from hub.tests.sim.redfish import COLLECTION, OTHER_UUID, ROOT, Peer, Reply, Request
+from hub.tests.sim.redfish import COLLECTION, OTHER_UUID, ROOT, Certificate, Peer, Reply, Request
 
 __all__ = ["leaves", "peer_at"]
 
@@ -68,9 +69,9 @@ def test_bmc_auto_prefers_redfish_and_falls_back_only_for_absence(
             port = no_https.getsockname()[1]
             settings["redfish_sha256"] = None
         if outcome == "connect-timeout":
-            connect = asyncio.BaseEventLoop.sock_connect
+            connect = asyncio.SelectorEventLoop.sock_connect
 
-            async def pre_connect(loop: asyncio.BaseEventLoop, sock: socket.socket, address: tuple[str, int]) -> None:
+            async def pre_connect(loop: asyncio.SelectorEventLoop, sock: socket.socket, address: tuple[str, int]) -> None:
                 if sock.type == socket.SOCK_STREAM and address[1] == port:
                     raise TimeoutError
                 await connect(loop, sock, address)
@@ -156,6 +157,39 @@ def _assert_no_switch(alternate: list[str]) -> None:
     assert not alternate, "unexpected second transport"
 
 
+@pytest.mark.parametrize(("outcome", "failure"), [
+    ("no-pair", "credential_missing"), ("refused", "unavailable"), ("silent", "timeout"),
+])
+def test_bmc_auto_absence_has_no_binding(
+    readers: ReaderCase, peer_at: Callable[..., Peer], ipmi_at: Callable[..., ipmi.Peer],
+    monkeypatch: pytest.MonkeyPatch, outcome: str, failure: str,
+) -> None:
+    https, udp = peer_at(), ipmi_at()
+    https.replies[ROOT] = Reply(404)
+    settings = configuration(https, udp)
+    credential = {"redfish": PAIR} if outcome == "no-pair" else pairs(udp)
+    if outcome != "no-pair":
+        udp.hold = "capabilities"
+        recv = asyncio.SelectorEventLoop.sock_recv
+
+        async def receive(loop: asyncio.SelectorEventLoop, sock: socket.socket, size: int) -> bytes:
+            if sock.type == socket.SOCK_DGRAM and sock.getpeername()[1] == udp.port:
+                await asyncio.to_thread(udp.trace, 1)
+                if outcome == "silent":
+                    raise TimeoutError
+                raise ConnectionRefusedError
+            return await recv(loop, sock, size)
+
+        monkeypatch.setattr(asyncio.SelectorEventLoop, "sock_recv", receive)
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = create(client, security, https, options=settings, credential=credential)
+        assert discover(client, security, source, 502)["detail"] == failure
+        assert udp.trace() == ([] if outcome == "no-pair" else ["capabilities"])
+        assert not query(readers.database, "SELECT object_id FROM source_bindings")
+        assert observation(readers.database, source["id"]) is None
+
+
 @pytest.mark.parametrize(("confirmation", "mode", "creds", "expected"), [
     (ipmi.IDENTITY, "auto", {"ipmi"}, "success"),
     (ipmi.IDENTITY, "auto", {"redfish"}, "credential_missing"),
@@ -177,7 +211,7 @@ def test_bmc_enable_preflight_follows_confirmed_protocol(
         assert https.connections == 0
         bindings = query(readers.database, "SELECT object_id FROM source_bindings")
         if expected == "success":
-            assert result["identity"] == ipmi.IDENTITY
+            _assert_ipmi_enabled(result)
             assert len(bindings) == 1 and bindings[0]["object_id"] == ipmi.IDENTITY
             _assert_enable_trace(udp.trace(7))
         else:
@@ -188,9 +222,19 @@ def _assert_enable_trace(trace: list[str]) -> None:
     assert trace == ["capabilities", "open", "rakp1", "rakp3", "privilege", "chassis", "close"], "first Enable trace"
 
 
-@pytest.mark.parametrize("protocol", ["redfish", "ipmi"])
+def _assert_ipmi_enabled(result: dict[str, Any]) -> None:
+    assert result.get("identity") == ipmi.IDENTITY, "IPMI-only Enable must succeed without a Redfish pin"
+
+
+@pytest.mark.parametrize(("protocol", "fault", "failure"), [
+    ("redfish", "identity", "identity_mismatch"), ("ipmi", "identity", "identity_mismatch"),
+    ("redfish", "pin", "certificate_mismatch"), ("redfish", "auth", "auth_failed"),
+    ("redfish", "redirect", "refused"), ("redfish", "unsupported", "unsupported"),
+    ("redfish", "stalled", "timeout"),
+])
 def test_bmc_bound_and_confirmed_protocol_stays_selected(
     readers: ReaderCase, peer_at: Callable[..., Peer], ipmi_at: Callable[..., ipmi.Peer], protocol: str,
+    fault: str, failure: str, monkeypatch: pytest.MonkeyPatch, leaves: tuple[Certificate, Certificate],
 ) -> None:
     https, udp = peer_at(), ipmi_at()
     identity = IDENTITY if protocol == "redfish" else ipmi.IDENTITY
@@ -199,22 +243,42 @@ def test_bmc_bound_and_confirmed_protocol_stays_selected(
         source = create(client, security, https, options=configuration(https, udp), credential=pairs(udp))
         enable(client, security, source["id"], 1, identity)
         assert client.post(f"{READERS}/{source['id']}/disable", headers=security).status_code == 200
-    if protocol == "redfish":
-        https.uuid = OTHER_UUID
-    else:
-        udp.guid = ipmi.OTHER_GUID
+    status = 409 if failure in {"identity_mismatch", "certificate_mismatch"} else 502
+    with monkeypatch.context() as changed:
+        if fault == "identity":
+            if protocol == "redfish":
+                changed.setattr(https, "uuid", OTHER_UUID)
+            else:
+                changed.setattr(udp, "guid", ipmi.OTHER_GUID)
+        elif fault == "pin":
+            changed.setattr(https, "leaf", leaves[1])
+        elif fault == "auth":
+            changed.setattr(https, "authorization", "Basic synthetic-other")
+        elif fault == "redirect":
+            changed.setitem(https.replies, ROOT, Reply(302))
+        elif fault == "unsupported":
+            changed.setitem(https.replies, COLLECTION, Reply.json({
+                "@odata.id": COLLECTION, "@odata.type": "#ComputerSystemCollection.ComputerSystemCollection",
+                "Name": "Systems", "Members": [],
+            }))
+        elif fault == "stalled":
+            async def timeout(*_args: Any) -> redfish._Response:
+                raise TimeoutError
+
+            changed.setattr(redfish, "_response", timeout)
+        with readers.app() as client:
+            security = readers.signed_in(client)
+            assert discover(client, security, source, status)["detail"] == failure
+            view = client.get(READERS).json()["sources"][0]
+            assert view["identity"] == identity and not view["enabled"]
+            assert enable(client, security, source["id"], view["revision"], None, status)["detail"] == failure
+            if protocol == "redfish":
+                _assert_no_switch(udp.trace())
+            else:
+                assert https.connections == 0
     with readers.app() as client:
         security = readers.signed_in(client)
-        assert discover(client, security, source, 409)["detail"] == "identity_mismatch"
         view = client.get(READERS).json()["sources"][0]
-        assert view["identity"] == identity and not view["enabled"]
-        assert enable(client, security, source["id"], view["revision"], None, 409)["detail"] == "identity_mismatch"
-        if protocol == "redfish":
-            _assert_no_switch(udp.trace())
-            https.uuid = IDENTITY.removeprefix("redfish:")
-        else:
-            assert https.connections == 0
-            udp.guid = ipmi.GUID
         enable(client, security, source["id"], view["revision"], None)
     poll(readers)
     result = observation(readers.database, source["id"])
@@ -306,6 +370,42 @@ def _assert_no_publication(reading: object) -> None:
     assert reading is None, "late sample was published"
 
 
+def test_ipmi_discover_timeout_releases_reader_slot(
+    readers: ReaderCase, peer_at: Callable[..., Peer], ipmi_at: Callable[..., ipmi.Peer],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    https, udp = peer_at(), ipmi_at()
+    held, release = Event(), Event()
+    receive = ipmi_reader._Session._receive
+    sockets: list[socket.socket] = []
+
+    async def hold(session: ipmi_reader._Session) -> bytes:
+        if session.phase == ipmi_reader._Phase.PRIVILEGE and not release.is_set():
+            await asyncio.to_thread(udp.trace, 5)
+            sockets.append(session.sock)
+            held.set()
+            assert await asyncio.to_thread(release.wait, 20)
+            raise TimeoutError
+        return await receive(session)
+
+    monkeypatch.setattr(ipmi_reader._Session, "_receive", hold)
+    udp.hold = "privilege"
+    with readers.app() as client, ThreadPoolExecutor(max_workers=1) as pool:
+        security = readers.signed_in(client)
+        source = create(client, security, https, options=configuration(https, udp, protocol="ipmi"),
+                        credential=pairs(udp))
+        pending = pool.submit(discover, client, security, source, 502)
+        try:
+            assert held.wait(8)
+            assert discover(client, security, source, 409)["detail"] == "read_in_flight"
+        finally:
+            release.set()
+        assert pending.result(15)["detail"] == "timeout"
+        assert sockets[0].fileno() == -1
+        udp.hold = ""
+        _assert_selected(discover(client, security, source), ipmi.IDENTITY, "IPMI 2.0")
+
+
 def test_bmc_defensive_decision_checkers() -> None:
     _assert_selected({"provenance": "Redfish", "identities": [IDENTITY]}, IDENTITY, "Redfish")
     with pytest.raises(AssertionError, match="expected Redfish provenance"):
@@ -318,6 +418,8 @@ def test_bmc_defensive_decision_checkers() -> None:
         _assert_continuity("Redfish", "IPMI 2.0")
     with pytest.raises(AssertionError, match="first Enable trace"):
         _assert_enable_trace(["detect", "capabilities", "open", "rakp1"])
+    with pytest.raises(AssertionError, match="IPMI-only Enable"):
+        _assert_ipmi_enabled({"detail": "certificate_unconfirmed"})
     with pytest.raises(AssertionError, match="stored explicit Redfish mode"):
         _assert_legacy_mode({"protocol": "auto"})
     with pytest.raises(AssertionError, match="binding immutability"):
