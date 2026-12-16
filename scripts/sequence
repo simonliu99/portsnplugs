@@ -32,6 +32,7 @@ case "$focus" in
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
+    bash-statements) steps=(checkout python-env bash-statements) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
     runtime-policy) steps=(checkout runtime-policy) ;;
     image-metadata) steps=(checkout image) ;;
@@ -191,7 +192,7 @@ for phase in "${steps[@]}"; do
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;
         web-build) step "$phase" 120 npm --prefix web run build -- --outDir "$run/static" ;;
-        hub-lint|hub-types|web-lint|web-types|api-types) run_portable_phase "$phase" check "$run" ;;
+        hub-lint|hub-types|web-lint|web-types|api-types|bash-statements) run_portable_phase "$phase" check "$run" ;;
         hub-tests)
             tests=()
             verbosity=-q
