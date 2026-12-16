@@ -12,8 +12,94 @@ import { SiteMeta, timestamp } from './shared';
 
 type Actor = Schema['AuditActor'];
 type AuditPage = Schema['AuditPage'];
-type Details = Schema['AuditEntry']['after'];
+type AuditEntry = Schema['AuditEntry'];
+type Details = AuditEntry['before'] | AuditEntry['after'];
+type KeysOf<T> = T extends unknown ? keyof T : never;
+type DetailKey = KeysOf<NonNullable<Details>>;
 type Result = { data?: AuditPage; error?: string };
+
+const actionLabels: Record<AuditEntry['action'], string> = {
+  seed: 'Inventory seeded',
+  export: 'Inventory exported',
+  'account.create': 'Account created',
+  'account.enable': 'Account enabled',
+  'account.disable': 'Account disabled',
+  'account.role': 'Account role changed',
+  'account.reset': 'Account password reset',
+  'login.success': 'Signed in',
+  'login.failed': 'Sign-in failed',
+  'login.reenable': 'Sign-in reenabled',
+  logout: 'Signed out',
+  'readers.enable': 'Reader bindings reenabled',
+  restore: 'Backup restored',
+  'readers.commission': 'Reader commissioned',
+  'readers.import': 'Reader snapshot imported',
+  'readers.drift': 'Reader drift detected',
+  'reader_source.create': 'Reader source created',
+  'reader_source.update': 'Reader source updated',
+  'reader_source.enable': 'Reader source enabled',
+  'reader_source.disable': 'Reader source disabled',
+  'reader_source.delete': 'Reader source deleted',
+  'asset.create': 'Asset created',
+  'asset.update': 'Asset updated',
+  'asset.retire': 'Asset retired',
+  'component.create': 'Component created',
+  'component.update': 'Component updated',
+  'component.retire': 'Component retired',
+  'link.create': 'Link created',
+  'link.replace': 'Link replaced',
+  'link.end': 'Link ended',
+  'site.update': 'Site updated',
+  'inventory.import': 'Inventory imported',
+};
+
+const detailLabels: Record<DetailKey, string> = {
+  a_asset: 'Endpoint A asset',
+  a_component: 'Endpoint A component',
+  adapter: 'Adapter',
+  adopted_components: 'Adopted components',
+  artifact_sha256: 'Backup SHA-256',
+  asset_id: 'Asset ID',
+  assets: 'Assets',
+  b_asset: 'Endpoint B asset',
+  b_component: 'Endpoint B component',
+  bank_id: 'Bank ID',
+  captured_at: 'Captured at',
+  changed: 'Changed fields',
+  code: 'Result code',
+  created_components: 'Created components',
+  credential_changed: 'Credential changed',
+  description: 'Description',
+  digest: 'Digest',
+  enabled: 'Enabled',
+  ended: 'Ended',
+  ended_links: 'Ended links',
+  file_sha256: 'Snapshot SHA-256',
+  generation: 'Generation',
+  has_management_address: 'Management address on file',
+  identity_pinned: 'Identity pinned',
+  inventory_revision: 'Inventory revision',
+  kind: 'Kind',
+  label: 'Label',
+  management_address_changed: 'Management address changed',
+  missing: 'Missing components',
+  name: 'Name',
+  outcome: 'Outcome',
+  prior_event_id: 'Prior event ID',
+  reenabled: 'Reenabled sources',
+  refused: 'Refused sources',
+  replacement_id: 'Replacement link',
+  retired: 'Retired',
+  retired_components: 'Retired components',
+  role: 'Role',
+  seed_sha256: 'Seed SHA-256',
+  source_id: 'Source ID',
+  source_ids: 'Source IDs',
+  source_site_name: 'Source site name',
+  target_changed: 'Target changed',
+};
+
+const assetIDPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 function Values({ title, details }: { title: string; details: Details }) {
   if (!details) return null;
@@ -23,7 +109,9 @@ function Values({ title, details }: { title: string; details: Details }) {
       <dl className="audit-values">
         {Object.entries(details).map(([key, value]) => (
           <div key={key}>
-            <dt>{key.replaceAll('_', ' ')}</dt>
+            <dt>{Object.hasOwn(detailLabels, key)
+              ? detailLabels[key as DetailKey]
+              : key.replaceAll('_', ' ').replace(/^./, (first) => first.toUpperCase())}</dt>
             <dd>{Array.isArray(value) ? value.join(', ') : String(value ?? 'None')}</dd>
           </div>
         ))}
@@ -97,13 +185,21 @@ function AuditResults({ query, pickActor, older, newest }: {
               <DataTable.Cell>Subject</DataTable.Cell>
               <DataTable.Cell>Changes</DataTable.Cell>
             </DataTable.Head>
-            {events.map((entry) => (
+            {events.map((entry) => entry.action === 'unavailable' ? (
+              <DataTable.Row key={entry.id}>
+                <DataTable.Cell>{null}</DataTable.Cell>
+                <DataTable.Cell><strong>Event unavailable</strong></DataTable.Cell>
+                <DataTable.Cell>{null}</DataTable.Cell>
+                <DataTable.Cell>{null}</DataTable.Cell>
+                <DataTable.Cell>{null}</DataTable.Cell>
+              </DataTable.Row>
+            ) : (
               <DataTable.Row key={entry.id}>
                 <DataTable.Cell>
                   <time dateTime={entry.occurred_at}>{timestamp(entry.occurred_at)}</time>
                 </DataTable.Cell>
                 <DataTable.Cell>
-                  <strong>{entry.action}</strong>
+                  <strong>{actionLabels[entry.action]}</strong>
                   {entry.revision !== null && <div className="link-proof">Revision {entry.revision}</div>}
                 </DataTable.Cell>
                 <DataTable.Cell>
@@ -134,7 +230,10 @@ function AuditResults({ query, pickActor, older, newest }: {
 
 function EditorAudit() {
   const [actor, setActor] = useState<Actor | null>(null);
-  const [assetID, setAssetID] = useState('');
+  const [assetID, setAssetID] = useState(() => {
+    const initial = new URLSearchParams(window.location.search).get('asset_id') ?? '';
+    return assetIDPattern.test(initial) ? initial : '';
+  });
   const [cursor, setCursor] = useState<number>();
   const query = new URLSearchParams();
   if (actor) {
@@ -147,7 +246,13 @@ function EditorAudit() {
 
   function applyAsset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setAssetID(String(new FormData(event.currentTarget).get('asset_id') ?? '').trim());
+    const next = String(new FormData(event.currentTarget).get('asset_id') ?? '').trim();
+    if (next && !assetIDPattern.test(next)) return;
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set('asset_id', next);
+    else url.searchParams.delete('asset_id');
+    window.history.replaceState(window.history.state, '', url);
+    setAssetID(next);
     setCursor(undefined);
   }
 
@@ -160,7 +265,7 @@ function EditorAudit() {
     <>
       <form className="inventory-actions audit-filters" onSubmit={applyAsset}>
         <Field
-          label="Asset ID" name="asset_id" mono maxLength={64}
+          label="Asset ID" name="asset_id" mono maxLength={64} defaultValue={assetID}
           pattern={'[a-z0-9][a-z0-9\\-]{0,63}'}
         />
         <Button type="submit">Filter by asset</Button>
