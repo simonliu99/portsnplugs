@@ -1,5 +1,7 @@
 """Event-loop admission and worker ownership for reads of a configured source."""
 
+from __future__ import annotations
+
 import asyncio
 from asyncio import shield
 from collections.abc import Callable
