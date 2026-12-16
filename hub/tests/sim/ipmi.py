@@ -30,8 +30,10 @@ def _checksummed(payload: bytes) -> bytes:
     return payload + bytes((-sum(payload) % 256,))
 
 
-def _answer(request: bytes, data: bytes, completion: int = 0) -> bytes:
+def _answer(request: bytes, data: bytes, completion: int = 0, *, command_override: int | None = None) -> bytes:
     address, netfn, _, sender, sequence, command = request[:6]
+    if command_override is not None:
+        command = command_override
     return _checksummed(bytes((sender, netfn + 4))) + _checksummed(
         bytes((address, sequence, command, completion)) + data,
     )
@@ -70,7 +72,10 @@ class _Exchange:
         encryptor = Cipher(algorithms.AES(self.k2), modes.CBC(iv)).encryptor()
         protected = iv + encryptor.update(result + padding + bytes((size,))) + encryptor.finalize()
         kind = 0x40 if fault == "integrity_only" else 0xC0
-        reply = _packet(kind, protected, self.console, number) + b"\xff\xff\x02\x07"
+        console = self.console
+        if fault == "reply_session":
+            console = bytes((console[0] ^ 1,)) + console[1:]
+        reply = _packet(kind, protected, console, number) + b"\xff\xff\x02\x07"
         signature = _sign(self.k1, reply[4:])[:16]
         if fault == "packet_mac":
             signature = bytes((signature[0] ^ 1,)) + signature[1:]
@@ -187,7 +192,12 @@ class Peer:
             suite = bytes.fromhex("0000000800000000 0100000800000000 0200000800000000")
         if self.fault == "sha1":
             return _packet(0x11, bytes((tag, 4, 0, 0)) + session.console)
-        return _packet(0x11, bytes((tag, 0, maximum, 0)) + session.console + managed + suite)
+        console = session.console
+        if self.fault == "open_tag":
+            tag = (tag + 1) & 0xFF
+        if self.fault == "open_console":
+            console = bytes((console[0] ^ 1,)) + console[1:]
+        return _packet(0x11, bytes((tag, 0, maximum, 0)) + console + managed + suite)
 
     def _challenge(self, payload: bytes, session: _Exchange) -> bytes:
         session.client_nonce = payload[8:24]
@@ -224,7 +234,8 @@ class Peer:
             if self._record("privilege"):
                 return None
             response = b"\x04" if self.fault == "operating_role" else b"\x02"
-            fault = self.fault if self.fault in {"packet_mac", "integrity_only", "padding"} else ""
+            if self.fault in {"packet_mac", "integrity_only", "padding", "reply_session", "reply_command"}:
+                fault = self.fault
         elif command == (0, 1):
             assert not data
             if self._record("chassis"):
@@ -237,4 +248,5 @@ class Peer:
             assert command == (6, 0x3C) and data == session.managed
             self._record("close")
             response = b""
-        return session.encrypt(_answer(message, response, completion), fault)
+        command_override = 0x3A if fault == "reply_command" else None
+        return session.encrypt(_answer(message, response, completion, command_override=command_override), fault)

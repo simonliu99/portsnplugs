@@ -93,6 +93,9 @@ def test_ipmi_guard_positive_control(monkeypatch: pytest.MonkeyPatch) -> None:
         query = bytes.fromhex("20 18 c8 20 00 38 8e 02 18")
         await session._send(ipmi._Phase.CAPABILITIES, query)
         assert writes == [bytes.fromhex("06 00 ff 07 00 00 00 00 00 00 00 00 00 09") + query]
+        with pytest.raises(ReaderFailure, match="^refused$"):
+            await session._send(ipmi._Phase.CAPABILITIES, query)
+        assert len(writes) == 1
 
     asyncio.run(check())
 
@@ -315,6 +318,25 @@ def test_ipmi_decoder_rejects_bad_frames(peer: simulator.Peer, fault: str, failu
     peer.fault = fault
     with pytest.raises(ReaderFailure, match=f"^{failure}$"):
         asyncio.run(_read(peer))
+
+
+@pytest.mark.parametrize(("fault", "expected"), [
+    ("open_tag", _EXCHANGE[:2]),
+    ("open_console", _EXCHANGE[:2]),
+    ("reply_session", _EXCHANGE[:5] + ["close"]),
+    ("reply_command", _EXCHANGE[:5] + ["close"]),
+])
+def test_ipmi_decoder_rejects_uncorrelated_replies(
+    peer: simulator.Peer, fault: str, expected: list[str],
+) -> None:
+    peer.fault = fault
+    with pytest.raises(ReaderFailure, match="^invalid_reply$"):
+        asyncio.run(_read(peer))
+    assert peer.trace(len(expected)) == expected
+
+    peer.fault = ""
+    assert asyncio.run(_read(peer)).identities == (simulator.IDENTITY,)
+    assert peer.trace(len(expected) + len(_EXCHANGE)) == expected + _EXCHANGE
 
 
 def test_ipmi_decoder_authenticates_before_decrypting(monkeypatch: pytest.MonkeyPatch) -> None:

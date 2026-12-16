@@ -3,17 +3,19 @@ import shutil
 from base64 import b64encode
 from collections.abc import Callable, Sequence
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hub import backup as recovery
+from hub.app import create_app
 from hub.db import connect
 from hub.inventory.seed import export_seed
 from hub.live import LiveVolume, load_site
 from hub.models import stamp
-from hub.tests.bmc import AUTHORIZATION, IDENTITY, PAIR, create, leaves, peer_at
+from hub.tests.bmc import AUTHORIZATION, IDENTITY, PAIR, create, draft, leaves, peer_at
 from hub.tests.readers import (
     READERS,
     SITE_ID,
@@ -27,6 +29,7 @@ from hub.tests.readers import (
 from hub.tests.sentry import poll
 from hub.tests.sim import ipmi
 from hub.tests.sim.redfish import OTHER_UUID, ROOT, Certificate, Peer, Reply
+from hub.tests.support import provision
 from hub.tests.test_backup import local_storage
 from hub.tests.test_bmc_auto import configuration, ipmi_at, pairs
 
@@ -117,6 +120,77 @@ def test_bmc_invalid_credentials_get_constant_422(
                 assert response.json() == {"detail": [{
                     "type": "invalid_request", "loc": ["body"], "msg": "Invalid request",
                 }]}
+        assert peer.connections == 0
+
+
+@pytest.mark.parametrize(("pair_set", "accepted"), [
+    ({"redfish": PAIR}, True),
+    ({"ipmi": ipmi.PAIR}, True),
+    ({"redfish": PAIR, "ipmi": ipmi.PAIR}, True),
+    ({}, False),
+    ({"redfish": None, "ipmi": ipmi.PAIR}, False),
+    ({"redfish": PAIR, "ipmi": None}, False),
+    (None, True),
+])
+def test_bmc_credential_schema_matches_requests(
+    readers: ReaderCase, peer_at: Callable[..., Peer], pair_set: dict[str, Any] | None, accepted: bool,
+) -> None:
+    schema = create_app(fixture="minimal", origin="http://localhost").openapi()["components"]["schemas"]
+    fields = {
+        "redfish": {"$ref": "#/components/schemas/RedfishCredential"},
+        "ipmi": {"$ref": "#/components/schemas/IpmiCredential"},
+    }
+    variants = schema["BmcCredential"]["anyOf"]
+    assert [variant["required"] for variant in variants] == [["redfish"], ["ipmi"]]
+    for variant in variants:
+        assert variant["properties"] == fields and variant["additionalProperties"] is False
+    for model in ("SourceCreate", "SourceUpdate"):
+        request = schema[model]
+        assert "credential" not in request.get("required", [])
+        choices = request["properties"]["credential"]["anyOf"]
+        assert {"$ref": "#/components/schemas/BmcCredential"} in choices
+        assert {"type": "null"} in choices
+        if pair_set is None:
+            admitted = {"type": "null"} in choices
+        else:
+            admitted = any(set(variant["required"]) <= pair_set.keys() for variant in variants) and all(
+                key in fields and schema[fields[key]["$ref"].rsplit("/", 1)[-1]]["type"] == "object"
+                and isinstance(pair, dict) for key, pair in pair_set.items()
+            )
+        assert admitted is accepted
+
+    peer = peer_at()
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        created = client.post(READERS, headers=security, json=draft(peer, credential=pair_set))
+        if accepted:
+            assert created.status_code == 201
+            source = created.json()
+            assert client.delete(f"{READERS}/{source['id']}", headers=security).status_code == 204
+        else:
+            assert created.status_code == 422
+        previous = create(client, security, peer)
+        source_id = previous["id"]
+        patch_url = f"{READERS}/{source_id}"
+        omitted = change(client, security, source_id, 1, interval_seconds=45)
+        row_query = "SELECT secret_json FROM reader_credentials WHERE source_id = ?"
+        preserved, = query(readers.database, row_query, source_id)
+        assert json.loads(preserved["secret_json"]) == {"redfish": PAIR}
+        updated = client.patch(
+            patch_url, headers={**security, "If-Match": f'"reader-{omitted["revision"]}"'}, json={"credential": pair_set},
+        )
+        if accepted:
+            assert updated.status_code == 200
+            rows = query(readers.database, row_query, source_id)
+            assert [json.loads(row["secret_json"]) for row in rows] == ([] if pair_set is None else [pair_set])
+        else:
+            for response in (created, updated):
+                assert response.status_code == 422
+                assert response.json() == {"detail": [{
+                    "type": "invalid_request", "loc": ["body"], "msg": "Invalid request",
+                }]}
+            preserved, = query(readers.database, row_query, source_id)
+            assert json.loads(preserved["secret_json"]) == {"redfish": PAIR}
         assert peer.connections == 0
 
 
@@ -290,6 +364,21 @@ def test_bmc_plain_backup_preserves_credentials_and_dispatch(
             _assert_retained(dict(rejected), dict(reading), failure)
             assert active_udp.trace(datagrams + 3)[datagrams:] == ["capabilities", "open", "rakp1"]
             assert active.connections == before_active
+            if failure == "identity_mismatch":
+                assert rejected["identity_mismatch"] == 1
+                with restored_case.app() as client:
+                    restored_case.signed_in(client, provision(restored))
+                    response = client.get(f"/api/v1/nodes/{running['asset_id']}")
+                    assert response.status_code == 200
+                    bmc = response.json()["node"]["bmc"]
+                state = bmc["observation"]
+                assert (state["identity"], state["quality"], state["failure"], state["provenance"]) == (
+                    "mismatch", "mismatch", "identity_mismatch", "IPMI 2.0",
+                )
+                assert datetime.fromisoformat(state["collected_at"]) == datetime.fromisoformat(reading["collected_at"])
+                assert (bmc["power"]["value"], bmc["health"]["value"]) == (
+                    observed["sample"]["power"], observed["sample"]["health"],
+                )
         return
     assert (received_active, received_inactive) == (4, 0)
     assert any(

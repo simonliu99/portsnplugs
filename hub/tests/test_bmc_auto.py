@@ -17,6 +17,7 @@ from hub.tests.readers import READERS, ReaderCase, change, enable, observation, 
 from hub.tests.sentry import poll
 from hub.tests.sim import ipmi
 from hub.tests.sim.redfish import COLLECTION, OTHER_UUID, ROOT, Certificate, Peer, Reply, Request
+from hub.tests.test_reader_sources import audit_events
 
 __all__ = ["leaves", "peer_at"]
 
@@ -55,28 +56,18 @@ def _assert_selected(result: dict[str, Any], identity: str, provenance: str) -> 
     assert result.get("identities") == [identity], f"expected {provenance} result"
 
 
-@pytest.mark.parametrize("outcome", ["healthy", "refused", "connect-timeout", "404", "410", "preview"])
+@pytest.mark.parametrize("outcome", ["healthy", "refused", "404", "410", "preview"])
 def test_bmc_auto_prefers_redfish_and_falls_back_only_for_absence(
-    readers: ReaderCase, peer_at: Callable[..., Peer], ipmi_at: Callable[..., ipmi.Peer],
-    monkeypatch: pytest.MonkeyPatch, outcome: str,
+    readers: ReaderCase, peer_at: Callable[..., Peer], ipmi_at: Callable[..., ipmi.Peer], outcome: str,
 ) -> None:
     https, udp = peer_at(), ipmi_at()
     settings = configuration(https, udp)
     with socket.socket() as no_https, readers.app() as client:
         no_https.bind(("127.0.0.1", 0))
         port = https.port
-        if outcome in {"refused", "connect-timeout"}:
+        if outcome == "refused":
             port = no_https.getsockname()[1]
             settings["redfish_sha256"] = None
-        if outcome == "connect-timeout":
-            connect = asyncio.SelectorEventLoop.sock_connect
-
-            async def pre_connect(loop: asyncio.SelectorEventLoop, sock: socket.socket, address: tuple[str, int]) -> None:
-                if sock.type == socket.SOCK_STREAM and address[1] == port:
-                    raise TimeoutError
-                await connect(loop, sock, address)
-
-            monkeypatch.setattr(asyncio.SelectorEventLoop, "sock_connect", pre_connect)
         if outcome in {"404", "410"}:
             https.replies[ROOT] = Reply(int(outcome))
         if outcome == "preview":
@@ -97,6 +88,82 @@ def test_bmc_auto_prefers_redfish_and_falls_back_only_for_absence(
             if outcome in {"404", "410"}:
                 request = https.trace(1)[0].request
                 assert request and request.path == ROOT and "authorization" not in request.headers
+        assert not query(readers.database, "SELECT object_id FROM source_bindings")
+
+
+@pytest.mark.parametrize(("source_timeout", "connect_limit"), [(3, 1.0), (12, 2.0)])
+def test_bmc_auto_connect_subdeadline_expires_before_the_read_budget(
+    readers: ReaderCase, peer_at: Callable[..., Peer], ipmi_at: Callable[..., ipmi.Peer],
+    monkeypatch: pytest.MonkeyPatch, source_timeout: int, connect_limit: float,
+) -> None:
+    https, udp = peer_at(), ipmi_at()
+    timeout = asyncio.timeout
+    connect = asyncio.SelectorEventLoop.sock_connect
+    ipmi_read = ipmi_reader.read
+    timers: dict[asyncio.Task[Any], list[tuple[float | None, asyncio.Timeout]]] = {}
+    events: list[str] = []
+
+    def record_timeout(delay: float | None) -> asyncio.Timeout:
+        timer = timeout(delay)
+        task = asyncio.current_task()
+        assert task is not None
+        timers.setdefault(task, []).append((delay, timer))
+        return timer
+
+    def read_timers() -> tuple[asyncio.Timeout, asyncio.Timeout]:
+        task = asyncio.current_task()
+        assert task is not None
+        configured = timers[task]
+        assert [delay for delay, _ in configured] == [source_timeout, connect_limit]
+        return configured[0][1], configured[1][1]
+
+    async def pending_connect(
+        loop: asyncio.SelectorEventLoop, sock: socket.socket, address: tuple[str, int],
+    ) -> None:
+        if sock.type != socket.SOCK_STREAM or address[1] != https.port:
+            await connect(loop, sock, address)
+            return
+        outer, inner = read_timers()
+        outer_deadline, inner_deadline = outer.when(), inner.when()
+        assert outer_deadline is not None and inner_deadline is not None
+        assert inner_deadline < outer_deadline
+        blocked: asyncio.Future[None] = loop.create_future()
+
+        def expire_connect() -> None:
+            assert not blocked.done()
+            events.append("connect pending")
+            inner.reschedule(loop.time())
+
+        loop.call_soon(expire_connect)
+        try:
+            await blocked
+        finally:
+            assert blocked.cancelled() and inner.expired() and not outer.expired()
+            events.append("connect budget expired")
+
+    async def read_with_remaining_budget(
+        host: str, port: int, credential: ipmi_reader.IpmiCredential, required: str | None, *,
+        deadline: float, identity_only: bool = False,
+    ) -> Found:
+        outer, inner = read_timers()
+        assert inner.expired() and not outer.expired() and deadline == outer.when()
+        found = await ipmi_read(host, port, credential, required, deadline=deadline, identity_only=identity_only)
+        assert not outer.expired() and deadline == outer.when()
+        events.append("IPMI completed within the outer budget")
+        return found
+
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = create(client, security, https, options=configuration(https, udp), credential=pairs(udp),
+                        timeout_seconds=source_timeout)
+        with monkeypatch.context() as patches:
+            patches.setattr(asyncio, "timeout", record_timeout)
+            patches.setattr(asyncio.SelectorEventLoop, "sock_connect", pending_connect)
+            patches.setattr(ipmi_reader, "read", read_with_remaining_budget)
+            _assert_selected(discover(client, security, source), ipmi.IDENTITY, "IPMI 2.0")
+        assert events == ["connect pending", "connect budget expired", "IPMI completed within the outer budget"]
+        _assert_fallback_trace(udp.trace(6))
+        assert https.connections == 0
         assert not query(readers.database, "SELECT object_id FROM source_bindings")
 
 
@@ -301,6 +368,40 @@ def _assert_legacy_mode(options: dict[str, Any]) -> None:
 
 def _assert_binding_unchanged(before: str, after: str) -> None:
     assert after == before, "binding immutability"
+
+
+def test_bmc_ipmi_port_change_is_audited_as_target_change(
+    readers: ReaderCase, peer_at: Callable[..., Peer], ipmi_at: Callable[..., ipmi.Peer],
+) -> None:
+    https, udp, replacement = peer_at(), ipmi_at(), ipmi_at()
+    options = configuration(https, udp, protocol="ipmi")
+    with readers.app() as client:
+        security = readers.signed_in(client)
+        source = create(client, security, https, options=options, credential={"ipmi": udp.pair})
+        enable(client, security, source["id"], source["revision"], ipmi.IDENTITY)
+        before = client.get(READERS).json()["sources"][0]
+        assert before["enabled"] and before["options"]["ipmi_port"] == udp.port
+        assert replacement.port != udp.port
+
+        edited = change(
+            client, security, source["id"], before["revision"], options={**options, "ipmi_port": replacement.port},
+        )
+        after = client.get(READERS).json()["sources"][0]
+        assert after["options"]["ipmi_port"] == replacement.port
+        assert (after["host"], after["port"], after["identity"]) == (
+            before["host"], before["port"], ipmi.IDENTITY,
+        )
+        assert not after["enabled"] and source["id"] not in readers.scheduled()
+
+        change(client, security, source["id"], edited["revision"], interval_seconds=45)
+        edits = [event["after"] for event in audit_events(client)
+                 if event["action"] == "reader_source.update" and event["subject"]["id"] == source["id"]]
+        assert [(edit["changed"], edit["target_changed"]) for edit in edits] == [
+            (["options"], True), (["interval_seconds"], False),
+        ]
+        for edit in edits:
+            assert {"host", "port", "ipmi_port", "options"}.isdisjoint(edit)
+            assert all(value not in (https.host, https.port, udp.port, replacement.port) for value in edit.values())
 
 
 def test_bmc_redfish_only_rows_keep_their_protocol_after_upgrade(

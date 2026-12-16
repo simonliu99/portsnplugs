@@ -378,8 +378,9 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
     row = source_row(conn, source_id)
     if row["revision"] != revision:
         raise Stale("Reader source changed")
+    previous_options = options_of(row)
     current = {
-        "host": row["host"], "port": row["port"], "options": options_of(row),
+        "host": row["host"], "port": row["port"], "options": previous_options,
         "interval_seconds": row["interval_seconds"], "timeout_seconds": row["timeout_seconds"],
         "freshness_seconds": row["freshness_seconds"],
     }
@@ -399,9 +400,12 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
     except ValueError as exc:
         raise write.MutationError(str(exc)) from None
     host = checked_host(settings.host, context.policy, adapter=row["adapter"])
+    ipmi_port_changed = False
     if row["adapter"] == "bmc":
         require_bmc_host(conn, host, source_id)
         assert isinstance(settings.options, bmc.BmcOptions)
+        assert isinstance(previous_options, bmc.BmcOptions)
+        ipmi_port_changed = settings.options.ipmi_port != previous_options.ipmi_port
         if row["object_id"] is not None:
             try:
                 bmc.selected_protocol(settings.options, row["object_id"])
@@ -424,7 +428,8 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
         write_credential(conn, source_id, draft.credential)
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.update", source_id, row["asset_id"], row["adapter"], changed=changed,
-        target_changed=bool({"host", "port"} & set(changed)), credential_changed=credential_changed,
+        target_changed=ipmi_port_changed or bool({"host", "port"} & set(changed)),
+        credential_changed=credential_changed,
         generation=generation,
     ))
     return int(row["revision"]) + 1

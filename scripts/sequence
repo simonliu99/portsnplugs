@@ -214,6 +214,7 @@ for phase in "${steps[@]}"; do
                 ipmi-bounds)
                     tests=(hub/tests/test_ipmi_reader.py::test_ipmi_socket_closes_on_timeout_and_cancellation
                            hub/tests/test_ipmi_reader.py::test_ipmi_decoder_rejects_bad_frames
+                           hub/tests/test_ipmi_reader.py::test_ipmi_decoder_rejects_uncorrelated_replies
                            hub/tests/test_ipmi_reader.py::test_ipmi_decoder_authenticates_before_decrypting
                            hub/tests/test_ipmi_reader.py::test_ipmi_bounds_refuse_expired_send_and_over_budget_receive
                            hub/tests/test_bmc_auto.py::test_ipmi_discover_timeout_releases_reader_slot
@@ -347,10 +348,12 @@ for phase in "${steps[@]}"; do
                                    hub/tests/test_bmc_reader.py::test_bmc_duplicate_host_refused_on_create_and_patch
                                    hub/tests/test_bmc_reader.py::test_bmc_changed_during_enable_cannot_land
                                    hub/tests/test_bmc_auto.py::test_bmc_enable_preflight_follows_confirmed_protocol
+                                   hub/tests/test_bmc_auto.py::test_bmc_ipmi_port_change_is_audited_as_target_change
                                    hub/tests/test_bmc_auto.py::test_bmc_redfish_only_rows_keep_their_protocol_after_upgrade
                                    hub/tests/test_bmc_backup.py::test_bmc_clear_credentials_disables_dispatch) ;;
                 bmc-secrets) tests=(hub/tests/test_bmc_backup.py::test_bmc_credentials_stay_out_of_public_surfaces
                                     hub/tests/test_bmc_backup.py::test_bmc_invalid_credentials_get_constant_422
+                                    hub/tests/test_bmc_backup.py::test_bmc_credential_schema_matches_requests
                                     hub/tests/test_ipmi_reader.py::test_ipmi_credentials_are_not_logged) ;;
                 redfish-trust) tests=(hub/tests/test_redfish_reader.py::test_redfish_pins_the_socket_that_sends_basic
                                       hub/tests/test_redfish_reader.py::test_redfish_send_requires_verified_pin

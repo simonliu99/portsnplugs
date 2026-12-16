@@ -149,8 +149,10 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
               Clear all stored BMC credentials
             </label>
           )}
-          {source?.redfish_credential_set && source?.ipmi_credential_set && (
-            <p className="text-sm text-muted-foreground">Re-enter both configured pairs when changing either password.</p>
+          {source?.credential_set && (
+            <p className="text-sm text-muted-foreground">
+              Entering any credentials replaces the saved set. Re-enter each pair you want to keep.
+            </p>
           )}
         </>
       )}
@@ -326,7 +328,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
         if (clear) {
           settings.credential = null;
         } else {
-          const credential: Schema['BmcCredential'] = {};
+          const credential: Partial<Schema['BmcCredential']> = {};
           for (const transport of ['redfish', 'ipmi'] as const) {
             const username = String(fields.get(transport + '_username') ?? '');
             const password = String(fields.get(transport + '_password') ?? '');
@@ -336,7 +338,8 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             }
             if (username && password) credential[transport] = { username, password };
           }
-          if (credential.redfish || credential.ipmi) settings.credential = credential;
+          if (credential.redfish) settings.credential = { ...credential, redfish: credential.redfish };
+          else if (credential.ipmi) settings.credential = { ipmi: credential.ipmi };
         }
       } else if (clear || community) {
         settings.credential = clear ? null : { community };

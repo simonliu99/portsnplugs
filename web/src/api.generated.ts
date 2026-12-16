@@ -798,8 +798,15 @@ export interface components {
         };
         /** BmcCredential */
         BmcCredential: {
-            redfish?: components["schemas"]["RedfishCredential"] | null;
-            ipmi?: components["schemas"]["IpmiCredential"] | null;
+            /** Redfish */
+            redfish: components["schemas"]["RedfishCredential"];
+            /** Ipmi */
+            ipmi?: components["schemas"]["IpmiCredential"];
+        } | {
+            /** Redfish */
+            redfish?: components["schemas"]["RedfishCredential"];
+            /** Ipmi */
+            ipmi: components["schemas"]["IpmiCredential"];
         };
         /** BmcOptions */
         BmcOptions: {
