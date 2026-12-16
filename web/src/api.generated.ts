@@ -696,7 +696,7 @@ export interface components {
         /** AuditPage */
         AuditPage: {
             /** Events */
-            events: components["schemas"]["AuditEntry"][];
+            events: (components["schemas"]["AuditEntry"] | components["schemas"]["UnavailableAuditEntry"])[];
             /** Next Cursor */
             next_cursor: number | null;
         };
@@ -1362,6 +1362,16 @@ export interface components {
             ports: components["schemas"]["Port"][];
             /** Lags */
             lags: components["schemas"]["Lag"][];
+        };
+        /** UnavailableAuditEntry */
+        UnavailableAuditEntry: {
+            /** Id */
+            id: number;
+            /**
+             * Action
+             * @constant
+             */
+            action: "unavailable";
         };
         /** UpsView */
         UpsView: {

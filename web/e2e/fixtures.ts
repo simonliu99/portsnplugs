@@ -25,13 +25,15 @@ type FixtureServer = FixtureInfo & {
 };
 
 export const test = base.extend<{
-  seeded: boolean; live: boolean; webExport: boolean; manualBmc: boolean; fixtureServer: FixtureServer;
+  seeded: boolean; live: boolean; webExport: boolean; manualBmc: boolean; mixedAudit: boolean;
+  fixtureServer: FixtureServer;
 }>({
   seeded: [true, { option: true }],
   live: [false, { option: true }],
   webExport: [false, { option: true }],
   manualBmc: [false, { option: true }],
-  fixtureServer: async ({ seeded, live, webExport, manualBmc }, use) => {
+  mixedAudit: [false, { option: true }],
+  fixtureServer: async ({ seeded, live, webExport, manualBmc, mixedAudit }, use) => {
     const run = process.env.PORTSNPLUGS_BROWSER_RUN;
     const python = process.env.PORTSNPLUGS_BROWSER_PYTHON;
     if (!run || !python) throw new Error('Run the browser suite through hub.tests.browser');
@@ -42,6 +44,7 @@ export const test = base.extend<{
     const args = ['-m', 'hub.tests.browser', '--serve', directory, profile];
     if (webExport) args.push('--web-export');
     if (manualBmc) args.push('--manual-bmc');
+    if (mixedAudit) args.push('--mixed-audit');
     const child = spawn(python, args, {
       cwd: resolve(import.meta.dirname, '../..'),
       env: { ...process.env, HOME: caseHome },

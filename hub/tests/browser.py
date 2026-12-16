@@ -5,7 +5,7 @@ import secrets
 import socket
 import sys
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -14,7 +14,7 @@ import uvicorn
 
 from hub.app import create_app
 from hub.auth.store import create_account
-from hub.db import initialize
+from hub.db import connect, initialize, transaction
 from hub.demo import fixture_import, fixture_initialize, fixture_open
 from hub.live import LiveVolume, load_site
 from hub.readers import store
@@ -45,7 +45,29 @@ class BrowserServer(uvicorn.Server):
             self.ready.set()
 
 
-async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: bool) -> None:
+def insert_mixed_audit_fixture(database: Path) -> None:
+    with closing(connect(database)) as conn, transaction(conn, write=True):
+        seed = conn.execute(
+            "SELECT actor_id, actor_label, occurred_at FROM audit_events WHERE action = 'seed'",
+        ).fetchone()
+        assert seed is not None and seed["actor_id"] is not None
+        # One marker follows 24 supported rows on the first page. The real seed stays on page two.
+        rows = [("synthetic-browser-incompatible", "{synthetic-mixed-canary")]
+        rows.extend(("asset.update", json.dumps({
+            "kind": "switch", "name": f"Synthetic mixed switch {index}",
+            "has_management_address": False, "retired": False, "outside_schema": "synthetic-mixed-canary",
+        })) for index in range(1, 25))
+        for action, after in rows:
+            event_id = conn.execute(
+                """INSERT INTO audit_events (
+                    actor_kind, actor_id, actor_label, occurred_at, action, subject_kind, subject_id, after_json
+                ) VALUES ('host', ?, ?, ?, ?, 'asset', 'fabric', ?)""",
+                (seed["actor_id"], seed["actor_label"], seed["occurred_at"], action, after),
+            ).lastrowid
+            conn.execute("INSERT INTO audit_event_assets VALUES (?, 'fabric')", (event_id,))
+
+
+async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: bool, mixed_audit: bool) -> None:
     database = run_dir / "inventory.db"
     site = Path("fixtures/generic/site.json") if profile == "live" else None
     if site is not None:
@@ -53,8 +75,10 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
         initialize(database, volume.site.site_id, volume.site.name, volume.profile)
     else:
         fixture_initialize(database, "dual")
-        if profile == "seeded":
+        if profile == "seeded" or mixed_audit:
             fixture_import(database, "dual", "browser-fixture")
+        if mixed_audit:
+            insert_mixed_audit_fixture(database)
     export_file = None
     if web_export:
         source = seeded_fixture(run_dir / "export-source")
@@ -229,6 +253,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "--serve":
         asyncio.run(serve_case(
             Path(sys.argv[2]), sys.argv[3], "--web-export" in sys.argv[4:], "--manual-bmc" in sys.argv[4:],
+            "--mixed-audit" in sys.argv[4:],
         ))
     else:
         raise SystemExit(asyncio.run(run(Path(sys.argv[1]), sys.argv[2:])))
