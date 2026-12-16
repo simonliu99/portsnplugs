@@ -45,7 +45,16 @@ func (r *recorder) WriteTo(buf []byte, addr net.Addr) (int, error) {
 }
 
 func (r *recorder) packet(direction string, p []byte) {
-	if len(p) < 16 || p[4] != 6 {
+	if len(p) < 5 {
+		r.event(map[string]any{"event": "envelope", "direction": direction, "kind": "truncated"})
+		return
+	}
+	if p[4] != 6 {
+		r.event(map[string]any{"event": "envelope", "direction": direction, "kind": "legacy", "auth_type": p[4]})
+		return
+	}
+	if len(p) < 16 {
+		r.event(map[string]any{"event": "envelope", "direction": direction, "kind": "truncated"})
 		return
 	}
 	kind := p[5] & 0x3f

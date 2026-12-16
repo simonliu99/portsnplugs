@@ -269,7 +269,9 @@ def test_bmc_plain_backup_preserves_credentials_and_dispatch(
     )
     assert eligible == [running["id"]]
     assert views[running["id"]]["identity"] == bound and views[disabled["id"]]["identity"] == disabled_id
-    _assert_restore_sample(reading["collected_at"], json.loads(reading["sample_json"])["sample"], stamp(expected_time))
+    observed = json.loads(reading["sample_json"])
+    _assert_restore_protocol(observed["provenance"], "IPMI 2.0" if uses_ipmi else "Redfish")
+    _assert_restore_sample(reading["collected_at"], observed["sample"], stamp(expected_time))
     assert len(inactive_udp.trace()) == before_inactive_udp
     if uses_ipmi:
         assert received_active == received_inactive == 0
@@ -329,6 +331,10 @@ def _assert_eligibility(enabled_source: bool, disabled_source: bool) -> None:
     assert not disabled_source, "restored disabled source is eligible"
 
 
+def _assert_restore_protocol(protocol: str, expected: str) -> None:
+    assert protocol == expected, "restored source changed its bound protocol"
+
+
 def _assert_retained(rejected: dict[str, Any], previous: dict[str, Any], failure: str) -> None:
     assert rejected["failure"] == failure and (
         rejected["collected_at"], rejected["sample_json"],
@@ -348,6 +354,9 @@ def test_bmc_defensive_restore_checkers() -> None:
         _assert_eligibility(False, False)
     with pytest.raises(AssertionError, match="restored disabled source is eligible"):
         _assert_eligibility(True, True)
+    _assert_restore_protocol("IPMI 2.0", "IPMI 2.0")
+    with pytest.raises(AssertionError, match="restored source changed its bound protocol"):
+        _assert_restore_protocol("Redfish", "IPMI 2.0")
     for failure in ("auth_failed", "identity_mismatch"):
         with pytest.raises(AssertionError, match="rejected read replaced"):
             _assert_retained(

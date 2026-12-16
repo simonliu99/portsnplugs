@@ -38,7 +38,7 @@ def check(directory: Path) -> None:
     for event in ipmi:
         if event["event"] == "ready":
             continue
-        if event.get("event") == "command" and event.get("command") == 0x38:
+        if event.get("direction") == "request" and event.get("kind") == "legacy":
             exchanges.append([])
         assert exchanges, "Missing IPMI capabilities event"
         exchanges[-1].append(event)

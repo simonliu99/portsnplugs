@@ -129,12 +129,14 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
             <p className="text-sm text-muted-foreground">
               Enter the fingerprint from the BMC console, or leave it blank and compare it when you discover the device.
             </p>
+          </>}
+          {(protocol !== 'ipmi' || source?.redfish_credential_set) && <>
             <Field label="Redfish username" name="redfish_username" maxLength={128} autoComplete="off"
               spellCheck={false} disabled={clear} />
             <Field label="Redfish password" name="redfish_password" type="password" maxLength={128}
               autoComplete="new-password" disabled={clear} />
           </>}
-          {protocol !== 'redfish' && <>
+          {(protocol !== 'redfish' || source?.ipmi_credential_set) && <>
             <Field label="IPMI username" name="ipmi_username" maxLength={16} autoComplete="off"
               spellCheck={false} disabled={clear} />
             <Field label="IPMI password" name="ipmi_password" type="password" maxLength={20}
@@ -410,13 +412,13 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                     {source.enabled ? 'Enabled' : 'Disabled'}
                     {source.restore_inhibited && <div className="link-proof">Needs re-enable after restore</div>}
                     {snmp && <div className="link-proof">{source.credential_set ? 'Community set' : 'Community needed'}</div>}
-                    {options && options.protocol !== 'ipmi' && (
+                    {options && (options.protocol !== 'ipmi' || source.redfish_credential_set) && (
                       <div className="link-proof">
                         {source.redfish_credential_set ? 'Redfish credentials set' : 'Redfish credentials needed'}
-                        {' · '}{options.redfish_sha256 ? 'Certificate pin set' : 'Certificate unconfirmed'}
+                        {options.protocol !== 'ipmi' && <> · {options.redfish_sha256 ? 'Certificate pin set' : 'Certificate unconfirmed'}</>}
                       </div>
                     )}
-                    {options && options.protocol !== 'redfish' && (
+                    {options && (options.protocol !== 'redfish' || source.ipmi_credential_set) && (
                       <div className="link-proof">{source.ipmi_credential_set ? 'IPMI credentials set' : 'IPMI credentials needed'}</div>
                     )}
                   </DataTable.Cell>
