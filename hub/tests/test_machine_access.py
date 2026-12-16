@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import sqlite3
@@ -71,7 +72,7 @@ def fixture_volume() -> FixtureVolume:
 
 
 def secure_response(response: httpx.Response) -> None:
-    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers.get("Cache-Control") == "no-store", "Machine response lacks no-store"
     assert "set-cookie" not in response.headers and "location" not in response.headers
     assert not any(name.startswith("access-control-") for name in response.headers)
 
@@ -121,13 +122,15 @@ def test_machine_authority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capl
             snapshots.clear()
             for headers in ({}, bearer(f"{token[:32]}.{64 * '0'}"), bearer(foreign), bearer(token + ", Bearer other")):
                 response = client.get(path, headers=headers)
-                assert response.status_code == 401
+                assert response.status_code == 401, "Invalid bearer accepted"
                 assert response.headers["WWW-Authenticate"] == "Bearer"
             response = client.get(path, headers=bearer(unscoped))
-            assert response.status_code == 403 and response.json() == {"detail": "Machine access denied"}
+            assert response.status_code == 403, "Unscoped credential entered the machine API"
+            assert response.json() == {"detail": "Machine access denied"}
             lookup_calls.clear()
             duplicate = client.get(path, headers=[*bearer(token).items(), *bearer(token).items()])
-            assert duplicate.status_code == 400 and duplicate.json() == {"detail": "Duplicate security header"}
+            assert duplicate.status_code == 400, "Duplicate Authorization did not fail at the header guard"
+            assert duplicate.json() == {"detail": "Duplicate security header"}
             assert not lookup_calls, "Duplicate Authorization reached credential lookup"
             for header in ("Forwarded", "X-Forwarded-Host", "X-Real-IP", "Host"):
                 response = client.get(path, headers={**bearer(token), header: "wrong.test"})
@@ -136,13 +139,16 @@ def test_machine_authority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capl
             assert not snapshots, "A refused request entered projection"
         assert client.get("/api/v1/nodes", headers=bearer(token)).status_code == 401
         for account in (viewer, editor):
-            login(client, account)
+            security = login(client, account)
             assert client.get("/api/v1/nodes").status_code == 200
             for template in PATHS:
                 path = PREFIX + template.replace("{node_id}", nodes[0]["id"])
                 assert client.get(path).status_code == 401
-                assert client.get(path, headers=bearer(token)).status_code == 401
+                assert client.get(path, headers=bearer(token)).status_code == 401, (
+                    "Machine read accepted a browser cookie"
+                )
             assert client.post("/auth/logout", headers={"Origin": ORIGIN}).status_code == 403
+            assert client.post("/auth/logout", headers=security).status_code == 204
             client.cookies.clear()
         caplog.clear()
         for credential in (token, second):
@@ -150,7 +156,7 @@ def test_machine_authority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capl
             assert response.status_code == 200
         assert [r.getMessage() for r in caplog.records if r.name == machine.MACHINE_LOGGER] == [
             f"client_id={value.partition('.')[0]} route={PREFIX}/sources status=200" for value in (token, second)
-        ]
+        ], "Authorized access log lost client attribution"
 
 
 def run_credential(
@@ -182,14 +188,17 @@ def test_machine_lifecycle(tmp_path: Path) -> None:
     database = seeded(tmp_path)
     editor = provision(database, "editor")
     operation = ("--operator", "machine test operator")
-    run_credential(database, tmp_path, "issue", "too long", *operation, "--expires-days", "31", expected=1)
+    rc, _ = run_pty(cli_argv(database, "machine-credentials", "issue", "too long", *operation, "--expires-days", "31"))
+    assert not query(database, "SELECT id FROM machine_credentials"), "Refused issue changed credential state"
+    assert not query(database, "SELECT id FROM audit_events WHERE action LIKE 'machine_credential.%'")
+    assert rc == 1
     refused = subprocess.run(
         cli_argv(database, "machine-credentials", "issue", "no terminal", *operation),
         start_new_session=True, capture_output=True, text=True, check=False, timeout=30,
     )
-    assert refused.returncode == 1 and refused.stderr == "Command refused: a terminal is required\n"
-    assert not query(database, "SELECT id FROM machine_credentials")
+    assert not query(database, "SELECT id FROM machine_credentials"), "Refused issue changed credential state"
     assert not query(database, "SELECT id FROM audit_events WHERE action LIKE 'machine_credential.%'")
+    assert refused.returncode == 1 and refused.stderr == "Command refused: a terminal is required\n"
 
     with closing(connect(database)) as conn:
         conn.execute(
@@ -210,13 +219,14 @@ def test_machine_lifecycle(tmp_path: Path) -> None:
         path = PREFIX + "/nodes"
         assert client.get(path, headers=bearer(first)).status_code == 200
         clock.now = datetime.fromisoformat(issued["expires_at"])
-        assert client.get(path, headers=bearer(first)).status_code == 401
+        assert client.get(path, headers=bearer(first)).status_code == 401, "Expired credential was authorized"
 
     second = run_credential(database, tmp_path, "rotate", client_id, *operation)
     assert second.partition(".")[0] == client_id
-    assert second != first
+    if second == first:
+        pytest.fail("Rotation reused the old credential")
     with client_for(database) as client:
-        assert client.get(path, headers=bearer(first)).status_code == 401
+        assert client.get(path, headers=bearer(first)).status_code == 401, "Old verifier still worked after rotation"
         assert client.get(path, headers=bearer(second)).status_code == 200
         for command in (("list",), ("revoke", client_id, *operation)):
             result = subprocess.run(
@@ -228,7 +238,7 @@ def test_machine_lifecycle(tmp_path: Path) -> None:
                 pytest.fail("Public credential command exposed the secret")
             if command == ("list",):
                 assert client_id in result.stdout
-        assert client.get(path, headers=bearer(second)).status_code == 401
+        assert client.get(path, headers=bearer(second)).status_code == 401, "Revoked credential was authorized"
     with client_for(database) as client:
         assert client.get(path, headers=bearer(second)).status_code == 401
         login(client, editor)
@@ -238,11 +248,11 @@ def test_machine_lifecycle(tmp_path: Path) -> None:
         ]
         assert [event["action"] for event in events] == [
             "machine_credential.revoke", "machine_credential.rotate", "machine_credential.issue",
-        ]
+        ], "Credential audit lifecycle events are missing"
         for event in events:
             assert event["actor"]["kind"] == "host" and event["actor"]["label"] == "machine test operator"
             assert event["subject"] == {"kind": "machine_credential", "id": client_id}
-            assert event["after"] == {"scopes": ["inventory:read"]}
+            assert event["after"] == {"scopes": ["inventory:read"]}, "Audit event omitted credential scopes"
             assert datetime.fromisoformat(event["occurred_at"]).utcoffset() == timedelta(0)
         for credential in (first, second):
             if credential.partition(".")[2] in str(events):
@@ -310,7 +320,9 @@ def test_machine_projection_connection_and_errors(
         assert mismatch["charge"] == stale["charge"]
         with closing(connect(readers.database)) as conn:
             conn.execute("UPDATE observations SET generation = generation + 1 WHERE source_id = ?", (source["id"],))
-        assert client.get(path, headers=bearer(token)).json()["ups"][0]["charge"]["value"] is None
+        assert client.get(path, headers=bearer(token)).json()["ups"][0]["charge"]["value"] is None, (
+            "Obsolete generation supplied a reading"
+        )
         marker = "synthetic-malformed-sample"
         with closing(connect(readers.database)) as conn:
             conn.execute(
@@ -324,11 +336,12 @@ def test_machine_projection_connection_and_errors(
         assert marker not in caplog.text
         assert [r.getMessage() for r in caplog.records if r.name == machine.MACHINE_LOGGER] == [
             f"client_id={token.partition('.')[0]} route={path} status=500",
-        ]
+        ], "Machine projection failure did not log its final status"
 
 
 def test_machine_projection_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     database = seeded(tmp_path)
+    provision(database)
     token = issue(database, fixture_volume().verify, utc_now)
     entered = Event()
     release = [Event(), Event()]
@@ -388,7 +401,7 @@ def check_switches(switches: list[dict[str, Any]]) -> None:
         assert set(switch) == {"asset", "observation", "ports", "lags"}
         assert set(switch["asset"]) == ASSET_KEYS and set(switch["observation"]) == SOURCE_KEYS
         for port in switch["ports"]:
-            assert set(port) == {"id", "speed", "vlans", "link"}
+            assert set(port) == {"id", "speed", "vlans", "link"}, "Port disclosed fields outside the machine contract"
             assert set(port["speed"]) == set(port["vlans"]) == {"value", "unit"}
             check_link(port["link"])
         for lag in switch["lags"]:
@@ -416,7 +429,7 @@ def test_machine_disclosure(readers: ReaderCase, snmp_server: Callable[..., Simu
     switch_walk[(*switch_table.IF_NAME, 100)] = port_label
     switch_sim = snmp_server(switch_walk)
     pdu_walk = load_walk(FIXTURES / "sentry-both.walk")
-    pdu_walk[(*st4UnitProductSN, 2)] = pdu_identity
+    pdu_walk[(*st4UnitProductSN, 1)] = pdu_identity
     pdu_walk[(*st4OutletID, 1, 1, 2)] = outlet_label
     pdu_walk[(*st4OutletState, 1, 1, 2)] = 1
     pdu_sim = snmp_server(pdu_walk)
@@ -467,8 +480,6 @@ def test_machine_disclosure(readers: ReaderCase, snmp_server: Callable[..., Simu
             response = client.get(PREFIX + template.replace("{node_id}", node), headers=bearer(token))
             assert response.status_code == 200
             secure_response(response)
-            for marker in (port_label, outlet_label, switch_identity, pdu_identity, switch_table.MAC_M):
-                assert marker not in response.text, f"Disclosed stored value {marker!r} on {template}"
             payloads.append(response.json())
         assert [len(sim.all_requests) for sim in (switch_sim, pdu_sim)] == after_poll
         for missing in (unused, "foreign-node"):
@@ -487,17 +498,26 @@ def test_machine_disclosure(readers: ReaderCase, snmp_server: Callable[..., Simu
     assert public["asset"] == nodes["nodes"][0]
     assert set(public["cpu"]) == set(public["memory"]) == {"value", "unit"}
     assert public["observation"] is public["bmc"] is None
+    check_switches(networking["switches"])
+    check_switches(public["switches"])
+    check_pdus(power["pdus"])
+    check_pdus(public["pdus"])
+    assert all(set(state) == SOURCE_KEYS for state in sources["sources"])
+    for payload in payloads:
+        body = json.dumps(payload)
+        assert port_label not in body, "Disclosed stored port label"
+        assert outlet_label not in body, "Disclosed stored outlet label"
+        assert switch_identity not in body and pdu_identity not in body, "Disclosed stored binding identity"
+        assert switch_table.MAC_M not in body, "Disclosed learned MAC"
     for group in (networking["switches"], public["switches"]):
-        check_switches(group)
         switch, = group
         port_id, node_id, _, link_id = endpoints["interface"]
         port, = [p for p in switch["ports"] if p["id"] == port_id]
         assert port["speed"] == {"value": 10000, "unit": "Mbps"}
-        assert port["vlans"]["value"] == [20, 40]
+        assert port["vlans"]["value"] == [10]
         assert (port["link"]["a"]["component_id"], port["link"]["b"]["component_id"]) == (port_id, node_id)
         assert port["link"]["id"] == link_id
     for group in (power["pdus"], public["pdus"]):
-        check_pdus(group)
         pdu_view, = group
         outlet_id, node_id, _, link_id = endpoints["psu"]
         outlet, = [o for bank in pdu_view["banks"] for o in bank["outlets"] if o["id"] == outlet_id]

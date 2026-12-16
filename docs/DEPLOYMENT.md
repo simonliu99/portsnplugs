@@ -205,11 +205,16 @@ Use the interactive Compose helper from [Start](#start) and substitute your site
 ```sh
 hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials issue agent-client --operator operator
 hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials list
+```
+
+Set `CLIENT_ID` to the public ID from the list. Rotate and revoke are separate operations.
+
+```sh
 hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials rotate "$CLIENT_ID" --operator operator --expires-days 14
 hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json machine-credentials revoke "$CLIENT_ID" --operator operator
 ```
 
-Issue and rotate require a terminal and display the complete credential once after the change commits. Transfer it directly to the client's protected credential store or trusted header injector. Keep it out of command arguments, environment variables, logs, prompts, and deployment files. Send it as an `Authorization: Bearer` header over verified HTTPS. Rotation replaces the secret for the same public ID, and rotation and revocation take effect on the next request. After restoring a backup, issue new credentials for clients.
+Issue and rotate require a terminal and display the complete credential once after the change commits. Transfer it directly to the client's protected credential store or trusted header injector. Keep it out of command arguments, environment variables, logs, prompts, and deployment files. Send it in the `Authorization: Bearer <credential>` header over verified HTTPS. Rotation replaces the secret for the same public ID, and rotation and revocation take effect on the next request. After restoring a backup, issue new credentials for clients.
 
 The five GET routes are `/api/machine/v1/networking`, `/api/machine/v1/power`, `/api/machine/v1/nodes`, `/api/machine/v1/nodes/{node_id}`, and `/api/machine/v1/sources`. They return cached inventory and readings with freshness and identity status. Ports and outlets use opaque inventory component IDs across lists and links. Link endpoints contain asset references and component IDs, with no component labels. The response withholds stored binding identities and device keys, and omits all port and outlet labels, including serial numbers or addresses copied into labels by discovery.
 

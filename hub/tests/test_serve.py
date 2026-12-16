@@ -21,7 +21,7 @@ from hub.demo import fixture_initialize
 from hub.live import LiveVolume, load_site
 from hub.tests.compat import FIXTURES as COMPAT
 from hub.tests.compat import load
-from hub.tests.support import ORIGIN
+from hub.tests.support import ORIGIN, provision
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 GENERIC_SITE = REPOSITORY / "fixtures" / "generic" / "site.json"
@@ -199,13 +199,16 @@ def test_machine_api_enablement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     database = tmp_path / "inventory.db"
     clean_environment(monkeypatch, database)
     fixture_initialize(database, "dual")
+    provision(database)
     for value in (None, "0", "true", "01", "1 "):
         if value is None:
             monkeypatch.delenv("PORTSNPLUGS_MACHINE_API", raising=False)
         else:
             monkeypatch.setenv("PORTSNPLUGS_MACHINE_API", value)
         with TestClient(create_app(database=database, fixture="dual", schedule=False), base_url=ORIGIN) as client:
-            assert client.get("/api/machine/v1/nodes").status_code == 404
+            assert client.get("/api/machine/v1/nodes").status_code == 404, (
+                "Machine routes are present without exact opt-in"
+            )
             assert client.get("/auth/bootstrap").status_code == 200
     monkeypatch.setenv("PORTSNPLUGS_MACHINE_API", "1")
     with pytest.raises(ValueError, match="exact HTTPS origin"):
@@ -221,7 +224,9 @@ def test_machine_api_enablement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         assert client.get("/api/machine/v1/nodes").status_code == 401
         assert client.get("/docs").status_code == 404
         assert client.get("/openapi.json").status_code == 404
-        assert client.get(ORIGIN.replace("https:", "http:") + "/api/machine/v1/nodes").status_code == 400
+        assert client.get(ORIGIN.replace("https:", "http:") + "/api/machine/v1/nodes").status_code == 400, (
+            "Machine boundary accepted an HTTP request"
+        )
 
 
 def initialize_case(case: str, database: Path, site: Path) -> bool:
