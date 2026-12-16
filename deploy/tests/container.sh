@@ -308,9 +308,10 @@ $script"
 elif [[ "$case_name" == machine ]]; then
     # Keep container logs in memory for this case. The probe validates their disclosure boundary.
     trap 'cleanup_test --skip-logs' EXIT
+    machine_host="Host=portsnplugs.localhost:$PORTSNPLUGS_PORT"
     start_hub
-    expect_status 404 GET /api/machine/v1/sources
-    expect_status 200 GET /auth/bootstrap
+    expect_status 404 GET /api/machine/v1/sources "$machine_host"
+    expect_status 200 GET /auth/bootstrap "$machine_host"
     hub=$("${compose[@]}" ps --quiet hub)
     docker exec "$hub" cat /data/tls/cert.pem > "$artifact/replacement.pem"
     geometry() {
@@ -345,8 +346,8 @@ YAML
     compose+=(-f "$artifact/machine.yaml")
     export PORTSNPLUGS_MACHINE_API=true
     start_hub
-    expect_status 404 GET /api/machine/v1/sources
-    expect_status 200 GET /auth/bootstrap
+    expect_status 404 GET /api/machine/v1/sources "$machine_host"
+    expect_status 200 GET /auth/bootstrap "$machine_host"
     "${compose[@]}" down --volumes
     PORTSNPLUGS_MACHINE_API=1
     start_hub
