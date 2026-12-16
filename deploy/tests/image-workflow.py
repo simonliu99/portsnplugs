@@ -7,6 +7,7 @@ structure assertion cannot hide a replay result. Fakes model the tools' output s
 and the Buildx metadata file carries `containerimage.digest` and `containerimage.config.digest`.
 """
 
+import argparse
 import json
 import os
 import re
@@ -22,6 +23,8 @@ BUILD_IMAGE = "portsnplugs:build"
 REGISTRY_IMAGE = "ghcr.io/simonliu99/portsnplugs"
 BUILDKIT_IMAGE = re.compile(r"moby/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}")
 REPOSITORY = "https://github.com/simonliu99/portsnplugs.git"
+CANONICAL_REPOSITORY = "simonliu99/portsnplugs"
+WORKFLOW = Path(".github/workflows/release-image.yml")
 MASTER = "refs/heads/master"
 HIGHER = "refs/tags/v10.20.30"
 LOWER = "refs/tags/v10.9.99"
@@ -30,7 +33,8 @@ OTHER_OID = "a1" * 20
 ACTOR = "synthetic-actor"
 TOKEN = "synthetic-workflow-token"
 SLSA = "https://slsa.dev/provenance/v1"
-SIGNER = "simonliu99/portsnplugs/.github/workflows/image.yml"
+SIGNER = "simonliu99/portsnplugs/.github/workflows/release-image.yml"
+LEGACY_SIGNER = "simonliu99/portsnplugs/.github/workflows/image.yml"
 ATTEST = "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6"
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -211,9 +215,10 @@ def check_no_merge_keys(node):
 def check_structure(workflow):
     check_no_merge_keys(workflow)
     assert set(workflow) == {"name", "on", "defaults", "env", "jobs"}
+    assert workflow["name"] == "Release image"
     assert workflow["on"] == {
         "pull_request": "",
-        "push": {"branches": ["master"], "tags": ["v[0-9]+.[0-9]+.[0-9]+"]},
+        "push": {"tags": ["v*"]},
     }
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert set(workflow["env"]) == {"BUILD_IMAGE", "REGISTRY_IMAGE", "BUILDKIT_IMAGE"}
@@ -232,19 +237,20 @@ def check_structure(workflow):
     assert build["runs-on"] == publish["runs-on"] == "ubuntu-24.04"
     assert build["if"] == "github.event_name == 'pull_request'"
     assert publish["if"] == (
-        "github.event_name == 'push' && github.repository == 'simonliu99/portsnplugs'"
+        "github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'simonliu99/portsnplugs'"
         " && !github.event.deleted"
     )
     assert publish["concurrency"] == {
-        "group": "${{ github.ref == 'refs/heads/master' && 'image-edge' || 'image-latest' }}",
+        "group": "image-latest",
         "queue": "max",
         "cancel-in-progress": "false",
     }
 
     checkout, build_step = build["steps"]
-    publish_checkout, builder, login, stage, staged, attest, verify, promote = publish["steps"]
+    guard, publish_checkout, builder, login, stage, staged, attest, verify, promote = publish["steps"]
     assert checkout is publish_checkout
     assert checkout == {"name": "Check out source", "uses": CHECKOUT, "with": {"persist-credentials": "false"}}
+    assert set(guard) == {"name", "run"}
     assert set(build_step) == {"name", "run"}
     assert set(builder) == {"name", "run"}
     assert re.search(r'--driver docker-container --driver-opt "image=\$BUILDKIT_IMAGE"', builder["run"]), (
@@ -263,7 +269,54 @@ def check_structure(workflow):
                  "push-to-registry": "true", "create-storage-record": "false"},
     }, f"Unexpected attestation step {attest}"
     assert verify["env"] == {"DIGEST": digest, "GH_TOKEN": "${{ github.token }}"}
-    return build["steps"], publish["steps"]
+    text = json.dumps(workflow)
+    assert re.findall(r"secrets\.\w+", text) == ["secrets.GITHUB_TOKEN"], "Unexpected workflow secret references"
+
+
+def select_jobs(workflow, event, ref, repository, deleted, fork):
+    """Model the event filters and the predicate grammar used by these two workflows."""
+    events = workflow["on"]
+    if event not in events:
+        return []
+    ref_type = "tag" if ref.startswith("refs/tags/") else "branch"
+    if event == "push":
+        filters = events[event]
+        key = {"branch": "branches", "tag": "tags"}[ref_type]
+        assert set(filters) <= {"branches", "tags"}, f"Unmodeled push filters {filters!r}"
+        name = ref.split("/", 2)[2]
+        # Both workflows use literal patterns with *, or the legacy repeated digit class.
+        patterns = [re.escape(pattern).replace(r"\*", "[^/]*").replace(r"\[0\-9\]\+", "[0-9]+")
+                    for pattern in filters.get(key, [])]
+        if not any(re.fullmatch(pattern, name) for pattern in patterns):
+            return []
+    else:
+        assert event == "pull_request" and events[event] == "", f"Unmodeled event {event!r}"
+
+    context = {
+        "github.event_name": event,
+        "github.ref_type": ref_type,
+        "github.repository": repository,
+        "github.event.deleted": deleted,
+        "github.event.pull_request.head.repo.fork": fork,
+    }
+
+    def evaluate(atom):
+        if atom.startswith("!"):
+            value = context[atom[1:]]
+            assert isinstance(value, bool), atom
+            return not value
+        match = re.fullmatch(r"(github\.[\w.]+) == '([^']+)'", atom)
+        assert match, f"Unmodeled predicate {atom!r}"
+        return context[match[1]] == match[2]
+
+    selected = []
+    for name, job in workflow["jobs"].items():
+        predicate = job["if"].removeprefix("${{ ").removesuffix(" }}")
+        # Evaluate each atom so a short-circuited clause cannot conceal syntax the fixture does not model.
+        alternatives = [[evaluate(atom) for atom in group.split(" && ")] for group in predicate.split(" || ")]
+        if any(all(group) for group in alternatives):
+            selected.append(name)
+    return selected
 
 
 def expression(text, outputs):
@@ -279,7 +332,7 @@ def expression(text, outputs):
     return re.sub(r"\$\{\{ ([^}]+) \}\}", substitute, text)
 
 
-def replay(steps, scratch, ref, workflow_env, knobs):
+def replay(steps, scratch, ref, workflow_env, signer, knobs):
     fake = scratch / "tool"
     fake.write_text(FAKE_TOOL)
     fake.chmod(0o700)
@@ -298,7 +351,7 @@ def replay(steps, scratch, ref, workflow_env, knobs):
         "tags": {old_tag: SECOND},
         # An earlier publication's valid attestation for the older image.
         "attestations": [{"subject": f"{REGISTRY_IMAGE}@{SECOND}", "predicate": SLSA,
-                          "repo": "simonliu99/portsnplugs", "workflow": SIGNER, "source_digest": OTHER_OID,
+                          "repo": CANONICAL_REPOSITORY, "workflow": LEGACY_SIGNER, "source_digest": OTHER_OID,
                           "source_ref": MASTER, "runner": "github-hosted"}],
         "promotions": [],
     }))
@@ -321,16 +374,22 @@ def replay(steps, scratch, ref, workflow_env, knobs):
     status = 0
     for index, step in enumerate(steps):
         if step.get("uses", "").startswith("actions/checkout@"):
+            with calls.open("a") as log:
+                print(json.dumps(["checkout", step["uses"], step["with"]]), file=log)
             continue
         if step.get("uses", "").startswith("actions/attest@"):
             inputs = {key: expression(value, outputs) for key, value in step["with"].items()}
             with calls.open("a") as log:
                 print(json.dumps(["attest", inputs]), file=log)
+            if knobs.get("attest") == "fail":
+                status = 1
+                output.append("attestation action failed")
+                break
             record = json.loads(state.read_text())
             if knobs.get("attest") != "missing":
                 attestation = {
                     "subject": f"{inputs['subject-name']}@{inputs['subject-digest']}", "predicate": SLSA,
-                    "repo": "simonliu99/portsnplugs", "workflow": SIGNER, "source_digest": REVISION,
+                    "repo": CANONICAL_REPOSITORY, "workflow": signer, "source_digest": REVISION,
                     "source_ref": ref, "runner": "github-hosted",
                 }
                 if knobs.get("attest") in ("source_digest", "source_ref", "repo", "workflow"):
@@ -363,20 +422,21 @@ def replay(steps, scratch, ref, workflow_env, knobs):
     return status, transcript, json.loads(state.read_text()), "".join(output)
 
 
-def main(run):
-    workflow = yaml.load(Path(".github/workflows/image.yml").read_text(), Loader=yaml.BaseLoader)
+def main(run, workflow_path, case):
+    workflow = yaml.load(workflow_path.read_text(), Loader=yaml.BaseLoader)
     failures = []
     passed = 0
-    try:
-        check_structure(workflow)
-        passed += 1
-    except AssertionError as error:
-        failures.append(f"workflow structure: {error}")
-    jobs = workflow["jobs"]
-    build, publish = jobs["build"]["steps"], jobs["publish"]["steps"]
+    if case in (None, "workflow structure"):
+        try:
+            check_structure(workflow)
+            passed += 1
+        except AssertionError as error:
+            failures.append(f"workflow structure: {error}")
     workflow_env = workflow["env"]
+    signer = f"{CANONICAL_REPOSITORY}/{workflow_path.as_posix()}"
 
     staged_ref = f"{REGISTRY_IMAGE}@{STAGED}"
+    checkout = ["checkout", CHECKOUT, {"persist-credentials": "false"}]
     builder = ["docker", "buildx", "create", "--name", "portsnplugs-publish", "--driver", "docker-container",
                "--driver-opt", f"image={workflow_env['BUILDKIT_IMAGE']}", "--bootstrap"]
     login = ["docker", "login", "ghcr.io", "--username", ACTOR, "--password-stdin", TOKEN + "\n"]
@@ -406,29 +466,49 @@ def main(run):
                 ["docker", "buildx", "imagetools", "inspect", "--raw", target]]
 
     def through_verify(ref):
-        return [builder, login, ["git", "rev-parse", "HEAD"], build_command, *check_calls, attest_call,
+        return [checkout, builder, login, ["git", "rev-parse", "HEAD"], build_command, *check_calls, attest_call,
                 *verify_calls(ref)]
 
-    master_lookup = ["git", "ls-remote", "--exit-code", REPOSITORY, MASTER]
     version_lookup = ["git", "ls-remote", "--exit-code", "--refs", "--tags", "--sort=-version:refname", REPOSITORY, "v*"]
-    master_calls = [*through_verify(MASTER), ["git", "rev-parse", "HEAD"], *promote_calls(REVISION)]
     higher_calls = [*through_verify(HIGHER), *promote_calls("v10.20.30")]
     lower_calls = [*through_verify(LOWER), *promote_calls("v10.9.99")]
     master_row = f"{REVISION}\t{MASTER}\n"
     prerelease_row = f"{OTHER_OID}\trefs/tags/v11.0.0-rc.1\n"
     # ls-remote --refs omits peeled rows and Git returns version order, highest first.
     version_rows = prerelease_row + f"{OTHER_OID}\t{HIGHER}\n{REVISION}\t{LOWER}\n"
-    stopped_before_attest = [builder, login, ["git", "rev-parse", "HEAD"], build_command]
+    stopped_before_attest = [checkout, builder, login, ["git", "rev-parse", "HEAD"], build_command]
 
-    def verify(name, steps, ref, expected_calls, *, promoted=(), expected_exit=0, message="", attested=None,
-               **knobs):
-        """Check promotions first, then exit status and message, then the whole command transcript."""
+    def verify(name, ref, expected_calls, *, event="push", repository=CANONICAL_REPOSITORY, deleted=False,
+               fork=False, expected_jobs=("publish",), no_writes=False, promoted=(), expected_exit=0,
+               message="", attested=None, **knobs):
         nonlocal passed
+        if case is not None and case != name:
+            return
         try:
+            selected = select_jobs(workflow, event, ref, repository, deleted, fork)
+            steps = [step for job in selected for step in workflow["jobs"][job]["steps"]]
             with tempfile.TemporaryDirectory(dir=run, prefix="image-workflow-") as temp:
-                status, transcript, state, output = replay(steps, Path(temp), ref, workflow_env, knobs)
+                status, transcript, state, output = replay(steps, Path(temp), ref, workflow_env, signer, knobs)
+            if no_writes:
+                staged = sorted(set(state["manifests"]) - {SECOND})
+                assert not staged, f"expected zero staged writes, got {staged} from jobs {selected}"
+                assert not any(call[:2] == ["docker", "login"] for call in transcript), (
+                    "expected zero registry login calls")
+            assert tuple(selected) == expected_jobs, f"selected jobs {selected}, expected {list(expected_jobs)}"
+            for job in selected:
+                permissions = {"contents": "read"}
+                if job == "publish":
+                    permissions.update({"packages": "write", "id-token": "write", "attestations": "write"})
+                actual_permissions = workflow["jobs"][job].get("permissions", workflow.get("permissions"))
+                assert actual_permissions == permissions, f"{job} permissions {actual_permissions}, expected {permissions}"
+            for call in transcript:
+                if call[:3] == ["gh", "attestation", "verify"]:
+                    assert call[call.index("--signer-workflow") + 1] == SIGNER, f"unexpected verifier signer: {call}"
             wanted = {f"{REGISTRY_IMAGE}:{tag}": STAGED for tag in promoted}
             actual = {tag: state["tags"][tag] for tag in state["promotions"]}
+            if expected_exit == 0:
+                assert all(state["tags"][tag] == STAGED for tag in state["promotions"]), (
+                    f"promoted tag digest differs from verified {STAGED}: {actual}\n{output}")
             assert actual == wanted, f"{name}: promotions {actual}, expected {wanted or 'none'}"
             assert status == expected_exit, f"{name}: expected exit {expected_exit}, got {status}: {output}"
             assert message in output, f"{name}: missing message {message!r}: {output}"
@@ -436,86 +516,104 @@ def main(run):
                 subjects = [entry[1]["subject-digest"] for entry in transcript if entry[0] == "attest"]
                 assert subjects == attested, f"{name}: attestation requests {subjects}, expected {attested}"
             for call in transcript:
+                if call[:2] == ["docker", "build"] or call[:3] == ["docker", "buildx", "build"]:
+                    args = [value for flag, value in zip(call, call[1:]) if flag == "--build-arg"]
+                    assert args == [f"VCS_REF={REVISION}"], f"unexpected explicit build arguments: {args}"
+                    unexpected = {"--secret", "--ssh", "--build-context"} & {word.split("=")[0] for word in call}
+                    assert not unexpected, f"unexpected build inputs: {sorted(unexpected)}"
                 if call[:3] == ["docker", "buildx", "build"] and "--metadata-file" in call:
                     position = call.index("--metadata-file") + 1
                     assert call[position].endswith("/runner-temp/stage-metadata.json"), call
                     call[position] = None
             if expected_calls is None:
-                assert transcript[:4] == stopped_before_attest and len(transcript) == 7, transcript
-                assert transcript[4][-1] != staged_ref and transcript[4][-1].startswith(REGISTRY_IMAGE + "@")
+                before_inspect = len(stopped_before_attest)
+                assert transcript[:before_inspect] == stopped_before_attest and len(transcript) == before_inspect + 3
+                inspected = transcript[before_inspect][-1]
+                assert inspected != staged_ref and inspected.startswith(REGISTRY_IMAGE + "@")
             else:
                 assert transcript == expected_calls, f"{name}: unexpected command transcript: {transcript!r}"
             passed += 1
+            print(f"PASS {name}")
         except (AssertionError, subprocess.SubprocessError, OSError, KeyError, ValueError) as error:
-            failures.append(str(error) if isinstance(error, AssertionError) else traceback.format_exc())
+            details = str(error) if isinstance(error, AssertionError) else traceback.format_exc()
+            failures.append(f"{name}: {details}")
 
-    verify("pull request build", build, "refs/pull/37/merge", [
+    pr_calls = [
+        checkout,
         ["git", "rev-parse", "HEAD"],
         ["docker", "build", "--platform", "linux/amd64", "--build-arg", f"VCS_REF={REVISION}",
          "--file", "deploy/Dockerfile", "--tag", BUILD_IMAGE, "."],
-    ])
-    verify("current master stages, verifies, then promotes SHA and edge", publish, MASTER,
-           [*master_calls, master_lookup, *promote_calls("edge")], promoted=(REVISION, "edge"),
-           attested=[STAGED], rows=master_row, message=f"Staged manifest {STAGED}: {MANIFEST}, linux/amd64")
-    verify("stale master promotes only SHA", publish, MASTER, [*master_calls, master_lookup],
-           promoted=(REVISION,), rows=f"{OTHER_OID}\t{MASTER}\n", message="Skipping edge")
-    verify("highest stable version promotes version and latest", publish, HIGHER,
+    ]
+    for name, fork in (("same-repository PR", False), ("fork PR", True)):
+        verify(name, "refs/pull/37/merge", pr_calls, event="pull_request", fork=fork,
+               expected_jobs=("build",), no_writes=True)
+    verify("master push", MASTER, [], expected_jobs=(), no_writes=True, rows=master_row)
+    verify("other branch push", "refs/heads/topic", [], expected_jobs=(), no_writes=True)
+    verify("deleted stable tag", HIGHER, [], expected_jobs=(), no_writes=True, deleted=True)
+    verify("wrong repository stable tag", HIGHER, [], expected_jobs=(), no_writes=True,
+           repository="example-fork/portsnplugs")
+    verify("highest stable version promotes version and latest", HIGHER,
            [*higher_calls, version_lookup, *promote_calls("latest")], promoted=("v10.20.30", "latest"),
-           rows=version_rows)
-    verify("lower version promotes only its version", publish, LOWER, [*lower_calls, version_lookup],
+           rows=version_rows, attested=[STAGED],
+           message=f"Staged manifest {STAGED}: {MANIFEST}, linux/amd64")
+    verify("lower version promotes only its version", LOWER, [*lower_calls, version_lookup],
            promoted=("v10.9.99",), rows=version_rows, message="Skipping latest")
     # The index digest comes from the fake build, so this case checks the transcript's prefix and stop point.
-    verify("index refusal stops before attestation", publish, MASTER, None, expected_exit=1, attested=[],
-           message=f"is not a single image manifest: {INDEX}", stage="index", rows=master_row)
-    verify("failed staging build", publish, MASTER, stopped_before_attest, expected_exit=1,
+    verify("index refusal stops before attestation", HIGHER, None, expected_exit=1, attested=[],
+           message=f"is not a single image manifest: {INDEX}", stage="index", rows=version_rows)
+    verify("failed staging build", HIGHER, stopped_before_attest, expected_exit=1,
            attested=[], message="failed to solve", stage="fail")
-    verify("malformed staged digest", publish, MASTER, stopped_before_attest, expected_exit=1,
+    verify("malformed staged digest", HIGHER, stopped_before_attest, expected_exit=1,
            attested=[], message="Expected a manifest digest distinct from the config digest", stage="malformed")
-    verify("staged digest equal to the config digest", publish, MASTER, stopped_before_attest, expected_exit=1,
+    verify("staged digest equal to the config digest", HIGHER, stopped_before_attest, expected_exit=1,
            attested=[], message="Expected a manifest digest distinct from the config digest", stage="config")
-    verify("different remote digest", publish, MASTER, [*stopped_before_attest, check_calls[0], check_calls[1],
-                                                        check_calls[2]], expected_exit=1, attested=[],
+    verify("different remote digest", HIGHER, [*stopped_before_attest, *check_calls], expected_exit=1, attested=[],
            message=f"The registry resolved {STAGED} to a manifest with digest", remote="different")
     for knob, label in (("missing", "missing attestation"), ("subject", "attestation for another image"),
                         ("source_digest", "wrong source commit"), ("source_ref", "wrong source ref"),
                         ("repo", "wrong repository"), ("workflow", "wrong signer workflow"),
                         ("self-hosted", "self-hosted runner")):
-        verify(f"{label} stops before promotion", publish, MASTER, through_verify(MASTER), expected_exit=1,
-               attested=[STAGED], message="matched the policy", attest=knob, rows=master_row)
-    verify("failed verification stops before promotion", publish, MASTER, through_verify(MASTER),
+        verify(f"{label} stops before promotion", HIGHER, through_verify(HIGHER), expected_exit=1,
+               attested=[STAGED], message="matched the policy", attest=knob, rows=version_rows)
+    verify("failed verification stops before promotion", HIGHER, through_verify(HIGHER),
            expected_exit=1, attested=[STAGED], message="verification service unavailable", verify="fail")
-    verify("repackaged tag readback fails publication", publish, MASTER, master_calls, promoted=(REVISION,),
-           expected_exit=1, message="not the verified", readback="repackaged", rows=master_row)
-    verify("master lookup failure", publish, MASTER, [*master_calls, master_lookup], promoted=(REVISION,),
+    verify("repackaged tag readback fails publication", HIGHER, higher_calls, promoted=("v10.20.30",),
+           expected_exit=1, message="not the verified", readback="repackaged", rows=version_rows)
+    verify("version lookup failure", HIGHER, [*higher_calls, version_lookup], promoted=("v10.20.30",),
            lookup_exit=2, expected_exit=2)
-    verify("version lookup failure", publish, HIGHER, [*higher_calls, version_lookup], promoted=("v10.20.30",),
-           lookup_exit=2, expected_exit=2)
-    verify("identifying promotion failure stops before lookup", publish, MASTER,
-           [*master_calls[:-1]], expected_exit=1, promote_fail=f"{REGISTRY_IMAGE}:{REVISION}")
-    verify("alias promotion failure fails publication", publish, HIGHER,
+    verify("identifying promotion failure stops before lookup", HIGHER,
+           higher_calls[:-1], expected_exit=1, promote_fail=f"{REGISTRY_IMAGE}:v10.20.30")
+    verify("alias promotion failure fails publication", HIGHER,
            [*higher_calls, version_lookup, promote_calls("latest")[0]], promoted=("v10.20.30",),
            rows=version_rows, promote_fail=f"{REGISTRY_IMAGE}:latest", expected_exit=1)
-    verify("duplicate master rows", publish, MASTER, [*master_calls, master_lookup], promoted=(REVISION,),
-           rows=master_row * 2, expected_exit=1, message="Expected one valid master ref")
-    verify("malformed master row", publish, MASTER, [*master_calls, master_lookup], promoted=(REVISION,),
-           rows=f"short\t{MASTER}\n", expected_exit=1, message="Expected one valid master ref")
-    verify("no stable tag", publish, HIGHER, [*higher_calls, version_lookup], promoted=("v10.20.30",),
+    verify("no stable tag", HIGHER, [*higher_calls, version_lookup], promoted=("v10.20.30",),
            rows=prerelease_row, expected_exit=1, message="Expected a stable version tag")
-    verify("malformed stable tag row", publish, HIGHER, [*higher_calls, version_lookup], promoted=("v10.20.30",),
+    verify("malformed stable tag row", HIGHER, [*higher_calls, version_lookup], promoted=("v10.20.30",),
            rows=f"short\t{HIGHER}\n", expected_exit=1, message="Invalid object ID")
-    for ref in ("refs/tags/v1x2x3", "refs/tags/v1.2.3-rc.1", "refs/tags/latest", "refs/heads/main", "refs/pull/1/merge"):
-        verify(f"ref rejection for {ref}", publish, ref, [builder, login], expected_exit=1, attested=[],
+    for ref in ("refs/tags/v1x2x3", "refs/tags/v1.2.3-rc.1"):
+        verify(f"ref rejection for {ref}", ref, [], expected_exit=1, no_writes=True,
                message=f"Unsupported publish ref: {ref}")
+    verify("non-v tag", "refs/tags/latest", [], expected_jobs=(), no_writes=True)
+    verify("failed attestation action stops before promotion", HIGHER, [*stopped_before_attest, *check_calls, attest_call],
+           expected_exit=1, message="attestation action failed", attest="fail", rows=version_rows)
 
     for failure in failures:
         print(f"FAILED {failure}", file=sys.stderr)
     if failures:
         print(f"{len(failures)} of {passed + len(failures)} checks failed", file=sys.stderr)
         return 1
+    if not passed:
+        print(f"Unknown case: {case}", file=sys.stderr)
+        return 2
     print(f"{passed} checks passed: workflow structure and synthetic registry, attestation and promotion replays")
     return 0
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    sys.exit(main(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    parser.add_argument("--workflow", type=Path, default=WORKFLOW)
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    sys.exit(main(args.run, args.workflow, args.case))
