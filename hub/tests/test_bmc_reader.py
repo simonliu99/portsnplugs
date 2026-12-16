@@ -317,6 +317,7 @@ def test_redfish_rejected_leaf_close_keeps_the_mismatch(
         assert mismatched["power"] == original["power"]
         assert mismatched["health"] == original["health"]
         assert mismatched["observation"]["collected_at"] == original["observation"]["collected_at"]
+        assert client.post(f"{READERS}/{source['id']}/disable", headers=security).status_code == 200
         response = client.post(f"{READERS}/{source['id']}/discover", headers=security)
         assert (response.status_code, response.json()["detail"]) == (409, "certificate_mismatch"), closes
 
