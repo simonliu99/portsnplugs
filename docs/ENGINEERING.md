@@ -8,6 +8,20 @@ Run the worker sequence and merge gate as Switchboard local jobs using the proje
 
 The full sequence checks dependency advisories, installs the Python and web lockfiles, builds the image, checks its pinned build inputs and replays the publish workflow's promotion step against a local registry, extracts its assets for the browser harness, checks hub and web lint and types, and checks generated API types. It then runs the hub tests, Chromium UI tests, staged demo upgrade and startup cases, the generic HTTPS container cases, the packaged Firefox setup and sign-in smoke case, the shipped-file deploy case on host port 8443, the authenticated demo browser check, packaged recovery, the Compose inventory export and seed round trip, the packaged live snapshot check, the readers cases against Debian's NUT and net-snmp servers, the staged portability cases, and the deployment guide smoke checks. The migration and staged upgrade tests load legacy volumes from `fixtures/compat/`. The summary records the exact revision, tree, time, exit codes, and each suite's final count. Compare the first line with the revision and tree recorded at submission.
 
+## Sequence run layout
+
+- **Run directory.** Pass a fresh absolute path with `scripts/sequence --run <directory>`. If `--run` is omitted in a Switchboard job, the default is `$RUN_QUEUE_OUT/sequence`. The sequence rejects relative paths and uses `mkdir` to create the directory, so the parent must exist and the run directory must be new.
+- **Run root.** Each step writes `<step>.log` for output and `<step>.time` for `time -p` timing directly under the run root. Steps can also place artifact files and directories there, such as `browser/`, `osv/`, `image-inputs/`, `container-*/`, `portability-*/`, `readers*/`, `image-id`, `api.generated.ts`, and `schema.json`. The sequence uses one run directory without nested sequence runs.
+- **Summary header.** Before any step, `summary.txt` starts with `revision <commit> tree <tree>` for the checkout the run builds. The second line is `load <uptime output>`.
+- **First step.** The full sequence and every `--case` start with `checkout`. A run that reaches its first step records a `checkout exit=… wall=…` row in `summary.txt` and writes regular `checkout.log` and `checkout.time` files at the run root.
+- **Step rows.** Each step appends `<step> exit=<rc> wall=<s>s last=<last line of the log>` to `summary.txt`, followed by its timing lines.
+- **Completion.** The `EXIT` trap appends exactly two final lines to `summary.txt`, first `steps: <completed>/<total> completed`, then `result: ok` or `result: failed`. A run is finished when the summary ends with a `result:` line. It passed only when the result is `ok` and the completed count equals the total. A run killed before the trap executes, such as by `SIGKILL` or host loss, has no `result:` line and is unfinished.
+- **Stage receipts.** The workflow's `scripts/lead-stage` writes a separate receipt directory for job results. It holds `<job id>.json`, `<job id>.json.err`, and its own `summary.txt`. The receipt summary starts with the workflow checkout's revision and tree, records a successful job as `job <id> passed exit 0`, and ends with `stage result <rc> members <n>`. The receipt has no sequence step logs or `steps:` and `result:` lines.
+
+Update this section in the same pull request whenever `scripts/sequence` changes these conventions.
+
+## Focused checks
+
 Use `--case` for a focused run with the same cleanliness rules. The sequence builds and installs the prerequisites of its selected case.
 
 - Check source dependencies, web lint and types, and the generated API with `source-check`, `web-checks`, and `api-contract`.
