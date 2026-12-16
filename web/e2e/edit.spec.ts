@@ -9,6 +9,7 @@ async function startDraft(page: Page, trigger: string, title = trigger) {
 }
 
 async function openDraft(page: Page, trigger: Locator, title: string) {
+  await expect(trigger).toBeVisible();
   await trigger.click();
   return readyDraft(page, title);
 }
@@ -23,8 +24,10 @@ const inventoryPath = '/api/v1/inventory';
 const assetsPath = inventoryPath + '/assets';
 
 function inventoryReply(page: Page, method: string, pathname: string) {
-  return page.waitForResponse((response) =>
+  const reply = page.waitForResponse((response) =>
     response.request().method() === method && new URL(response.url()).pathname === pathname);
+  void reply.catch(() => undefined);
+  return reply;
 }
 
 function inventoryStatus(page: Page) {
@@ -469,7 +472,23 @@ test('restores focus and holds a busy dialog', async ({ page, fixtureServer }) =
 });
 
 test.describe('populated inventory', () => {
-  test.use({ seeded: true });
+  test.use({ webExport: true });
+
+  test.beforeEach(async ({ browser, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    const file = fixtureServer.exportFile;
+    if (!editor || !file) throw new Error('The fixture editor and inventory export are required');
+    const setup = await browser.newPage({ baseURL: fixtureServer.origin });
+    try {
+      await signIn(setup, '/settings', editor);
+      await setup.getByLabel('Inventory export').setInputFiles(file);
+      await expect(setup.getByRole('group', { name: 'Import preview' })).toContainText('Export revision');
+      await setup.getByRole('button', { name: /^Import into / }).click();
+      await expect(setup.getByText('Inventory imported.', { exact: true })).toBeVisible();
+    } finally {
+      await setup.close();
+    }
+  });
 
   test('opens editor drafts from inventory rows', async ({ page, fixtureServer }) => {
     test.setTimeout(60_000);

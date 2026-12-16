@@ -138,8 +138,9 @@ def test_inventory_validation_maps_safe_fields_without_input(
     corrected: dict[str, object],
 ) -> None:
     database = seeded(tmp_path)
+    account = provision(database, "editor")
     with fixture_client(database) as editor:
-        headers = write_headers(editor, login(editor, provision(database, "editor")))
+        headers = write_headers(editor, login(editor, account))
         previous = editor.get(INVENTORY).json()
         counts = inventory_counts(database)
         refused = editor.request(method, INVENTORY + suffix, headers=headers, json=body)
@@ -157,9 +158,10 @@ def test_inventory_validation_maps_safe_fields_without_input(
 
 def test_inventory_validation_maps_fields_before_auth_without_writes(tmp_path: Path) -> None:
     database = seeded(tmp_path)
+    editing, viewing = provision(database, "editor"), provision(database)
     with fixture_client(database) as editor, fixture_client(database) as viewer, fixture_client(database) as anon:
-        tag = write_headers(editor, login(editor, provision(database, "editor")))["If-Match"]
-        viewer_headers = {**login(viewer, provision(database)), "If-Match": tag}
+        tag = write_headers(editor, login(editor, editing))["If-Match"]
+        viewer_headers = {**login(viewer, viewing), "If-Match": tag}
         counts = inventory_counts(database)
         for caller, headers, denial in ((anon, {"Origin": ORIGIN}, 401), (viewer, viewer_headers, 403)):
             path = INVENTORY + "/assets"
@@ -192,8 +194,9 @@ def test_inventory_validation_uses_generic_feedback_without_a_safe_field(
     tmp_path: Path, method: str, path: str, body: dict[str, object] | str,
 ) -> None:
     database = seeded(tmp_path)
+    account = provision(database, "editor")
     with fixture_client(database) as editor:
-        headers = write_headers(editor, login(editor, provision(database, "editor")))
+        headers = write_headers(editor, login(editor, account))
         if isinstance(body, str):
             refused = editor.request(method, path, headers={**headers, "Content-Type": "application/json"}, content=body)
         else:
@@ -206,8 +209,9 @@ def test_inventory_validation_uses_generic_feedback_without_a_safe_field(
 def test_inventory_validation_preserves_import_and_domain_refusals(tmp_path: Path) -> None:
     empty = tmp_path / "empty.db"
     fixture_initialize(empty, "dual")
+    account = provision(empty, "editor")
     with fixture_client(empty) as editor:
-        headers = write_headers(editor, login(editor, provision(empty, "editor")))
+        headers = write_headers(editor, login(editor, account))
         imported = editor.post(
             INVENTORY + "/import", headers={**headers, "Content-Type": "application/octet-stream"},
             content='{"name":"' + _MARKER,
@@ -218,8 +222,9 @@ def test_inventory_validation_preserves_import_and_domain_refusals(tmp_path: Pat
         assert editor.get(INVENTORY).json()["assets"] == []
 
     database = seeded(tmp_path)
+    account = provision(database, "editor")
     with fixture_client(database) as editor:
-        headers = write_headers(editor, login(editor, provision(database, "editor")))
+        headers = write_headers(editor, login(editor, account))
         previous = editor.get(INVENTORY).json()
         counts = inventory_counts(database)
         incompatible = {**_FEED, "a": endpoint("fabric", "p1")}
