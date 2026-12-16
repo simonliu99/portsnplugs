@@ -44,6 +44,7 @@ _LINK_FIELDS: dict[DraftField, tuple[tuple[str, ...], ...]] = {
     "confirmed": (("confirmed",),),
 }
 
+# PATCH validation reports both union branches. Match the editable branch by its full location.
 _ROUTES = {
     "create_asset": (("body",), _ASSET_FIELDS),
     "change_asset": (("body", "function-after[validate_update(), AssetUpdate]"), _ASSET_FIELDS),
