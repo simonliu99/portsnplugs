@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS web
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS web
 WORKDIR /build
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -6,12 +6,14 @@ COPY web/index.html web/tsconfig.json web/vite.config.ts ./
 COPY web/src ./src
 RUN npm run build
 
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,source=deploy/debian,target=/run/debian python3 /run/debian/install.py install
 COPY hub/requirements.lock /app/requirements.lock
-RUN pip install --no-cache-dir --no-deps -r requirements.lock && pip check
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r requirements.lock && pip check
+
+FROM runtime
 COPY hub /app/hub
 COPY fixtures /app/fixtures
 RUN chmod 0644 /app/fixtures/generic/site.json

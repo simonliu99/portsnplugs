@@ -95,7 +95,13 @@ assert len(volumes) == 1, volumes
 assert (volumes[0]["type"], volumes[0]["source"], volumes[0]["target"]) == ("volume", "inventory", "/data"), volumes
 assert hub["environment"] == {"PORTSNPLUGS_SITE": "/app/fixtures/generic/site.json"}, hub["environment"]
 assert "pull_policy" not in hub, hub["pull_policy"]
-print("generic compose file: one service, published edge image, 8443 on all interfaces, one data volume")
+policy = {key: hub.get(key) for key in ("read_only", "cap_drop", "security_opt", "tmpfs")}
+assert policy == {
+    "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+    "tmpfs": ["/tmp:size=64m,mode=1777,noexec,nosuid,nodev"],
+}, policy
+print("generic compose file: one service, published edge image, 8443 on all interfaces, one data volume, "
+      "read-only root, no capabilities, no-new-privileges, 64 MiB tmpfs /tmp")
 '
     # A4b: the test override keeps the generic site; the fixture override replaces it.
     "${compose[@]}" config --format json | python3 -c '
@@ -192,7 +198,14 @@ staging = Path(sys.argv[1])
 assert stat.S_IMODE(staging.stat().st_mode) == 0o700
 assert stat.S_IMODE((staging / "inventory.json").stat().st_mode) == 0o600
 ' "$WEB_EXPORT_STAGE"
-        hub_compose cp "hub:$WEB_EXPORT_STAGE/inventory.json" "$WEB_EXPORT_DIR/inventory.json"
+        # The staged file sits on the service's tmpfs /tmp, which docker cp cannot read; the guide streams it.
+        copy_status=0
+        hub_compose exec -T hub cat -- "$WEB_EXPORT_STAGE/inventory.json" > "$WEB_EXPORT_DIR/inventory.json" || copy_status=$?
+        if (( copy_status != 0 )) || [[ ! -s "$WEB_EXPORT_DIR/inventory.json" ]]; then
+            printf 'Web export copy exited %s and left no host file at %s\n' "$copy_status" "$WEB_EXPORT_DIR/inventory.json" >&2
+            exit 1
+        fi
+        staged_sum=$(hub_compose exec -T hub sha256sum -- "$WEB_EXPORT_STAGE/inventory.json")
         hub_compose exec -T hub rm -- "$WEB_EXPORT_STAGE/inventory.json"
         hub_compose exec -T hub rmdir -- "$WEB_EXPORT_STAGE"
         if ! hub_compose exec -T hub test ! -e "$WEB_EXPORT_STAGE"; then
@@ -200,6 +213,7 @@ assert stat.S_IMODE((staging / "inventory.json").stat().st_mode) == 0o600
             exit 1
         fi
         python3 -c '
+import hashlib
 import json
 import stat
 import sys
@@ -214,8 +228,12 @@ assert raw.startswith(b"{"), "The copied web export must be JSON"
 bundle = json.loads(raw)
 assert (bundle["schema_version"], bundle["site_id"], bundle["profile"]) == (2, "site", "live:site")
 assert [(asset["kind"], asset["name"]) for asset in bundle["assets"]] == [("ups", "Rack UPS")]
-print("Web inventory export copied from private staging and source staging removed")
-' "$WEB_EXPORT_DIR"
+staged = sys.argv[2].split()[0]
+copied = hashlib.sha256(raw).hexdigest()
+if copied != staged:
+    raise SystemExit(f"Web export on the host has SHA-256 {copied}, the staged file had {staged}")
+print(f"Web inventory export streamed from private staging (SHA-256 {copied} matches) and source staging removed")
+' "$WEB_EXPORT_DIR" "$staged_sum"
     )
     result='1 case passed: generic compose start over generated HTTPS, CLI editor, browser sign-in, edit and web inventory export'
 elif [[ "$case_name" == tls ]]; then
