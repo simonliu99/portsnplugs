@@ -175,21 +175,23 @@ function AccountDirectory() {
       {result.error && <Notice tone="neg">{result.error}</Notice>}
       {(pending || result.accounts) && <Panel flush>
         <DataTable label="Accounts" loading={pending}>
-          {result.accounts && <DataTable.Head>
-            <DataTable.Cell>Username</DataTable.Cell><DataTable.Cell>Role</DataTable.Cell>
-            <DataTable.Cell>Status</DataTable.Cell><DataTable.Cell>Actions</DataTable.Cell>
-          </DataTable.Head>}
-          {result.accounts?.map((account) => <DataTable.Row key={account.id}>
-            <DataTable.Cell>{account.username}</DataTable.Cell>
-            <DataTable.Cell>{account.role}</DataTable.Cell>
-            <DataTable.Cell>{account.recovery_pending ? 'Recovery pending' : account.enabled ? 'Enabled' : 'Disabled'}</DataTable.Cell>
-            <DataTable.Cell>{account.recovery_pending ? 'Use host recovery' : <div className="inventory-actions">
-              <Button size="sm" onClick={(event) => open({ kind: 'role', account }, event.currentTarget)}>Change role</Button>
-              {account.enabled && <Button size="sm" onClick={(event) => open({ kind: 'disable', account }, event.currentTarget)}>Disable account</Button>}
-              {account.username !== session.username && <Button size="sm" onClick={(event) => open({ kind: 'reset', account }, event.currentTarget)}>Reset password</Button>}
-              <Button size="sm" onClick={(event) => open({ kind: 'revoke', account }, event.currentTarget)}>Sign out everywhere</Button>
-            </div>}</DataTable.Cell>
-          </DataTable.Row>)}
+          {result.accounts && [
+            <DataTable.Head key="head">
+              <DataTable.Cell>Username</DataTable.Cell><DataTable.Cell>Role</DataTable.Cell>
+              <DataTable.Cell>Status</DataTable.Cell><DataTable.Cell>Actions</DataTable.Cell>
+            </DataTable.Head>,
+            ...result.accounts.map((account) => <DataTable.Row key={account.id}>
+              <DataTable.Cell>{account.username}</DataTable.Cell>
+              <DataTable.Cell>{account.role}</DataTable.Cell>
+              <DataTable.Cell>{account.recovery_pending ? 'Recovery pending' : account.enabled ? 'Enabled' : 'Disabled'}</DataTable.Cell>
+              <DataTable.Cell>{account.recovery_pending ? 'Use host recovery' : <div className="inventory-actions">
+                <Button size="sm" onClick={(event) => open({ kind: 'role', account }, event.currentTarget)}>Change role</Button>
+                {account.enabled && <Button size="sm" onClick={(event) => open({ kind: 'disable', account }, event.currentTarget)}>Disable account</Button>}
+                {account.username !== session.username && <Button size="sm" onClick={(event) => open({ kind: 'reset', account }, event.currentTarget)}>Reset password</Button>}
+                <Button size="sm" onClick={(event) => open({ kind: 'revoke', account }, event.currentTarget)}>Sign out everywhere</Button>
+              </div>}</DataTable.Cell>
+            </DataTable.Row>),
+          ]}
         </DataTable>
       </Panel>}
       {draft && <AppDialog open title={target ? `${actionLabel} for ${target.username}` : 'Create account'} opener={draft.opener}
