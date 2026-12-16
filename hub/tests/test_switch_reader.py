@@ -416,7 +416,9 @@ def test_mac_fields_keep_community(
         security = readers.signed_in(client)
         source = add_switch(client, security, sim)
         reply = client.post(f"{READERS}/{source['id']}/discover", headers=security)
-        assert reply.status_code == 200 and reply.json()["identities"] == [identity], reply.text
+        assert reply.status_code == 200 and reply.json() == {
+            "identities": [identity], "provenance": "Dell OS9 SNMP", "bound_identity": None, "revision": 1,
+        }, reply.text
         enable(client, security, source["id"], 1, identity)
         poll(readers)
     assert tuple(stored_ports(readers, source)[table.PORT_A]["macs"]) == expected

@@ -10,6 +10,7 @@ from hub.readers.fixture import Sample
 FailureCode = Literal[
     "timeout", "unavailable", "invalid_reply", "identity_mismatch", "clock_uncertain",
     "too_large", "auth_failed", "refused", "unsupported", "reader_error",
+    "certificate_unconfirmed", "certificate_mismatch", "credential_missing",
 ]
 DEVICE_TEXT_LIMIT = 64
 
@@ -26,6 +27,7 @@ class Target:
     port: int
     options: BaseModel = field(repr=False)
     community: str | None = field(default=None, repr=False)
+    credentials: BaseModel | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class Found:
     components: tuple[DiscoveredComponent, ...] = ()
     outlet_states: tuple[tuple[str, bool | None], ...] = ()
     skipped: int = 0
+    presented_certificate_sha256: str | None = None
     ports: tuple[PortReading, ...] = ()
 
 

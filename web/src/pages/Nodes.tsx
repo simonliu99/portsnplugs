@@ -59,6 +59,15 @@ export function NodeDetail({ id }: { id: string }) {
               </DataTable>
             ) : <p>Filesystems · {node.filesystems.reason}</p>}
           </Panel>
+          {node.bmc && (
+            <Panel title="BMC">
+              <SourceDetails source={node.bmc.observation} />
+              <dl className="facts">
+                <div><dt>Power state</dt><dd className="capitalize">{amount(node.bmc.power).replaceAll('_', ' ')}</dd></div>
+                <div><dt>Health</dt><dd className="capitalize">{amount(node.bmc.health)}</dd></div>
+              </dl>
+            </Panel>
+          )}
           <section className="section" aria-labelledby="node-networking">
             <h2 id="node-networking">Networking</h2>
             <Switches switches={node.switches} fromNode />

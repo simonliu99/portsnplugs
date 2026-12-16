@@ -9,7 +9,7 @@ umask 077
 source deploy/tests/support.sh
 kind=${4:-nut}
 case "$kind" in
-    pdu|switch) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
+    pdu|switch|redfish) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
     nut) configure_test readers "$1" "$2/readers" "$3-readers" ;;
     *) exit 2 ;;
 esac
@@ -18,7 +18,10 @@ site=/app/fixtures/generic/site.json
 export PORTSNPLUGS_NUT_IMAGE="portsnplugs-nut:$project"
 export PORTSNPLUGS_READERS_SIM="$PWD/hub/tests/sim/nut.py" PORTSNPLUGS_READERS_DRIVER="$PWD/deploy/tests/readers-driver.py"
 test_images=()
-if [[ "$kind" != nut ]]; then
+if [[ "$kind" == redfish ]]; then
+    export PORTSNPLUGS_REDFISH_SIM="$PWD/hub/tests/sim/redfish.py"
+    compose+=(-f deploy/tests/compose.redfish-test.yaml)
+elif [[ "$kind" != nut ]]; then
     export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
 fi
@@ -31,6 +34,7 @@ run_cli() {
 drive() {
     "${compose[@]}" run --rm --no-deps -T --pull never \
         -e PORTSNPLUGS_TEST_USERNAME="$username" -e PORTSNPLUGS_TEST_PASSWORD="$password" \
+        -e PORTSNPLUGS_TEST_VIEWER_USERNAME="${viewer_username:-}" -e PORTSNPLUGS_TEST_VIEWER_PASSWORD="${viewer_password:-}" \
         driver python /driver/readers-driver.py "$@"
 }
 
@@ -41,6 +45,8 @@ if [[ "$kind" == nut ]]; then
     docker build --file deploy/tests/nut/Dockerfile --tag "$PORTSNPLUGS_NUT_IMAGE" . > "$artifact/nut-build.log" 2>&1
     test_images+=("$PORTSNPLUGS_NUT_IMAGE")
     services=(nut nut-other hub)
+elif [[ "$kind" == redfish ]]; then
+    services=(redfish hub)
 else
     docker build --file deploy/tests/snmp/Dockerfile --tag "$PORTSNPLUGS_SNMP_IMAGE" . > "$artifact/snmp-build.log" 2>&1
     test_images+=("$PORTSNPLUGS_SNMP_IMAGE")
@@ -55,6 +61,11 @@ run_cli init
 username="readers-editor-$(python3 -c 'from secrets import token_hex; print(token_hex(6))')"
 password=$(python3 -c 'from secrets import token_hex; print(token_hex(24))')
 printf '%s\n' "$password" | run_cli accounts create "$username" --role editor --operator "$operator"
+if [[ "$kind" == redfish ]]; then
+    viewer_username="readers-viewer-$(python3 -c 'from secrets import token_hex; print(token_hex(6))')"
+    viewer_password=$(python3 -c 'from secrets import token_hex; print(token_hex(24))')
+    printf '%s\n' "$viewer_password" | run_cli accounts create "$viewer_username" --role viewer --operator "$operator"
+fi
 
 "${compose[@]}" up --detach --wait --wait-timeout 60 --no-build --pull never "${services[@]}"
 
@@ -83,6 +94,25 @@ if [[ "$kind" == pdu ]]; then
 elif [[ "$kind" == switch ]]; then
     drive switch > "$artifact/switch.json"
     result='1 case passed: Dell OS9 switch on net-snmp, confirmed identity, discovered Ethernet ports and linked port speed, VLANs and MACs'
+elif [[ "$kind" == redfish ]]; then
+    drive redfish > "$artifact/redfish.json"
+    "${compose[@]}" logs --no-color --no-log-prefix redfish > "$artifact/redfish-wire.jsonl"
+    python3 - "$artifact/redfish-wire.jsonl" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+records = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+preview, *reads = records
+assert preview["application_bytes"] == 0 and preview["method"] is None
+paths = ["/redfish/v1/", "/redfish/v1/", "/redfish/v1/Systems", "/redfish/v1/Systems/synthetic"]
+assert len(reads) >= 12
+for index, record in enumerate(reads):
+    offset = index % len(paths)
+    assert record["method"] == "GET" and record["target"] == paths[offset]
+    assert record["authenticated"] == (offset > 0)
+PY
+    result='1 case passed: pinned Redfish source, fresh viewer node observation and read-only HTTPS traffic'
 else
 drive first > "$artifact/first.json"
 collected_at=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["collected_at"])' "$artifact/first.json")

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, FiniteFloat, NonNegativeInt, TypeAdapter
 
-from hub.models import ID, Label, Mode, SourceKind, StrictModel
+from hub.models import ID, BmcHealth, BmcPower, Label, Mode, StrictModel
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 DEMO_NAMES = ("minimal", "dual", "training")
@@ -18,7 +18,7 @@ class Source(StrictModel):
     object_id: Label
     endpoint: Literal["switch.test", "pdu-a.test", "pdu-b.test", "ups.test", "metrics.test"]
     payload: Literal["switch", "pdu-a", "pdu-b", "ups", "metrics"]
-    kind: SourceKind
+    kind: Literal["switch", "pdu", "ups", "metrics"]
     mode: Mode
     freshness_seconds: int = Field(gt=0, le=86400)
     timeout_seconds: float = Field(gt=0, le=10)
@@ -98,9 +98,14 @@ class MetricsSample(StrictModel):
     filesystems: tuple[FilesystemSample, ...] | None = None
 
 
-Sample = Annotated[
-    SwitchSample | PduSample | UpsSample | MetricsSample, Field(discriminator="kind")
-]
+class BmcSample(StrictModel):
+    kind: Literal["bmc"]
+    power: BmcPower | None
+    health: BmcHealth | None
+
+
+FixtureSample = SwitchSample | PduSample | UpsSample | MetricsSample
+Sample = Annotated[FixtureSample | BmcSample, Field(discriminator="kind")]
 SAMPLE: TypeAdapter[Sample] = TypeAdapter(Sample)
 
 
@@ -116,7 +121,7 @@ class Reply(StrictModel):
     identity: Label
     provenance: Label
     sample_at: AwareDatetime | None = None
-    sample: Sample | None = None
+    sample: Annotated[FixtureSample, Field(discriminator="kind")] | None = None
     series: tuple[MetricSeries, ...] = ()
 
 
