@@ -173,7 +173,7 @@ def reader_router(
             conflict = code in {"identity_mismatch", "certificate_mismatch"}
             raise HTTPException(409 if conflict else 502, code) from None
 
-    @router.post("/{source_id}/discover")
+    @router.post("/{source_id}/discover", response_model_exclude_unset=True)
     async def discover_source(request: Request, source_id: SourceID) -> DiscoverResult:
         try:
             probe = await run_in_threadpool(check, request, source_id, None, enable=False)
@@ -183,10 +183,13 @@ def reader_router(
             logger.info("Reader source %s discover: %s", source_id, exc.status_code)
             raise
         logger.info("Reader source %s discover: ok", source_id)
-        return DiscoverResult(
+        result = DiscoverResult(
             identities=list(found.identities), provenance=found.provenance, bound_identity=probe.identity,
-            revision=probe.revision, presented_certificate_sha256=found.presented_certificate_sha256,
+            revision=probe.revision,
         )
+        if found.presented_certificate_sha256 is not None:
+            result.presented_certificate_sha256 = found.presented_certificate_sha256
+        return result
 
     @router.post("/{source_id}/enable")
     async def enable_source(
