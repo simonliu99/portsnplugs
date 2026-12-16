@@ -3,7 +3,7 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -73,6 +73,7 @@ class Job:
     payload: Source | store.Dispatch
     # The loaded generation's interval: it sets the next deadline, not the tick-time item's.
     interval_seconds: int
+    deadline: float | None = None
 
 
 Reading = tuple[Sample, datetime | None, str]
@@ -128,7 +129,7 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
     async def read(job: Job) -> Reading:
         dispatch = job.payload
         assert isinstance(dispatch, store.Dispatch)
-        found = await readers[dispatch.adapter](dispatch.target, dispatch.identity)
+        found = await readers[dispatch.adapter](replace(dispatch.target, deadline=job.deadline), dispatch.identity)
         if dispatch.adapter == "snmp-sentry":
             outlets = tuple(
                 OutletSample(id=dispatch.component_ids[key], energized=value)
@@ -231,8 +232,8 @@ class Refresh:
 
         failure = sample_json = sample_at = None
         try:
-            async with asyncio.timeout(job.timeout_seconds):
-                sample, sample_at, provenance = await self.plan.read(job)
+            async with asyncio.timeout(job.timeout_seconds) as budget:
+                sample, sample_at, provenance = await self.plan.read(replace(job, deadline=budget.when()))
             sample_json = encode_sample(sample, provenance)
         except IdentityMismatch:
             failure = "identity_mismatch"

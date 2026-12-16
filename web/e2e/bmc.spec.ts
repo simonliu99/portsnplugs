@@ -13,6 +13,10 @@ async function captureCollectionTime(panel: Locator) {
   return { time, exact, datetime, utc: await exact.innerText() };
 }
 
+function confirmIpmiProvenance(text: string | null) {
+  expect(text, 'IPMI protocol provenance').toContain('IPMI 2.0');
+}
+
 test.describe('Redfish BMC commissioning', () => {
   test.use({ live: true, manualBmc: true });
 
@@ -28,6 +32,7 @@ test.describe('Redfish BMC commissioning', () => {
     await page.getByRole('button', { name: 'Add reader source' }).click();
     const source = page.getByRole('dialog', { name: 'Add reader source' });
     await source.getByLabel('Reader type').selectOption('bmc');
+    await source.getByLabel('Protocol').selectOption('redfish');
     await source.getByLabel('Node display name').fill(title);
     await source.getByLabel('IP address').fill('127.0.0.1');
     await source.getByLabel('HTTPS port').fill(String(bmcPort));
@@ -36,16 +41,16 @@ test.describe('Redfish BMC commissioning', () => {
 
     const row = page.getByRole('row').filter({ hasText: title });
     const state = row.getByRole('cell').nth(1);
-    await expect(state).toHaveText(/^Disabled\s*Credentials needed · Certificate unconfirmed$/);
+    await expect(state).toHaveText(/^Disabled\s*Redfish credentials needed · Certificate unconfirmed$/);
     await row.getByRole('button', { name: 'Discover' }).click();
     const certificate = page.getByRole('dialog', { name: 'Verify the Redfish certificate' });
     await expect(certificate.getByText(bmcFingerprint, { exact: true })).toBeVisible();
     await certificate.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(certificate).toBeHidden();
-    await expect(state).toHaveText(/^Disabled\s*Credentials needed · Certificate pin set$/);
+    await expect(state).toHaveText(/^Disabled\s*Redfish credentials needed · Certificate pin set$/);
     await row.getByRole('button', { name: 'Discover' }).click();
     await expect(page.getByRole('region', { name: 'Reader configuration' }))
-      .toContainText('Set a Redfish username and password before enabling this reader.');
+      .toContainText('Set a username and password for the BMC protocol before enabling this reader.');
 
     await row.getByRole('button', { name: 'Edit', exact: true }).click();
     const edit = page.getByRole('dialog', { name: 'Edit reader source' });
@@ -54,14 +59,19 @@ test.describe('Redfish BMC commissioning', () => {
     await edit.getByLabel('Redfish password').fill(password);
     await edit.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(edit).toBeHidden();
-    await expect(state).toHaveText(/^Disabled\s*Credentials set · Certificate pin set$/);
+    await expect(state).toHaveText(/^Disabled\s*Redfish credentials set · Certificate pin set$/);
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(edit.getByText(
+      'Entering any credentials replaces the saved set. Re-enter each pair you want to keep.',
+    )).toBeVisible();
+    await edit.getByRole('button', { name: 'Cancel' }).click();
     await row.getByRole('button', { name: 'Discover' }).click();
     const identity = page.getByRole('dialog', { name: 'Confirm device identity' });
     const qualifiedId = await identity.getByLabel('Device identity').inputValue();
     expect(qualifiedId).toMatch(/^redfish:[0-9a-f-]{36}$/);
     await identity.getByRole('button', { name: 'Confirm' }).click();
     await expect(identity).toBeHidden();
-    await expect(state).toHaveText(/^Enabled\s*Credentials set · Certificate pin set$/);
+    await expect(state).toHaveText(/^Enabled\s*Redfish credentials set · Certificate pin set$/);
     const assetId = await page.evaluate(async (assetName) => {
       const response = await fetch('/api/v1/nodes');
       const info = await response.json() as Schema['Nodes'];
@@ -101,6 +111,49 @@ test.describe('Redfish BMC commissioning', () => {
     } finally {
       await viewerContext.close();
     }
+  });
+});
+
+test.describe('IPMI BMC commissioning', () => {
+  test.use({ live: true, manualBmc: true });
+
+  test('shows IPMI protocol provenance and chassis health', async ({ page, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    const { bmcIpmiPort } = fixtureServer;
+    if (!editor || !bmcIpmiPort) throw new Error('The IPMI fixture did not start');
+    const title = 'Synthetic IPMI BMC';
+    await signIn(page, '/sources', editor);
+    await page.getByRole('button', { name: 'Add reader source' }).click();
+    const source = page.getByRole('dialog', { name: 'Add reader source' });
+    await source.getByLabel('Reader type').selectOption('bmc');
+    await expect(source.getByLabel('Protocol')).toHaveValue('auto');
+    await expect(source.getByLabel('HTTPS port')).toHaveValue('443');
+    await expect(source.getByLabel('IPMI port')).toHaveValue('623');
+    await source.getByLabel('Protocol').selectOption('ipmi');
+    await source.getByLabel('Node display name').fill(title);
+    await source.getByLabel('IP address').fill('127.0.0.1');
+    await source.getByLabel('IPMI port').fill(String(bmcIpmiPort));
+    await source.getByLabel('IPMI username').fill('fixture-ipmi-ro');
+    await source.getByLabel('IPMI password').fill('fixture-ipmi-secret');
+    await source.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(source).toBeHidden();
+    const row = page.getByRole('row').filter({ hasText: title });
+    await expect(row.getByText('IPMI credentials set')).toBeVisible();
+    await row.getByRole('button', { name: 'Discover' }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Confirm device identity' });
+    await expect(confirmation.getByText('IPMI 2.0', { exact: true })).toBeVisible();
+    await expect(confirmation.getByLabel('Device identity')).toHaveValue(/^ipmi:[0-9a-f]{32}$/);
+    await confirmation.getByRole('button', { name: 'Confirm' }).click();
+    await expect(confirmation).toBeHidden();
+    await fixtureServer.pollBmcCase('poll');
+    await page.getByRole('link', { name: 'Nodes', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: title }).getByRole('link', { name: title, exact: true }).click();
+    const panel = page.getByRole('region', { name: 'BMC' });
+    await expect(panel.getByText(/IPMI 2\.0/)).toBeVisible();
+    confirmIpmiProvenance(await panel.textContent());
+    expect(() => confirmIpmiProvenance('fresh · verified')).toThrow();
+    await expect(panel.getByText('Chassis health', { exact: true })).toBeVisible();
+    await expect(panel.getByText('No chassis fault reported')).toBeVisible();
   });
 });
 

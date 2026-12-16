@@ -45,6 +45,14 @@ class RedfishCredential(EditInput):
     password: Annotated[str, StringConstraints(pattern=r"^[\x21-\x7e]{1,128}$")] = Field(repr=False)
 
 
+class TcpAbsent(Exception):
+    """The initial Auto TCP connection was refused or its connect budget elapsed."""
+
+
+class RootAbsent(Exception):
+    """The pinned peer reported that the anonymous Redfish root is absent."""
+
+
 @dataclass(frozen=True)
 class _Connection:
     reader: asyncio.StreamReader
@@ -73,19 +81,40 @@ def is_identity(value: str) -> bool:
     return value.startswith("redfish:") and _identity(value.removeprefix("redfish:")) == value
 
 
-@asynccontextmanager
-async def _tls(target: Target, pin: str | None) -> AsyncIterator[_Connection]:
+async def _connect(
+    target: Target, context: ssl.SSLContext, connect_seconds: float | None,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     address = ip_address(target.host)
     family = socket.AF_INET6 if isinstance(address, IPv6Address) else socket.AF_INET
+    if connect_seconds is None:
+        return await asyncio.open_connection(
+            str(address), target.port, family=family, flags=socket.AI_NUMERICHOST,
+            ssl=context, server_hostname="", limit=_HEADER_LIMIT,
+        )
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setblocking(False)
+        try:
+            async with asyncio.timeout(connect_seconds):
+                await asyncio.get_running_loop().sock_connect(sock, (str(address), target.port))
+        except (ConnectionRefusedError, TimeoutError):
+            raise TcpAbsent from None
+        return await asyncio.open_connection(sock=sock, ssl=context, server_hostname="", limit=_HEADER_LIMIT)
+    except BaseException:
+        sock.close()
+        raise
+
+
+@asynccontextmanager
+async def _tls(
+    target: Target, pin: str | None, *, connect_seconds: float | None = None,
+) -> AsyncIterator[_Connection]:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # Authenticate the peer by the leaf digest below.
     try:
-        reader, writer = await asyncio.open_connection(
-            str(address), target.port, family=family, flags=socket.AI_NUMERICHOST,
-            ssl=context, server_hostname="", limit=_HEADER_LIMIT,
-        )
+        reader, writer = await _connect(target, context, connect_seconds)
     except ssl.SSLError:
         raise ReaderFailure("invalid_reply") from None
     try:
@@ -99,8 +128,8 @@ async def _tls(target: Target, pin: str | None) -> AsyncIterator[_Connection]:
         writer.transport.abort()
 
 
-async def preview(target: Target) -> Found:
-    async with _tls(target, None) as peer:
+async def preview(target: Target, *, connect_seconds: float | None = None) -> Found:
+    async with _tls(target, None, connect_seconds=connect_seconds) as peer:
         return Found((), "Redfish", presented_certificate_sha256=peer.fingerprint)
 
 
@@ -156,8 +185,11 @@ async def _response(reader: asyncio.StreamReader, http: h11.Connection) -> _Resp
             raise ReaderFailure("invalid_reply")
 
 
-async def _get(target: Target, pin: str, path: str, credential: RedfishCredential | None = None) -> _Response:
-    async with _tls(target, pin) as peer:
+async def _get(
+    target: Target, pin: str, path: str, credential: RedfishCredential | None = None, *,
+    connect_seconds: float | None = None,
+) -> _Response:
+    async with _tls(target, pin, connect_seconds=connect_seconds) as peer:
         host = f"[{target.host}]" if ":" in target.host else target.host
         headers = [
             (b"host", f"{host}:{target.port}".encode("ascii")),
@@ -235,11 +267,22 @@ def _optional_string(value: object) -> str | None:
     return value
 
 
-async def read(target: Target, pin: str, credential: RedfishCredential, required: str | None) -> Found:
-    root = await _get(target, pin, _ROOT)
+async def read(
+    target: Target, pin: str, credential: RedfishCredential | None, required: str | None, *,
+    connect_seconds: float | None = None,
+) -> Found:
+    root = await _get(target, pin, _ROOT, connect_seconds=connect_seconds)
+    if connect_seconds is not None and root.status in {404, 410} and not any(
+        name in {b"www-authenticate", b"proxy-authenticate"} for name, _ in root.headers
+    ):
+        raise RootAbsent
     if root.status == 401 and _has_basic_challenge(root):
+        if credential is None:
+            raise ReaderFailure("credential_missing")
         root = await _get(target, pin, _ROOT, credential)
     service = _resource(root, _ROOT, "ServiceRoot")
+    if credential is None:
+        raise ReaderFailure("credential_missing")
     systems = service.get("Systems")
     if systems is None:
         raise ReaderFailure("unsupported")
