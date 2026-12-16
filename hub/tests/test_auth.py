@@ -503,10 +503,12 @@ def test_sessions_revoke_or_expire(tmp_path: Path, action: str) -> None:
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
     account = provision(database, "editor")
+    provision(database, "editor")
     clock = TestClock()
     with fixture_client(database, clock=clock) as client, closing(connect(database)) as conn:
         login(client, account)
-        original = tuple(conn.execute("SELECT id, username, epoch FROM accounts").fetchone())
+        query = "SELECT id, username, epoch FROM accounts WHERE username = ?"
+        original = tuple(conn.execute(query, (account.username,)).fetchone())
         assert client.get("/api/v1/networking").status_code == 200
         if action == "expiry":
             clock.advance(store.SESSION_SECONDS)
@@ -515,7 +517,7 @@ def test_sessions_revoke_or_expire(tmp_path: Path, action: str) -> None:
             replacement = token_hex(24) if action == "reset" else None
             result = cli(database, "accounts", action, account.username, "--operator", "host-test", *extra, password=replacement)
             assert result.returncode == 0, result.stderr
-            assert tuple(conn.execute("SELECT id, username, epoch FROM accounts").fetchone()) == (
+            assert tuple(conn.execute(query, (account.username,)).fetchone()) == (
                 *original[:2], original[2] + 1,
             )
             assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0

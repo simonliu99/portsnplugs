@@ -252,7 +252,7 @@ test('edits unseeded inventory, checks shared wiring and history, and enforces v
   expect(await readInventory(page)).toEqual(beforeRestart);
   await openDetails(page, 'Ended link history');
   await expect(page.getByText(replacement.id, { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByLabel('Username')).toBeVisible();
   expect(await page.evaluate(async () => (await fetch('/api/v1/power')).status)).toBe(401);
 
@@ -683,7 +683,7 @@ test.describe('populated inventory', () => {
     await expect(denied.getByText('Could not save inventory')).toBeVisible();
     await expect(inventoryFeedback(page).locator('[role="status"]')).toHaveText('');
     await denied.getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
     expect(namedAsset((await readInventory(page)).inventory, 'Second saved switch').management_address).toBeNull();
   });
 
@@ -866,7 +866,7 @@ test.describe('populated inventory', () => {
     await expect(page.locator('html')).toHaveAttribute('data-late-reply', 'aborted');
     await page.evaluate(() => window.dispatchEvent(new Event('release-late-reply')));
     await expect(page.locator('html')).toHaveAttribute('data-late-reply', 'released');
-    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
     const fresh = inventoryReply(page, 'GET', inventoryPath);
     await openDraft(page, trigger, 'Edit asset');
     expect((await fresh).status()).toBe(200);

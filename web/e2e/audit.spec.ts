@@ -157,7 +157,7 @@ test('shows filtered changes to an editor and clears them when the session ends'
   const another = await context.newPage();
   try {
     await another.goto('/networking');
-    await another.getByRole('button', { name: 'Sign out' }).click();
+    await another.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(another.getByLabel('Username')).toBeVisible();
     const denied = await auditResponse(page, () => page.getByRole('button', { name: 'Refresh' }).click());
     expect(denied.status()).toBe(401);
@@ -169,7 +169,7 @@ test('shows filtered changes to an editor and clears them when the session ends'
 
   await signIn(page, '/audit', editor);
   await expect(change).toBeVisible();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByLabel('Username')).toBeVisible();
   await expect(change).toHaveCount(0);
 });
@@ -262,7 +262,8 @@ test('opens More on a narrow screen', async ({ page, fixtureServer }) => {
 
   const dialog = page.getByRole('dialog', { name: 'More', exact: true });
   await expect(dialog.getByRole('link', { name: 'Ports and Plugs', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('navigation', { name: 'Inventory' }).getByRole('link')).toHaveCount(6);
+  await expect(dialog.getByRole('navigation', { name: 'Inventory' }).getByRole('link')).toHaveCount(7);
+  await expect(dialog.getByRole('link', { name: 'Accounts', exact: true })).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Audit', exact: true })).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);

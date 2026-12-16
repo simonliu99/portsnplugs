@@ -106,6 +106,14 @@ def _set_cookie(response: Response, name: str, value: str, max_age: int) -> None
     )
 
 
+def set_device_cookie(response: Response, value: str) -> None:
+    _set_cookie(response, DEVICE_COOKIE, value, DEVICE_SECONDS)
+
+
+def expire_session_cookie(response: Response) -> None:
+    _set_cookie(response, SESSION_COOKIE, "", 0)
+
+
 def _cookies(request: Request) -> dict[str, str]:
     values = {}
     header = request.headers.get("cookie", "")
@@ -240,7 +248,7 @@ class AuthHTTP:
             _set_cookie(response, SESSION_COOKIE, result.token, SESSION_SECONDS)
             _set_cookie(response, BOOTSTRAP_COOKIE, "", 0)
             if result.device is not None:
-                _set_cookie(response, DEVICE_COOKIE, result.device, DEVICE_SECONDS)
+                set_device_cookie(response, result.device)
             return SessionView.from_session(result.session)
 
         @router.get("/session")
@@ -262,7 +270,7 @@ class AuthHTTP:
             except (FixtureUnavailable, sqlite3.Error) as exc:
                 raise HTTPException(503, "Sign-out is unavailable") from exc
             response = Response(status_code=204)
-            _set_cookie(response, SESSION_COOKIE, "", 0)
+            expire_session_cookie(response)
             return response
 
         return router
