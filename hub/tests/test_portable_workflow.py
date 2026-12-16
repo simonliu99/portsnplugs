@@ -36,6 +36,7 @@ def read_only_job(job: Any) -> list[Any]:
     assert type(job.get("timeout-minutes")) is int and job["timeout-minutes"] > 0, "job needs an integer timeout"
     assert not {"continue-on-error", "if", "needs"} & job.keys(), "job must run and propagate failures independently"
     steps = job["steps"]
+    assert isinstance(steps, list), "job must define an ordered list of steps"
     for step in steps:
         assert "continue-on-error" not in step, "step must propagate failures"
         if "uses" in step:
