@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
+from hub.api.inventory_validation import VALIDATION_RESPONSE, InventoryValidationRoute
 from hub.auth.http import AuthHTTP, ReadAccess
 from hub.auth.store import Session
 from hub.db import connect, transaction
@@ -117,7 +118,7 @@ def snapshot(access: ReadAccess) -> InventorySnapshot:
 
 
 def inventory_router(auth: AuthHTTP) -> APIRouter:
-    router = APIRouter(prefix="/inventory")
+    router = APIRouter(prefix="/inventory", route_class=InventoryValidationRoute)
 
     @router.get("")
     def read_inventory(
@@ -151,23 +152,23 @@ def inventory_router(auth: AuthHTTP) -> APIRouter:
             mutate, auth, request, response, lambda edit, site: import_web_inventory(edit, site, raw),
         )
 
-    @router.post("/assets", status_code=201)
+    @router.post("/assets", status_code=201, responses=VALIDATION_RESPONSE)
     def create_asset(request: Request, response: Response, draft: write.AssetDraft) -> MutationResult:
         return mutate(auth, request, response, lambda edit, _site: write.create_asset(edit, draft))
 
-    @router.patch("/assets/{asset_id}")
+    @router.patch("/assets/{asset_id}", responses=VALIDATION_RESPONSE)
     def change_asset(
         request: Request, response: Response, asset_id: ID, draft: write.AssetUpdate | write.Retirement,
     ) -> MutationResult:
         return mutate(auth, request, response, lambda edit, _site: write.change_asset(edit, asset_id, draft))
 
-    @router.post("/assets/{asset_id}/components", status_code=201)
+    @router.post("/assets/{asset_id}/components", status_code=201, responses=VALIDATION_RESPONSE)
     def create_component(
         request: Request, response: Response, asset_id: ID, draft: write.ComponentDraft,
     ) -> MutationResult:
         return mutate(auth, request, response, lambda edit, _site: write.create_component(edit, asset_id, draft))
 
-    @router.patch("/assets/{asset_id}/components/{component_id}")
+    @router.patch("/assets/{asset_id}/components/{component_id}", responses=VALIDATION_RESPONSE)
     def change_component(
         request: Request, response: Response, asset_id: ID, component_id: ID,
         draft: write.ComponentUpdate | write.Retirement,
@@ -176,11 +177,11 @@ def inventory_router(auth: AuthHTTP) -> APIRouter:
             auth, request, response, lambda edit, _site: write.change_component(edit, asset_id, component_id, draft),
         )
 
-    @router.post("/links", status_code=201)
+    @router.post("/links", status_code=201, responses=VALIDATION_RESPONSE)
     def create_link(request: Request, response: Response, draft: write.LinkDraft) -> MutationResult:
         return mutate(auth, request, response, lambda edit, _site: write.create_link(edit, draft))
 
-    @router.patch("/links/{link_id}")
+    @router.patch("/links/{link_id}", responses=VALIDATION_RESPONSE)
     def change_link(
         request: Request, response: Response, link_id: ID, draft: write.LinkDraft | write.EndLink,
     ) -> MutationResult:

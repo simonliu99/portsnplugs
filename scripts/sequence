@@ -44,7 +44,8 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-action|audit-links|recovery-hub|auth-known-browser-restore|auth-attempt-migration|backup-plain|backup-credentials|backup-schema|backup-rotation|backup-lock|backup-sync|restore-occupancy|recovery-reset|restore-schema|restore-wal|restore-volume-lock|restore-backup-lock|restore-plain)
         steps=(checkout python-env python-deps hub-tests) ;;
-    inventory-export|site-settings|site-import|readiness-hub|browser-http-hub) steps=(checkout python-env python-deps hub-tests) ;;
+    inventory-export|inventory-validation|site-settings|site-import|readiness-hub|browser-http-hub)
+        steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
         steps=(checkout python-env python-deps hub-tests) ;;
     setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
@@ -61,7 +62,7 @@ case "$focus" in
     readers-switch) steps=(checkout image readers-switch) ;;
     readers-redfish) steps=(checkout image readers-redfish) ;;
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
-    browser-navigation|browser-loss|browser-edit|browser-stale|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc)
+    browser-navigation|browser-loss|browser-edit|browser-stale|browser-inventory-feedback|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     container-start|container-setup|container-browser-http|container-browser-upgrade)
@@ -205,6 +206,12 @@ for phase in "${steps[@]}"; do
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
+                inventory-validation)
+                    tests=(hub/tests/test_inventory_http.py::test_inventory_validation_maps_safe_fields_without_input
+                        hub/tests/test_inventory_http.py::test_inventory_validation_maps_fields_before_auth_without_writes
+                        hub/tests/test_inventory_http.py::test_inventory_validation_uses_generic_feedback_without_a_safe_field
+                        hub/tests/test_inventory_http.py::test_inventory_validation_preserves_import_and_domain_refusals
+                        hub/tests/test_inventory_http.py::test_inventory_validation_contract_advertises_each_typed_edit) ;;
                 site-settings) tests=(hub/tests/test_site_settings.py) ;;
                 site-import) tests=(hub/tests/test_site_import.py) ;;
                 readiness-hub) tests=(hub/tests/test_readiness.py) ;;
@@ -392,6 +399,8 @@ for phase in "${steps[@]}"; do
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'edits unseeded inventory' ;;
                 browser-stale)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'keeps a stale draft open' ;;
+                browser-inventory-feedback)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" edit.spec.ts --grep 'opens editor drafts from inventory rows|keeps inventory row actions editor-only|restores focus when the edited row moves|announces each committed inventory save|shows only allowlisted field errors and keeps edits|ends the session on a rejected inventory request|ignores a late unauthorized reply to an abandoned draft read' ;;
                 browser-audit)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" audit.spec.ts ;;
                 browser-signin)
