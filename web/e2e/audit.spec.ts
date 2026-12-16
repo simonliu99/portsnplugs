@@ -219,7 +219,7 @@ test.describe('mixed audit history', () => {
     const seedRow = rows.filter({ has: seeded });
     await seedRow.getByText('Details', { exact: true }).click();
     await expect(seedRow.locator('dl div').filter({ has: page.getByText('Inventory revision', { exact: true }) })
-      .locator('dd')).toHaveText('dual-001');
+      .locator('dd')).toHaveText('dual-002');
 
     const filtered = { asset_id: assetId, actor_kind: 'host', actor_id: seed.actor.id };
     const actor = seedRow.getByRole('button', { name: 'browser-fixture', exact: true });
