@@ -167,7 +167,7 @@ push_dir=$(mktemp -d)
 trap 'rm -rf "$push_dir"' EXIT
 trap 'rm -rf "$push_dir"; exit 2' HUP INT TERM
 mkdir "$push_dir/home"
-isolated() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 env -i HOME="$push_dir/home" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"; }
+isolated() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 env -i HOME="$push_dir/home" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@" || exit $?; }
 isolated init -q --bare --template= "$push_dir/push.git"
 isolated -C "$push_dir/push.git" fetch -q --no-tags "$checkout" "refs/tags/${version}:refs/tags/${version}"
 [ "$(isolated -C "$push_dir/push.git" rev-parse "refs/tags/$version")" = "$tag_object" ] || { echo "local tag differs from the receipt" >&2; exit 2; }
@@ -182,7 +182,7 @@ perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 python3.13 "$checkout/sc
 cat "$run/confirm.txt"
 ```
 
-The temporary bare repository uses an empty Git configuration environment, disables HTTP redirects, and checks the effective HTTPS push URL before transfer. It fetches only the candidate tag from the local checkout, verifies the approved object ID, and supplies exactly that ID in the push refspec. The push uses Git's default TLS verification and refuses to replace a conflicting remote tag. An SSH workflow would require a separate review of the pinned GitHub host keys, strict host-key checking, fixed host, disabled proxies and ambient client configuration, and an explicit identity.
+The temporary bare repository uses an empty Git configuration environment, disables HTTP redirects, and checks the effective HTTPS push URL before transfer. It fetches only the candidate tag from the local checkout, verifies the approved object ID, and supplies exactly that ID in the push refspec. The isolated Git function exits explicitly with Git's failure status so zsh runs the EXIT cleanup. The push uses Git's default TLS verification and refuses to replace a conflicting remote tag. An SSH workflow would require a separate review of the pinned GitHub host keys, strict host-key checking, fixed host, disabled proxies and ambient client configuration, and an explicit identity.
 
 Retry a failed or interrupted push by rerunning the whole publish block. Preflight accepts its own existing line for the receipt and the same tag already at the destination. If postflight reports `readback-drift`, run a new check from the tagged commit. After the coordinator approves the new receipt, run both confirmation stages without pushing. A stale unpublished local tag can be recreated at current master after `tag-peel` or `head-not-master`. Stop for coordinator review if the same name is already published at another object or an endpoint guard refuses. If a snapshot drifts before publishing, take a new snapshot and obtain a new approval.
 
@@ -219,7 +219,7 @@ Release acceptance requires the approved receipt SHA-256 and a `confirm.txt` wit
 
 A scanner gap needs a hand-reviewed row in `scripts/release-check-gaps.tsv` for the exact kind, object ID, introducing commit ID or `-` for a commit or tag object, and issue. The scanner gap kinds are `binary`, `lfs`, `gitlink`, and `oversize`. For an oversized npm lockfile, review the dependency versions, resolved origins and any URL userinfo before approving its `oversize` row.
 
-A `local-link` disposition requires every introduction of the blob to be at `web/package-lock.json` and have its own exact row. A qualifying value is the relative target of a `link: true` entry. Its normalized location, measured from the lockfile directory, must identify a concrete package descriptor in the same `packages` map. The target must have no scheme, host, userinfo, query, or fragment. Normalizing the literal and URL-decoded forms must stay within the repository root at every step. The receipt counts approved links separately. A resolved value outside the public npm registry and the exact local-link disposition is a finding. The local-link row provides no scanner size clearance.
+A `local-link` disposition requires every introduction of the blob to be at `web/package-lock.json` and have its own exact row. A qualifying value is the relative target of a `link: true` entry. Its normalized location, measured from the lockfile directory, must identify a concrete package descriptor in the same `packages` map. The literal, URL-decoded and normalized paths must have no scheme, host, userinfo, query, or fragment. Normalizing the literal and URL-decoded forms must stay within the repository root at every step. The receipt counts approved links separately. A resolved value outside the public npm registry and the exact local-link disposition is a finding. The local-link row provides no scanner size clearance.
 
 The receipt counts each unresolved lockfile origin once per blob as an unexcepted finding. The owner's `private/findings.tsv` expands each origin to every introduction of that blob. Each `lockfile-origin` row carries the blob ID, introducing commit and path, with the usual owner-term path redaction. These rows use pass, line and column zero and a dash for the scanner rule. They omit the raw resolution value. Several origins at the same introduction can produce identical location rows.
 

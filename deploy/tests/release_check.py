@@ -697,15 +697,15 @@ def content_bounds(f: Fixture, label: str) -> None:
         f.check(2, "oversize", tag=tag)
 
 
-@case("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8")
+@case("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9")
 def lockfile_link(f: Fixture, label: str) -> None:
     relative = "../package-source"
     target = {"L2": rc.NPM_REGISTRY + "synthetic", "L3": "../" + relative,
-              "L7": relative}.get(label, ".././package-source")
+              "L7": relative, "L9": "./synthetic%3Apackage"}.get(label, ".././package-source")
     record = {"resolved": target, "link": label != "L5"}
     packages = {"node_modules/synthetic": record}
     if label != "L8":
-        location = target if label in ("L2", "L3") else relative
+        location = {"L2": target, "L3": target, "L9": "synthetic%3Apackage"}.get(label, relative)
         packages[location] = {"name": "synthetic", "version": "1.0.0"}
     lockfile = {"lockfileVersion": 3, "packages": packages, "padding": "q" * 100_000}
     payload = json.dumps(lockfile).encode()
@@ -750,7 +750,7 @@ def lockfile_link(f: Fixture, label: str) -> None:
     assert sorted(findings) == sorted(expected), f"lockfile locations {findings}, expected {expected}"
     assert target not in f.output
     assert target not in (f.last_run / "private/findings.tsv").read_text()
-    assert target not in (f.last_run / "private/error.log").read_text()
+    assert target.encode() not in (f.last_run / "private/error.log").read_bytes()
 
 
 @case("S8", "S10", "S21", "S22")
