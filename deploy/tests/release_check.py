@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tomllib
@@ -16,6 +17,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from scripts import release_check as rc
@@ -1470,6 +1472,41 @@ signal.pause()
             except ProcessLookupError:
                 pass
 
+
+
+@case("D3d")
+def interrupt_during_launch(f: Fixture, label: str) -> None:
+    scanner = f.directory / "scanner-launched"
+    scanner.write_text(
+        f"#!{sys.executable}\n"
+        "import signal, sys\n"
+        "if sys.argv[1:] == ['version']:\n"
+        f"    print({rc.VERSION!r})\n"
+        "    raise SystemExit(0)\n"
+        "signal.pause()\n"
+    )
+    scanner.chmod(0o700)
+    original = subprocess.Popen
+    launched: list[subprocess.Popen[bytes]] = []
+
+    def start(args: Sequence[str | Path], **kwargs: Any) -> subprocess.Popen[bytes]:
+        child: subprocess.Popen[bytes] = original(args, **kwargs)
+        if args[0] == scanner and args[1] == "dir":
+            launched.append(child)
+            signal.raise_signal(signal.SIGTERM)
+        return child
+
+    try:
+        with patch.object(subprocess, "Popen", side_effect=start):
+            f.check(2, "interrupted", scanner=scanner)
+        assert len(launched) == 1, "test did not interrupt the scanner launch"
+        assert launched[0].returncode is not None, "scanner launched during interruption was not reaped"
+        assert not any(f.work_root.iterdir()), "interrupted work directory was retained"
+    finally:
+        for child in launched:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
 
 def main() -> int:
     parser = argparse.ArgumentParser()

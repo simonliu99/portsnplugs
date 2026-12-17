@@ -143,12 +143,15 @@ def git_env(work: Path) -> dict[str, str]:
     }
 
 
-def interrupt(signum: int, frame: object) -> None:
-    raise Interrupted(signum)
-
-
 @contextmanager
 def sessions(work_root: Path | None, log: BinaryIO) -> Iterator[Session]:
+    session: Session | None = None
+
+    def interrupt(signum: int, frame: object) -> None:
+        if session is None:
+            raise Interrupted(signum)
+        session.interrupt(signum)
+
     previous = {sig: signal.signal(sig, interrupt) for sig in TERMINATION_SIGNALS}
     try:
         with tempfile.TemporaryDirectory(prefix="release-check-", dir=work_root) as name:
@@ -156,7 +159,9 @@ def sessions(work_root: Path | None, log: BinaryIO) -> Iterator[Session]:
             try:
                 yield session
             finally:
+                session.defer_interrupts = True
                 session.stop()
+        session.raise_pending_interrupt()
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
@@ -168,18 +173,37 @@ class Session:
         self.work = work
         self.log = log
         self.active: subprocess.Popen[bytes] | None = None
+        self.defer_interrupts = False
+        self.pending_interrupt: int | None = None
         (work / "home").mkdir()
         self.env = git_env(work)
+
+    def interrupt(self, signum: int) -> None:
+        if self.defer_interrupts:
+            self.pending_interrupt = signum
+        else:
+            raise Interrupted(signum)
+
+    def raise_pending_interrupt(self) -> None:
+        if self.pending_interrupt is not None:
+            raise Interrupted(self.pending_interrupt)
 
     def run(self, args: Sequence[str | Path], *, cwd: Path | None = None,
             env: dict[str, str] | None = None, data: bytes | None = None,
             ) -> tuple[int, bytes]:
-        child = subprocess.Popen(
-            args, cwd=cwd or self.work, env=self.env if env is None else env,
-            stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=self.log, start_new_session=True,
-        )
-        self.active = child
+        # A signal may arrive after launch and before Popen returns. Register the
+        # child before letting interruption unwind into the session cleanup.
+        self.defer_interrupts = True
+        try:
+            child = subprocess.Popen(
+                args, cwd=cwd or self.work, env=self.env if env is None else env,
+                stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=self.log, start_new_session=True,
+            )
+            self.active = child
+        finally:
+            self.defer_interrupts = False
+        self.raise_pending_interrupt()
         out, _ = child.communicate(data)
         self.active = None
         self.log.write(out)
