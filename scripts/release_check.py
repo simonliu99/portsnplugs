@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Never
 from zoneinfo import ZoneInfo
 
 PUBLIC_URL = "https://github.com/simonliu99/portsnplugs.git"
@@ -64,6 +64,8 @@ DISPOSITION_CLASSES = {"public-by-design", "owner-accepted-exposure", "false-pos
 GAP_KINDS = {"binary", "lfs", "gitlink", "oversize"}
 MAX_EXPORT = 99_000
 PREFIX = b"release-check object\n"
+CANARY_PREFIX = b"release-check-canary-"
+CANARY_WIDTH = len(CANARY_PREFIX) + 32 + 1
 CANARY = "pp-canary"
 CLASS_PATHS = {
     "php": ("x.php", r"(?i)\.php$"),
@@ -293,7 +295,9 @@ def parse_diff(raw: bytes) -> Introductions:
             raise Refusal("diff-framing")
         name = name_text(path)
         new = oid_value(ids[-1], "diff-framing")
-        if new == ZERO_OID or (parents == 1 and ids[0] == ids[-1]):
+        same_content = parents == 1 and ids[0] == ids[-1]
+        same_type = (modes[0] == b"160000") == (modes[-1] == b"160000")
+        if new == ZERO_OID or (same_content and same_type):
             continue
         kind = modes[-1]
         require(kind in (b"100644", b"100755", b"120000", b"160000"), "tree-mode")
@@ -344,7 +348,9 @@ def root_tree(commit: bytes) -> str:
 
 
 def tag_target(raw: bytes) -> str:
-    pointer, declared, *_ = raw.split(b"\n")
+    lines = raw.split(b"\n", 2)
+    require(len(lines) == 3, "tag-target")
+    pointer, declared = lines[:2]
     require(pointer.startswith(b"object ") and declared == b"type commit", "tag-target")
     return oid_value(pointer[7:], "tag-target")
 
@@ -525,7 +531,7 @@ def access_scanner(session: Session, archive: Path | None, override: Path | None
 def export_bytes(data: bytes) -> bytes:
     nonce = int.from_bytes(os.urandom(14), "big") % 10**32
     newline = b"" if data.endswith(b"\n") or not data else b"\n"
-    return PREFIX + data + newline + f"release-check-canary-{nonce:032}\n".encode()
+    return PREFIX + data + newline + CANARY_PREFIX + f"{nonce:032}\n".encode()
 
 
 def content_reason(data: bytes) -> str:
@@ -585,7 +591,7 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
     for kind, directory in (("blob", "b"), ("commit", "c"), ("tag", "t")):
         for oid, content in sorted(history.objects[kind].items()):
             reason = content_reason(content)
-            wrapped_size = len(PREFIX) + len(content) + 54
+            wrapped_size = len(PREFIX) + len(content) + CANARY_WIDTH
             if content and not content.endswith(b"\n"):
                 wrapped_size += 1
             if not reason and wrapped_size > MAX_EXPORT:
@@ -704,7 +710,7 @@ def finding_rows(history: History, scans: list[tuple[dict[str, Export], list[Hit
                  counts: dict[str, int]) -> list[tuple[object, ...]]:
     name_indices = {name: index for index, name in enumerate(history.names, 1)}
     seen_names: set[tuple[str, str, str]] = set()
-    seen_paths: set[tuple[str, str]] = set()
+    path_findings: dict[tuple[str, str], tuple[int, str, str]] = {}
     seen_content: set[Coordinate] = set()
     used_exceptions: set[Coordinate] = set()
     rows: list[tuple[object, ...]] = []
@@ -729,14 +735,13 @@ def finding_rows(history: History, scans: list[tuple[dict[str, Export], list[Hit
                 continue
             if hit.rule == "pkcs12-file":
                 require(kind == "path-rule" and hit.line == hit.column == 0, "scanner-report")
-                locations = sorted(history.introductions.blobs[oid],
-                                   key=lambda loc: history.commit_order[loc[0]])
-                for commit, path in locations:
+                for commit, path in history.introductions.blobs[oid]:
+                    if path_class(path) != export.path_class:
+                        continue
                     path_key = (hit.rule, path)
-                    if path_class(path) == export.path_class and path_key not in seen_paths:
-                        seen_paths.add(path_key)
-                        counts["path-rule"] += 1
-                        rows.append((number, hit.rule, kind, oid, 0, 0, commit, display("path", path)))
+                    previous = path_findings.get(path_key)
+                    if previous is None or history.commit_order[commit] < history.commit_order[previous[2]]:
+                        path_findings[path_key] = (number, oid, commit)
                 continue
             line = hit.line - 1
             require(kind != "path-rule" and 1 <= line < export.last_line and hit.column > 0,
@@ -765,6 +770,9 @@ def finding_rows(history: History, scans: list[tuple[dict[str, Export], list[Hit
                 commit = oid if kind == "commit" else history.tag_targets[oid]
                 rows.append((number, hit.rule, kind, oid, line, hit.column, commit, "-"))
 
+    for (rule, path), (number, oid, commit) in sorted(path_findings.items()):
+        rows.append((number, rule, "path-rule", oid, 0, 0, commit, display("path", path)))
+    counts["path-rule"] = len(path_findings)
     counts["unused-exceptions"] = len(exceptions - used_exceptions)
     counts["findings"] = sum(counts[key] for key in
                              ("excepted", "unexcepted", "path-rule", "name-findings"))
@@ -923,6 +931,13 @@ RECEIPT = re.compile(
 )
 
 
+def validate_remote_mode(remote: str, production: bool, reason: str) -> None:
+    if production:
+        require(remote == PUBLIC_URL, reason)
+    else:
+        require(re.fullmatch(r"file://[^\x00-\x20\x7f]{1,2048}", remote), reason)
+
+
 def parse_receipt(data: bytes, reason: str) -> dict[str, str]:
     try:
         match = RECEIPT.fullmatch(data.decode())
@@ -931,7 +946,7 @@ def parse_receipt(data: bytes, reason: str) -> dict[str, str]:
     if match is None:
         raise Refusal(reason)
     receipt = match.groupdict()
-    require((receipt["mode"] == "production") == (receipt["remote"] == PUBLIC_URL), reason)
+    validate_remote_mode(receipt["remote"], receipt["mode"] == "production", reason)
     return receipt
 
 
@@ -1152,8 +1167,8 @@ def run_check(run: Path, *, checkout: Path | None = None, tag: str | None = None
     receipt = Receipt(remote, production, "owner" if terms is not None else "none")
     try:
         validate_run(run, empty=True)
-        require(not production or (remote == PUBLIC_URL and hooks is None and scanner is None),
-                "usage")
+        validate_remote_mode(remote, production, "unsafe-output")
+        require(not production or (hooks is None and scanner is None), "usage")
         require(terms is not None or dispositions is None, "usage")
         private = run / "private"
         private.mkdir(mode=0o700)
@@ -1217,14 +1232,17 @@ def confirm_record(session: Session, run: Path, approved: str, stage: str, remot
     snapshot = (run / "private/snapshot.tsv").read_bytes()
     require(digest(snapshot) == receipt["snapshot_hash"], "snapshot-hash")
     refs = parse_refs(snapshot)
+    require(render_refs(refs) == snapshot and len(refs) == int(receipt["snapshot_refs"]),
+            "receipt-invariant")
     ref = f"refs/tags/{tag}"
+    published = receipt["published"] == "yes"
+    require(refs.get(ref) == (oid if published else None), "receipt-invariant")
     top = session.git("rev-parse", "--show-toplevel", cwd=checkout, reason="local-tag")
     local = Path(os.fsdecode(top.removesuffix(b"\n")))
     for revision, key in ((ref, "tag_oid"), (ref + "^{commit}", "commit"), (ref + "^{tree}", "tree")):
         target = session.git("rev-parse", "--verify", revision, cwd=local, reason="local-tag")
         require(target == receipt[key].encode() + b"\n", "local-tag")
     live = live_refs(session, remote)
-    published = receipt["published"] == "yes"
     expected = refs if published else refs | {ref: oid}
     if stage == "pre":
         require(live == refs or live == expected, "snapshot-drift")
@@ -1271,7 +1289,7 @@ def confirm(run: Path, receipt_sha256: str, stage: str, *, remote: str = PUBLIC_
 
 
 class Parser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> Never:
         raise Refusal("usage")
 
 
