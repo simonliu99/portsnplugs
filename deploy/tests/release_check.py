@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import tomllib
 import traceback
 from collections.abc import Callable, Sequence
@@ -1488,7 +1489,7 @@ def git_input_failure(f: Fixture, label: str) -> None:
     f.prepare_remote()
     run = f.new_run()
     original = subprocess.Popen
-    temporary_file = rc.tempfile.TemporaryFile
+    temporary_file = tempfile.TemporaryFile
     opened: list[BinaryIO] = []
     launched: list[subprocess.Popen[bytes]] = []
 
@@ -1511,7 +1512,7 @@ def git_input_failure(f: Fixture, label: str) -> None:
         return child
 
     out = io.StringIO()
-    with (patch.object(rc.tempfile, "TemporaryFile", side_effect=open_input),
+    with (patch.object(tempfile, "TemporaryFile", side_effect=open_input),
           patch.object(subprocess, "Popen", side_effect=start), redirect_stdout(out)):
         status = rc.run_check(run, checkout=f.repo, remote=f.remote.as_uri(), production=False,
                               scanner=f.scanner, work_root=f.work_root, policy=f.policy)
@@ -1603,14 +1604,15 @@ assert sys.stdin.buffer.read(), "Git inventory input was empty"
         wrapper.chmod(0o700)
         env["PATH"] = f"{f.directory}{os.pathsep}{env['PATH']}"
         source = prefix + f"""\
+import tempfile
 from unittest.mock import patch
 opened = []
-temporary_file = rc.tempfile.TemporaryFile
+temporary_file = tempfile.TemporaryFile
 def remember_input(**kwargs):
     stream = temporary_file(**kwargs)
     opened.append(stream)
     return stream
-with patch.object(rc.tempfile, "TemporaryFile", side_effect=remember_input):
+with patch.object(tempfile, "TemporaryFile", side_effect=remember_input):
     status = {check}
 assert len(opened) == 1 and opened[0].closed, "interrupted Git input file remained open"
 raise SystemExit(status)
