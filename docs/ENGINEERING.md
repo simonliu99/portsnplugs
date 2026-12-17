@@ -225,6 +225,14 @@ An unresolved historical gitlink requires the exact disposition from issue #63. 
 
 Exceptions in `scripts/release-check-exceptions.tsv` bind a rule, object ID, line and column to a reviewed class. Path, ref and path-rule findings cannot use that file. Author, committer and tagger email matches inside parsed identity addresses are counted separately. The check excludes image layers, the registry, hosted logs and artifacts, historical gitlink target contents and encoded owner literals. A Gitleaks MIME skip refuses the release with `canary-missing`. That refusal has no gap row form. A scanner pin change requires review of the default rule families, path rules, archive detection and all archive pins.
 
+### Scanner maintenance
+
+The checker writes complete records to temporary files before replacing the destination. It starts each child in its own process session and defers interrupt handling until it registers the child. Cleanup signals the process group even if its leader has already exited.
+
+The project configuration copies five path-scoped rules from Gitleaks 8.30.1. [Freemius](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L598), [Terraform](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2333), [Kubernetes](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2443), [NuGet](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2665), [PKCS #12](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2724)
+
+The commit and tag identity check accounts for Gitleaks anchoring columns at the preceding newline for wrapped lines. Each synthetic case uses its own repository and run directory. The ignore-file control uses the real second-pass report to verify the fingerprint with the export root in the path before testing suppression. The MIME, inline allowance, and output isolation controls also run the real scanner.
+
 ### Refusal codes
 
 | Area | Codes |

@@ -1,4 +1,3 @@
-# gitleaks v8.30.1 config/gitleaks.toml:598
 [[rules]]
 id = "freemius-secret-key"
 description = "Detected a Freemius secret key, potentially exposing sensitive information."
@@ -6,7 +5,6 @@ regex = '''(?i)["']secret_key["']\s*=>\s*["'](sk_[\S]{29})["']'''
 path = '''(?i)\.php$'''
 keywords = ["secret_key"]
 
-# gitleaks v8.30.1 config/gitleaks.toml:2333
 [[rules]]
 id = "hashicorp-tf-password"
 description = "Identified a HashiCorp Terraform password field, risking unauthorized infrastructure configuration and security breaches."
@@ -18,7 +16,6 @@ keywords = [
     "password",
 ]
 
-# gitleaks v8.30.1 config/gitleaks.toml:2443
 [[rules]]
 id = "kubernetes-secret-yaml"
 description = "Possible Kubernetes Secret detected, posing a risk of leaking credentials/tokens from your deployments"
@@ -35,7 +32,6 @@ regexes = [
     '''(kind:(?s:.)+\n---\n(?s:.)+\bdata:|data:(?s:.)+\n---\n(?s:.)+\bkind:)''',
 ]
 
-# gitleaks v8.30.1 config/gitleaks.toml:2665
 [[rules]]
 id = "nuget-config-password"
 description = "Identified a password within a Nuget config file, potentially compromising package management access."
@@ -50,7 +46,6 @@ regexes = [
     '''^\%\S.*\%$''',
 ]
 
-# gitleaks v8.30.1 config/gitleaks.toml:2724
 [[rules]]
 id = "pkcs12-file"
 description = "Found a PKCS #12 file, which commonly contain bundled private keys."
