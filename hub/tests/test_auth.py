@@ -1201,9 +1201,18 @@ def restored_copy(database: Path, monkeypatch: pytest.MonkeyPatch, clock: TestCl
 GROUP_ZERO_ACCOUNT = "same-group-account-129"
 
 
-@pytest.mark.parametrize("source", ["provisioned", "setup", "restored"])
+@pytest.mark.parametrize(
+    ("source", "initial_count"),
+    [
+        pytest.param("provisioned", None, id="provisioned"),
+        pytest.param("setup", None, id="setup"),
+        pytest.param("restored", None, id="restored"),
+        pytest.param("setup", 4, id="setup-last-check"),
+        pytest.param("setup", 5, id="setup-spent"),
+    ],
+)
 def test_fresh_sign_in_succeeds_with_own_group_budget(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, initial_count: int | None,
 ) -> None:
     assert name_group(GROUP_ZERO_ACCOUNT) == 0
     clock = TestClock()
@@ -1215,12 +1224,32 @@ def test_fresh_sign_in_succeeds_with_own_group_budget(
     if source == "restored":
         database = restored_copy(database, monkeypatch, clock)
     now = second_of(clock)
-    seed_attempts(database, [(f"name:{index}", now, store.ACCOUNT_LIMIT + 1) for index in range(1, NAME_GROUPS)])
+    expected = {f"name:{index}": (now, store.ACCOUNT_LIMIT + 1) for index in range(1, NAME_GROUPS)}
+    if initial_count is not None:
+        expected["name:0"] = (now, initial_count)
+    seed_attempts(database, [(bucket, start, count) for bucket, (start, count) in expected.items()])
     with closing(connect(database)) as conn:
         persisted = {row[0]: tuple(row[1:]) for row in conn.execute("SELECT * FROM login_attempts")}
-    assert persisted == {f"name:{index}": (now, store.ACCOUNT_LIMIT + 1) for index in range(1, NAME_GROUPS)}
+        if initial_count is not None:
+            assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+    assert persisted == expected
+    verifier = stored_verifier(database, account.username)
     checks = NativeChecks(monkeypatch)
     with fixture_client(database, clock=clock) as client:
+        if initial_count is not None:
+            response = sign_in(client, account.username, account.password)
+            with closing(connect(database)) as conn:
+                count = effective_count(conn, "name:0", clock())
+                sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+            if initial_count == 4:
+                assert response.status_code == 200
+                assert checks.calls == [(verifier, "match")]
+                assert (count, sessions) == (5, 1)
+            else:
+                assert envelope(response)[:2] == (429, THROTTLED)
+                assert checks.calls == []
+                assert (count, sessions) == (6, 0)
+            return
         assert sign_in(client, account.username, account.password).status_code == 200
         assert len(checks.calls) == 1
         seed_attempts(database, [("name:0", now, store.ACCOUNT_LIMIT + 1)])
