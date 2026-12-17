@@ -38,7 +38,7 @@ RUN chmod 0644 /app/fixtures/generic/site.json
 COPY --from=web /build/dist /app/web/dist
 COPY LICENSE /app/licenses/LICENSE
 COPY deploy/licenses/notices/base/cpython/ /app/licenses/base/cpython/
-RUN rm /usr/local/lib/python3.13/site-packages/pip-26.2.2.dist-info/licenses/src/pip/_vendor/cachecontrol/LICENSE.txt
+RUN if test "$TARGETPLATFORM" = linux/amd64; then rm /usr/share/doc/openssl/copyright; fi
 COPY web/src/components/ui/LICENSE-shadcn-ui.md /app/licenses/shadcn-ui.md
 COPY --from=dependency-license-report /THIRD-PARTY-NOTICES.txt /app/licenses/THIRD-PARTY-NOTICES.txt
 COPY --from=dependency-license-report /THIRD-PARTY-WEB-NOTICES.txt /app/web/dist/assets/THIRD-PARTY-WEB-NOTICES.txt
