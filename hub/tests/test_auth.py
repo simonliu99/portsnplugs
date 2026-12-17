@@ -1027,7 +1027,8 @@ def work_fast_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert observed == expected
         dummy: object = None
         for name in (account.username, absent):
-            seed_attempts(database, [(name_bucket(name), now, 0)])
+            with closing(connect(database)) as conn:
+                conn.execute("DELETE FROM login_attempts WHERE bucket = ?", (name_bucket(name),))
             events.clear()
             status = sign_in(client, name, "wrong-" + token_hex(10)).status_code
             assert (status, [kind for kind, _ in events]) == (401, ["reserve", "profile", "codec", "codec", "native"])
