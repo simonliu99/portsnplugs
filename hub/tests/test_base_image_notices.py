@@ -73,8 +73,8 @@ def test_unlisted_installed_package_refused() -> None:
     actual = _platform(source_rows)
     assert len(actual["debian"]["packages"]) == 2
     with pytest.raises(NoticeError, match=r"unlisted Debian package added:all=3"):
-        inventory.check_inventory(actual, {"schema": 1, "platforms": {"linux/amd64": approved}}, "linux/amd64")
-    inventory.check_inventory(actual, {"schema": 1, "platforms": {"linux/amd64": actual}}, "linux/amd64")
+        inventory.check_inventory(actual, approved, "linux/amd64")
+    inventory.check_inventory(actual, actual, "linux/amd64")
 
 
 def _tar(entries: dict[str, bytes]) -> bytes:
@@ -163,12 +163,32 @@ def test_resolver_enforces_two_platforms_and_writes_deterministically(
         expected[platform] = rows
     for name in ("first", "second"):
         inventory.resolve_inventory(amd, arm, REVISION, TREE, tmp_path / name)
-    actual = (tmp_path / "first/base-image.json").read_bytes()
-    assert actual == (tmp_path / "second/base-image.json").read_bytes()
-    assert json.loads(actual) == json.loads(json.dumps({"schema": 1, "platforms": expected}))
+    for platform, rows in expected.items():
+        assert inventory.inventory_file(tmp_path / "first", platform).is_file(), f"Missing {platform} inventory"
+        first = inventory.inventory_file(tmp_path / "first", platform).read_bytes()
+        assert first == inventory.inventory_file(tmp_path / "second", platform).read_bytes()
+        assert json.loads(first) == json.loads(json.dumps({"schema": 1, "platforms": {platform: rows}}))
+    assert inventory.load_inventories(tmp_path / "first") == json.loads(json.dumps(expected))
     with pytest.raises(NoticeError, match=r"linux/amd64: evidence has the wrong platform"):
         inventory.resolve_inventory(arm, arm, REVISION, TREE, tmp_path / "wrong-arch")
     with pytest.raises(NoticeError, match=r"linux/amd64: evidence has the wrong platform, revision or tree"):
         inventory.resolve_inventory(amd, arm, "c" * 40, TREE, tmp_path / "wrong-revision")
     assert not (tmp_path / "wrong-arch").exists()
     assert not (tmp_path / "wrong-revision").exists()
+
+
+def test_inventory_loader_requires_both_correctly_assigned_platform_files(tmp_path: Path) -> None:
+    amd = inventory.inventory_file(tmp_path, "linux/amd64")
+    arm = inventory.inventory_file(tmp_path, "linux/arm64")
+    amd_rows = _platform([PACKAGE])
+    arm_rows = _platform([("example", "arm64", "2", "example-src", "2")])
+    amd.write_text(json.dumps({"schema": 1, "platforms": {"linux/amd64": amd_rows}}))
+    with pytest.raises(FileNotFoundError, match=r"base-image-arm64\.json"):
+        inventory.load_inventories(tmp_path)
+    arm.write_bytes(amd.read_bytes())
+    with pytest.raises(NoticeError, match=r"base-image-arm64\.json: expected exactly the linux/arm64 inventory"):
+        inventory.load_inventories(tmp_path)
+    arm.write_text(json.dumps({"schema": 1, "platforms": {"linux/arm64": arm_rows}}))
+    assert inventory.load_inventories(tmp_path) == json.loads(json.dumps({
+        "linux/amd64": amd_rows, "linux/arm64": arm_rows,
+    }))

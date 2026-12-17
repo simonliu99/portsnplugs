@@ -6,7 +6,7 @@ The browser bundle includes the web notices alongside its assets.
 
 The [native provenance record](../deploy/licenses/NATIVE.md) identifies embedded components and wheel evidence.
 The [reviewed policy](../deploy/licenses/policy.json) pins choices, notice sources, and native path hashes.
-The [base-image inventory](../deploy/licenses/base-image.json) records Debian, CPython and pip notices.
+The base-image inventories for [amd64](../deploy/licenses/base-image-amd64.json) and [arm64](../deploy/licenses/base-image-arm64.json) record Debian, CPython and pip notices.
 
 | Ecosystem | Name | Version | Platform | Evidence | Upstream terms | Selected terms | Assessment |
 | --- | --- | --- | --- | --- | --- | --- | --- |
