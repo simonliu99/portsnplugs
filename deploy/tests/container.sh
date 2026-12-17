@@ -457,6 +457,7 @@ PY
     (( failed == 0 )) || exit 1
     result='1 case passed: web setup under enforcing browser policy, code rotation, retry, closure, and redacted failure paths'
 elif [[ "$case_name" == browser-http ]]; then
+    revision=$(git rev-parse HEAD)
     # The source is a disposable CLI-seeded dual fixture. The generic destination stays empty.
     "${compose[@]}" run --rm --no-deps -T --pull never hub sh -eu -c '
         dir=$(mktemp -d)
@@ -466,11 +467,14 @@ elif [[ "$case_name" == browser-http ]]; then
         cat "$dir/export.json"
     ' > "$artifact/export.json"
     start_hub
+    mkdir "$artifact/setup"
+    run_browser_test deploy/tests/container-browser-http.cjs \
+        setup "$PORTSNPLUGS_ORIGIN" "$artifact/setup" "$revision"
     browser_editor --site "$generic_site"
     mkdir "$artifact/generic"
     generic_status=0
     PORTSNPLUGS_TEST_PASSWORD="$password" run_browser_test deploy/tests/container-browser-http.cjs \
-        generic "$PORTSNPLUGS_ORIGIN" "$artifact/generic" "$username" "$artifact/export.json" || generic_status=$?
+        generic "$PORTSNPLUGS_ORIGIN" "$artifact/generic" "$revision" "$username" "$artifact/export.json" || generic_status=$?
     "${compose[@]}" down --volumes --remove-orphans
 
     compose+=(-f deploy/tests/compose.fixture-test.yaml)
@@ -481,10 +485,11 @@ elif [[ "$case_name" == browser-http ]]; then
     mkdir "$artifact/populated"
     populated_status=0
     PORTSNPLUGS_TEST_PASSWORD="$password" run_browser_test deploy/tests/container-browser-http.cjs \
-        populated "$PORTSNPLUGS_ORIGIN" "$artifact/populated" "$username" || populated_status=$?
+        populated "$PORTSNPLUGS_ORIGIN" "$artifact/populated" "$revision" "$username" || populated_status=$?
     (( generic_status == 0 && populated_status == 0 )) || exit 1
-    result='1 case passed: packaged browser headers and caching, framing refusal, HTML 404, 8 screens, and dialogs'
+    result='1 case passed: packaged browser policy, setup, sign-in, signed-in routes, source offer, and dialogs'
 elif [[ "$case_name" == browser-upgrade ]]; then
+    revision=$(git rev-parse HEAD)
     build="$artifact/web-b"
     (
         umask 022
@@ -505,15 +510,16 @@ PY
         diff_status=0
         diff -u web/src/main.tsx "$build/src/main.tsx" > "$artifact/marker.diff" || diff_status=$?
         if (( diff_status != 0 && diff_status != 1 )); then exit "$diff_status"; fi
-        npm --prefix "$build" run build
+        APP_VERSION=v88.12.5 SOURCE_URL=https://source.example.test/portsnplugs/upgrade-b \
+            npm --prefix "$build" run build
     )
     start_hub
     browser_editor --site "$generic_site"
     "${compose[@]}" exec -T hub cat /data/tls/cert.pem > "$artifact/certificate.pem"
     export PORTSNPLUGS_UPGRADE_DIST="$build/dist"
     PORTSNPLUGS_TEST_PASSWORD="$password" run_browser_test deploy/tests/container-browser-upgrade.cjs \
-        "$PORTSNPLUGS_ORIGIN" "$artifact" "$username" "$PORTSNPLUGS_UPGRADE_DIST" "${compose[@]}"
-    result='1 case passed: warm Chromium revalidated the shell and loaded the changed Vite asset after replacement'
+        "$PORTSNPLUGS_ORIGIN" "$artifact" "$username" "$PORTSNPLUGS_UPGRADE_DIST" "$revision" "${compose[@]}"
+    result='1 case passed: warm Chromium revalidated the shell and displayed the replacement version and source offer'
 elif [[ "$case_name" == readiness ]]; then
     launcher=(python -m hub.serve ready)
     docker image inspect --format '{{json .Config.Healthcheck}}' "$image" | python3 -c '
@@ -606,10 +612,14 @@ else
         cleanup_test
     }
     trap cleanup_mode EXIT
-    docker build --quiet --build-arg "VCS_REF=$revision" --file "$context/deploy/Dockerfile" --tag "$tag" "$context"
+    docker build --quiet --build-arg "VCS_REF=$revision" --build-arg APP_VERSION=v77.2.9 \
+        --build-arg SOURCE_URL=https://source.example.test/portsnplugs/build-42 \
+        --file "$context/deploy/Dockerfile" --tag "$tag" "$context"
     deploy/tests/image-labels.sh "$tag" "$revision"
     docker run --rm --network none --pull never --label "portsnplugs.test=$project" --user 10001:10001 \
         --entrypoint python "$tag" -c '
+import json
+import re
 import stat
 from pathlib import Path
 
@@ -625,6 +635,14 @@ if mode != 0o644:
     raise SystemExit(f"restrictive-source control: mode {mode:o}")
 assert (site.site_id, site.name) == ("site", "Site"), site
 print("generic site readable: site Site")
+
+dist = Path("/app/web/dist")
+entry = json.loads((dist / ".vite/manifest.json").read_text())["index.html"]["file"]
+assert re.fullmatch(r"assets/[\w-]+-[\w-]{8}\.js", entry), entry
+bundle = (dist / entry).read_text()
+assert "Version v77.2.9" in bundle, "Hashed web entry did not embed the synthetic stable version"
+assert "https://source.example.test/portsnplugs/build-42" in bundle, "Hashed web entry did not embed the explicit source URL"
+print("hashed Vite entry embeds the synthetic release version and source offer")
 '
-    result='1 case passed: generic site readable by 10001 at 0644 from a 0600 build context'
+    result='1 case passed: generic site readable by 10001 at 0644 and the hashed web entry embeds the stable tag and source offer'
 fi
