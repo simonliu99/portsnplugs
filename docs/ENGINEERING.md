@@ -79,7 +79,7 @@ To update the committed API contract after changing a route, export OpenAPI from
 
 ## Dependency license audit
 
-The [application license audit](DEPENDENCY-LICENSES.md) records the installed Python lock, embedded native components and production Vite contributors and their notices. The image checks its own platform's report against the committed audit during the build. The final-image check verifies the project license, installed notice bytes, browser notice, and the [base-image inventory](../deploy/licenses/base-image.json) on both platforms. The staged registry check verifies the OCI license label before attestation.
+The [application license audit](DEPENDENCY-LICENSES.md) records the installed Python lock, embedded native components and production Vite contributors and their notices. The image checks its own platform's report against the committed audit during the build. The final-image check verifies the project license, installed notice bytes, browser notice, and the base-image inventories for [amd64](../deploy/licenses/base-image-amd64.json) and [arm64](../deploy/licenses/base-image-arm64.json). The staged registry check verifies the OCI license label before attestation.
 
 When a dependency or build input changes, review the license terms and notice files from the exact wheel or registry archive. Update the [license policy](../deploy/licenses/policy.json) and [native provenance record](../deploy/licenses/NATIVE.md) for affected versions and platforms. Pin any additional notice by its source and SHA-256 digest. The gate compares offline against the reviewed audit after the usual locked package installation.
 
@@ -100,4 +100,4 @@ python3.13 -m deploy.tests.base_image_notices resolve --revision "$REVISION" --t
     --amd64 "$EVIDENCE/base-image-amd64" --arm64 "$EVIDENCE/base-image-arm64" --run "$PROPOSED"
 ```
 
-Review the proposed `base-image.json` against the previous inventory and the exact release inputs. Copy the approved file to `deploy/licenses/base-image.json` and rerun `dependency-licenses` and the full sequence on the pushed revision.
+Review the proposed `base-image-amd64.json` and `base-image-arm64.json` against the previous inventories and the exact release inputs. Copy both approved files into `deploy/licenses/` and rerun `dependency-licenses` and the full sequence on the pushed revision. Each file retains the schema and contains exactly one entry in `platforms` for the platform named by its filename. The published-source checks use these two paths for their Debian, CPython and pip source identities.
