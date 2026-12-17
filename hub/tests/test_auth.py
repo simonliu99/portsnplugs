@@ -814,16 +814,17 @@ def test_login_failure_response_parity(tmp_path: Path, monkeypatch: pytest.Monke
 def trace(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
     """Record reservation, profile, encoding, device MAC and native work in call order."""
     events: list[tuple[str, object]] = []
-    reserve, profile = store.reserve_attempt, store._HASHER.check_needs_rehash
+    reserve = store.reserve_attempt
     codec, mac, native = store.canonical_base64, store.device_mac, verify_secret
 
     def reserve_spy(conn: Connection, bucket: str, now: datetime) -> Any:
         events.append(("reserve", bucket))
         return reserve(conn, bucket, now)
 
-    def profile_spy(verifier: str) -> bool:
-        events.append(("profile", verifier))
-        return profile(verifier)
+    class ProfileSpy(PasswordHasher):
+        def check_needs_rehash(self, hash: str | bytes) -> bool:
+            events.append(("profile", hash))
+            return super().check_needs_rehash(hash)
 
     def codec_spy(field: str) -> bool:
         events.append(("codec", field))
@@ -838,7 +839,10 @@ def trace(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
         return native(hash_value, secret, kind)
 
     monkeypatch.setattr(store, "reserve_attempt", reserve_spy)
-    monkeypatch.setattr(store._HASHER, "check_needs_rehash", profile_spy)
+    monkeypatch.setattr(store, "_HASHER", ProfileSpy(
+        time_cost=PINNED.time_cost, memory_cost=PINNED.memory_cost, parallelism=PINNED.parallelism,
+        hash_len=PINNED.hash_len, salt_len=PINNED.salt_len, type=PINNED.type,
+    ))
     monkeypatch.setattr(store, "canonical_base64", codec_spy)
     monkeypatch.setattr(store, "device_mac", mac_spy)
     monkeypatch.setattr(argon2_hasher, "verify_secret", native_spy)
@@ -1191,7 +1195,7 @@ def setup_account(database: Path, username: str, clock: TestClock) -> Account:
 def restored_copy(database: Path, monkeypatch: pytest.MonkeyPatch, clock: TestClock) -> Path:
     if sys.platform != "linux":
         monkeypatch.setattr(recovery, "require_local_directory", lambda _descriptor: None)
-    backups, restored = database.parent / "backups", database.parent / "restored"
+    backups, restored = database.parent.parent / "backups", database.parent.parent / "restored"
     for folder in (backups, restored):
         folder.mkdir(mode=0o700)
     site = fixture_open(database, "dual").settings.site_id
@@ -1279,6 +1283,7 @@ def ordinary_keys(database: Path) -> list[tuple[str, int]]:
 def test_ordinary_shard_rows_stay_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     database = fresh_site(tmp_path)
     clock = TestClock()
+    provision(database, "editor", username=shard_name("bound-editor", 0))
     now = second_of(clock)
     seed_attempts(database, [
         ("known:control", now, 3), ("password-change:control", now, store.ACCOUNT_LIMIT + 1),
