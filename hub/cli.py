@@ -1,11 +1,13 @@
 import argparse
 import getpass
+import json
 import os
 import sqlite3
 import sys
 import warnings
 from pathlib import Path
 
+from hub.auth import machine
 from hub.auth.store import (
     change_account,
     check_reset,
@@ -60,6 +62,26 @@ def live_reader_command(args: argparse.Namespace) -> Refused | None:
     return import_snapshot(args.database, args.site, args.source_id, args.operator, args.file, now)
 
 
+def machine_credential_command(args: argparse.Namespace, volume: FixtureVolume | LiveVolume) -> None:
+    if args.action == "list":
+        rows = machine.list_credentials(args.database, volume.verify)
+        print(json.dumps([dict(row) for row in rows]))
+        return
+    if args.action == "revoke":
+        machine.revoke(args.database, volume.verify, args.client_id, args.operator, utc_now())
+        return
+    try:
+        terminal = open("/dev/tty", "w")
+    except OSError:
+        raise ValueError("a terminal is required") from None
+    with terminal:
+        machine.issue_or_rotate(
+            args.database, volume.verify, args.operator, utc_now(), args.expires_days, terminal,
+            label=args.label if args.action == "issue" else None,
+            client_id=args.client_id if args.action == "rotate" else None,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Manage a Ports and Plugs volume")
     parser.add_argument("--database", type=Path, default=Path("/data/inventory.db"))
@@ -93,6 +115,14 @@ def main() -> None:
         account.add_argument("--operator", required=True)
         if name in {"create", "role"}:
             account.add_argument("--role", choices=["viewer", "editor"], required=True)
+    machine_commands = commands.add_parser("machine-credentials").add_subparsers(dest="action", required=True)
+    machine_commands.add_parser("list")
+    for name in ("issue", "rotate", "revoke"):
+        credential = machine_commands.add_parser(name)
+        credential.add_argument("label" if name == "issue" else "client_id")
+        credential.add_argument("--operator", required=True)
+        if name in {"issue", "rotate"}:
+            credential.add_argument("--expires-days", type=int, default=machine.MAX_EXPIRY_DAYS)
     readers = commands.add_parser("readers").add_subparsers(dest="action", required=True)
     enable = readers.add_parser("enable")
     enable.add_argument("--operator", required=True)
@@ -131,12 +161,14 @@ def main() -> None:
                     args.database, args.file.read_bytes(), args.operator, utc_now(),
                     bindings=None, expected_profile=live.profile,
                 )
-        elif args.command in {"export", "backup", "restore"}:
+        elif args.command in {"export", "backup", "restore", "machine-credentials"}:
             volume: FixtureVolume | LiveVolume = live or FixtureVolume(
                 settings_for(args.fixture), f"demo:{args.fixture}",
             )
             site_id = volume.site.site_id if isinstance(volume, LiveVolume) else volume.settings.site_id
-            if args.command == "export":
+            if args.command == "machine-credentials":
+                machine_credential_command(args, volume)
+            elif args.command == "export":
                 export_seed(args.database, args.file, args.operator, utc_now(), volume.verify, for_web=args.for_web)
             elif args.command == "backup":
                 artifact = backup(args.database, args.directory, site_id, volume.profile, keep=args.keep)

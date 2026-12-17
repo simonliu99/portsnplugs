@@ -128,6 +128,29 @@ assert "An account created with the host CLI before web setup also closes the Se
 
 # Verify the exact web export commands alongside the existing CLI forms.
 helper = ["hub_compose", "exec", "hub", "python", "-m", "hub.cli", "--site", site]
+machine = helper + ["machine-credentials"]
+machine_commands = {
+    tuple(machine + ["issue", "agent-client", "--operator", "operator"]): "machine issue",
+    tuple(machine + ["list"]): "machine list",
+    tuple(machine + ["rotate", "$CLIENT_ID", "--operator", "operator", "--expires-days", "14"]): "machine rotate",
+    tuple(machine + ["revoke", "$CLIENT_ID", "--operator", "operator"]): "machine revoke",
+}
+machine_guide = section(guide, "Machine access")
+assert [tuple(tokens(command)) for command in examples((machine_guide,)) if "machine-credentials" in command] == (
+    list(machine_commands)
+), "Machine credential examples must use the interactive Compose helper"
+machine_text = " ".join(machine_guide.split())
+for phrase in (
+    "PORTSNPLUGS_MACHINE_API=1", "exact HTTPS origin", "verifies the configured hostname and certificate",
+    "issue new credentials", "withholds stored binding identities and device keys",
+    "omits all port and outlet labels",
+    "Rotating a revoked public ID reactivates it with a new secret. The previous secret stays invalid.",
+    "one sanitized access record per authorized machine request to the container log",
+    "public client ID, route template, and final HTTP status",
+    "suppresses ordinary HTTP access logging for both browser and machine requests",
+):
+    assert phrase in machine_text, f"Missing machine operator instruction: {phrase}"
+assert "hub_compose logs --no-log-prefix hub" in examples((machine_guide,)), "Missing machine log command"
 web_export = ["hub_compose", "exec", "-T", *helper[2:], "export", "--for-web", "--operator", "migration",
               "--file", "$WEB_EXPORT_STAGE/inventory.json"]
 web_section = section(guide, "Move inventory to an empty site")
@@ -249,6 +272,9 @@ def scan(documents):
         if words == web_export:
             seen.add("web export")
             continue
+        if qualified in machine_commands:
+            seen.add(machine_commands[qualified])
+            continue
         for index, word in enumerate(words):
             name = word.split("=", 1)[0]
             if name in {"-v", "--volume", "--mount"} or word in FORBIDDEN:
@@ -267,7 +293,9 @@ def scan(documents):
 
 
 inspected, seen = scan((guide, readme, contributing))
-assert seen == {"helper", "account", "web export"}, f"Documented CLI forms not inspected: {seen}"
+assert seen == {"helper", "account", "web export", *machine_commands.values()}, (
+    f"Documented CLI forms not inspected: {seen}"
+)
 assert "scripts/check" in examples((contributing,)), "CONTRIBUTING must show the portable check in a sh fence"
 contribution_policy = " ".join(section(contributing, "Run maintainer checks on contributions").split())
 assert "runs checkout code and package hooks on the worker host." in contribution_policy, "name worker host execution"
