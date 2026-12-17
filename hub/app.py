@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import sqlite3
 from collections.abc import AsyncIterator, Mapping
@@ -14,6 +15,7 @@ from starlette.types import ASGIApp
 from hub.api.accounts import accounts_router
 from hub.api.audit import audit_router
 from hub.api.inventory import inventory_router
+from hub.api.machine import MachineBoundary, machine_router
 from hub.api.read import Catalog, read_router
 from hub.api.readers import reader_router
 from hub.api.site import site_router
@@ -57,6 +59,7 @@ def create_app(
     fixture: str | None = None,
     site: Path | None = None,
     origin: str | None = None,
+    machine_enabled: bool | None = None,
     static: Path = STATIC,
     clock: Clock = utc_now,
     transport: Transport = packaged_transport,
@@ -72,6 +75,10 @@ def create_app(
         site = Path(configured_site)
     configured_origin = origin if origin is not None else os.environ.get("PORTSNPLUGS_ORIGIN", "")
     browser_origin = canonical_origin(configured_origin) if configured_origin else None
+    if machine_enabled is None:
+        machine_enabled = os.environ.get("PORTSNPLUGS_MACHINE_API") == "1"
+    if machine_enabled and (browser_origin is None or not browser_origin.url.startswith("https://")):
+        raise ValueError("Machine access requires an exact HTTPS origin")
     volume: FixtureVolume | LiveVolume | None = None
 
     def active_volume() -> FixtureVolume | LiveVolume:
@@ -117,7 +124,7 @@ def create_app(
         return None
 
     store = Store(database, clock, verify_volume)
-    auth = AuthHTTP(store, browser_origin)
+    auth = AuthHTTP(store, browser_origin, machine_enabled=machine_enabled)
     setup = Setup(store, announce=announce)
     readiness = Readiness(database, verify_volume, schedule=schedule)
     claims = SourceClaims()
@@ -163,6 +170,14 @@ def create_app(
                         await task
             finally:
                 await claims.join_workers()
+                if machine_enabled:
+                    # A read-only WAL connection can leave idle sidecars when it closes.
+                    # Let SQLite remove them on a normal writer-capable close before offline restore.
+                    try:
+                        with closing(connect(database, timeout=1)) as conn:
+                            conn.execute("PRAGMA user_version").fetchone()
+                    except sqlite3.Error:
+                        logging.getLogger(__name__).warning("Could not close the machine API volume cleanly")
 
     app = _BrowserApp(
         title="Ports and Plugs", version="1", lifespan=lifespan,
@@ -184,6 +199,9 @@ def create_app(
     api.include_router(accounts_router(auth))
     api.include_router(reader_router(auth, live_assets, egress, readers, claims))
     app.include_router(api)
+    if machine_enabled:
+        app.include_router(machine_router(database, verify_volume, catalog, clock))
+        app.add_middleware(MachineBoundary)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:

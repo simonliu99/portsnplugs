@@ -54,6 +54,10 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
         steps=(checkout python-env python-deps hub-tests) ;;
+    machine-auth|machine-cache|machine-cache-disclosure)
+        steps=(checkout python-env python-deps hub-tests) ;;
+    machine-lifecycle|machine-serving)
+        steps=(checkout python-env python-deps hub-tests image container-machine) ;;
     live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
         steps=(checkout python-env python-deps hub-tests) ;;
     reader-config|reader-schedule|reader-identity|reader-bounds|reader-egress|reader-discovery|reader-restore|reader-site-file|reader-mapping|reader-secrets|nut-read|nut-commands|nut-malformed|snmp-client|pdu-read|switch-read|switch-same-sample|schema-upgrade-reader)
@@ -219,6 +223,16 @@ for phase in "${steps[@]}"; do
             live_tests=hub/tests/test_live_readers.py
             nut_tests=hub/tests/test_nut_reader.py
             case "$focus" in
+                machine-auth) tests=(hub/tests/test_machine_access.py::test_machine_authority) ;;
+                machine-cache) tests=(hub/tests/test_machine_access.py::test_machine_projection_connection_and_errors
+                                      hub/tests/test_machine_access.py::test_machine_projection_limit
+                                      hub/tests/test_machine_access.py::test_machine_lag_membership
+                                      hub/tests/test_machine_access.py::test_machine_cached_node_metrics
+                                      hub/tests/test_machine_access.py::test_machine_cached_node_bmc) ;;
+                machine-cache-disclosure) tests=(hub/tests/test_machine_access.py::test_machine_disclosure) ;;
+                machine-lifecycle) tests=(hub/tests/test_machine_access.py::test_machine_lifecycle
+                                          hub/tests/test_backup.py::test_restore_revokes_machine_credentials) ;;
+                machine-serving) tests=(hub/tests/test_serve.py::test_machine_api_enablement) ;;
                 ipmi-qualification|ipmi-commands) tests=(hub/tests/test_ipmi_reader.py) ;;
                 ipmi-session)
                     tests=(hub/tests/test_ipmi_reader.py::test_ipmi_refuses_weaker_negotiation_and_wrong_peer
@@ -489,6 +503,7 @@ for phase in "${steps[@]}"; do
                 check "$phase" 600 deploy/tests/container.sh "$image" "$run" "$project"
             fi ;;
         container-setup-firefox) check "$phase" 300 deploy/tests/container.sh "$image" "$run" "$project" setup-firefox ;;
+        container-machine) check "$phase" 300 deploy/tests/container.sh "$image" "$run" "$project" machine ;;
         authenticated-profiles)
             case "$focus" in
                 profile-demo)
