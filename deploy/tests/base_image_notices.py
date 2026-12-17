@@ -25,7 +25,7 @@ from deploy.tests.base_image_notice_probe import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-INVENTORY = ROOT / "deploy/licenses/base-image.json"
+INVENTORY_DIR = ROOT / "deploy/licenses"
 PROBE = Path(__file__).with_name("base_image_notice_probe.py")
 PLATFORMS = ("linux/amd64", "linux/arm64")
 SCHEMA = 1
@@ -163,7 +163,6 @@ def saved_layers(archive: tarfile.TarFile, diff_ids: list[str]) -> dict[str, Any
     verify_package_set(final, set(snapshots[-1][1]), "last dpkg layer")
 
     delta = layer_delta(snapshots, final)
-    # Read each older version at a snapshot where that exact version was installed.
     shadowed = []
     for row, index in sorted(delta.items()):
         notice = debian_notices([row], lambda path: layer_notice(views[index], path))
@@ -292,9 +291,27 @@ def platform_inventory(out: Path, platform: str, revision: str, tree: str) -> di
     return {**runtime, "layer_only": [entry["notice"] for entry in layers["shadowed"]]}
 
 
-def check_inventory(actual: dict[str, Any], approved: dict[str, Any], platform: str) -> None:
-    require(approved["schema"] == SCHEMA, "Unsupported base-image inventory schema")
-    expected = approved["platforms"][platform]
+def inventory_file(directory: Path, platform: str) -> Path:
+    return directory / f"base-image-{platform.removeprefix('linux/')}.json"
+
+
+def load_inventories(directory: Path) -> dict[str, dict[str, Any]]:
+    inventories = {}
+    for platform in PLATFORMS:
+        path = inventory_file(directory, platform)
+        document = load(path)
+        require(document.get("schema") == SCHEMA, f"{path.name}: unsupported base-image inventory schema")
+        entries = document.get("platforms")
+        if not isinstance(entries, dict) or entries.keys() != {platform}:
+            raise NoticeError(f"{path.name}: expected exactly the {platform} inventory")
+        entries_for_platform = entries[platform]
+        if not isinstance(entries_for_platform, dict):
+            raise NoticeError(f"{path.name}: expected an inventory object for {platform}")
+        inventories[platform] = entries_for_platform
+    return inventories
+
+
+def check_inventory(actual: dict[str, Any], expected: dict[str, Any], platform: str) -> None:
     verify_package_set(package_set(actual["debian"]), package_set(expected["debian"]), platform)
     actual_notices = {
         package_tuple(row["package"]): row for row in actual["debian"]["packages"]
@@ -317,7 +334,9 @@ def resolve_inventory(amd64: Path, arm64: Path, revision: str, tree: str, run: P
         for platform, out in zip(PLATFORMS, (amd64, arm64), strict=True)
     }
     run.mkdir()
-    (run / "base-image.json").write_text(json_data({"schema": SCHEMA, "platforms": rows}))
+    for platform in ("linux/amd64",):
+        inventory = rows[platform]
+        inventory_file(run, platform).write_text(json_data({"schema": SCHEMA, "platforms": {platform: inventory}}))
 
 
 def main() -> None:
@@ -340,10 +359,11 @@ def main() -> None:
     if args.mode == "resolve":
         resolve_inventory(args.amd64, args.arm64, args.revision, args.tree, args.run)
     else:
+        approved = load_inventories(INVENTORY_DIR) if args.mode == "check" else None
         probe(args.image, args.platform, args.revision, args.tree, args.run)
         actual = platform_inventory(args.run, args.platform, args.revision, args.tree)
-        if args.mode == "check":
-            check_inventory(actual, load(INVENTORY), args.platform)
+        if approved is not None:
+            check_inventory(actual, approved[args.platform], args.platform)
 
 
 if __name__ == "__main__":

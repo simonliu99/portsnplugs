@@ -6,9 +6,10 @@ SHA-256 `abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68`.
 The release's `LICENSE` matches both images' `/usr/local/lib/python3.13/LICENSE.txt`
 at SHA-256 `78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb`.
 
-The [base-image inventory](base-image.json) records the installed build
-configuration, compiled-code markers and shared-library readback for both
-architectures. It also records the SHA-256 of each shipped supplemental text.
+The base-image inventories for [amd64](base-image-amd64.json) and
+[arm64](base-image-arm64.json) record the installed build configuration,
+compiled-code markers, shared-library readback, and the SHA-256 of each
+shipped supplemental text.
 The supplemental files ship under `/app/licenses/base/cpython/`.
 
 | Incorporated code | Source and installed evidence | Shipped notice |
