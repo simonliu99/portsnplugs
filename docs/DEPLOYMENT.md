@@ -371,6 +371,16 @@ hub_compose up -d --wait --pull never
 
 For an existing volume, use [Upgrade](#upgrade) to switch in either direction between local and published images.
 
+## Offer the Corresponding Source
+
+For a publicly reachable deployment, make the complete Corresponding Source for the running build available to users at no charge through the About region's **Source code** link. Include any modifications and the preferred source and scripts needed to generate, install, run, and modify the covered build. The About region is also visible on setup and sign-in. See sections 1, 6(d), and 13 of the [GNU Affero General Public License](../LICENSE).
+
+Official releases display their stable version tag and link to the immutable upstream build commit. A clean build using `VCS_REF` as above displays the first 12 characters of that revision and links to the full commit. A build without version or revision metadata displays **Development build**. Its default **Upstream source** link identifies the project home. That home page and an upstream commit that omits your modifications are insufficient source offers for a modified build. Publish the complete source for a dirty build or unpublished revision before making it publicly reachable.
+
+For a fork or an offer hosted elsewhere, add `--build-arg "SOURCE_URL=https://source.example.test/portsnplugs/build-42"` to the [local build](#local-build) command, substituting your public HTTPS URL without credentials. `SOURCE_URL`, `VCS_REF`, and the release tag input `APP_VERSION` are build inputs. Rebuild the image to change the offer. Compose environment variables, profile selection, image aliases, and volume restores leave the embedded values intact.
+
+Release maintainers verify public availability and completeness for each published image digest under [#67](https://github.com/simonliu99/portsnplugs/issues/67).
+
 ## Not yet documented
 
 Seed from a file and live-site snapshot import commands are not yet documented for this install.

@@ -1,9 +1,11 @@
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
+const { assertBuildInfo, localBuild } = require("./browser-build-info.cjs");
 const { assertSecurity, observePolicy, shellAssets } = require("./browser-policy.cjs");
 const { login, newPage, open, withBrowser } = require("./browser-session.cjs");
 
-const [profile, origin, artifact, username, exportFile] = process.argv.slice(2);
+const [profile, origin, artifact, revision, username, exportFile] = process.argv.slice(2);
+const build = localBuild(revision);
 const password = process.env.PORTSNPLUGS_TEST_PASSWORD;
 delete process.env.PORTSNPLUGS_TEST_PASSWORD;
 const html = { Accept: "text/html" };
@@ -98,6 +100,7 @@ async function populated(browser, page, policy) {
             assert.equal(await page.locator("main").evaluate((main) => getComputedStyle(main).display),
                 "grid", "Packaged CSS did not apply the app shell grid");
             await data.waitFor();
+            await assertBuildInfo(page, build, `Editor ${path}`, true);
         } catch (error) {
             await policy.report(path);
             throw error;
@@ -212,6 +215,19 @@ withBrowser(artifact, async (browser) => {
     page.setDefaultTimeout(10_000);
     page.setDefaultNavigationTimeout(10_000);
     const policy = await observePolicy(page);
+    await page.goto(`${origin}/networking`);
+    if (profile === "setup") {
+        await page.getByRole("heading", { name: "Set up Ports and Plugs" }).waitFor();
+        console.log("Fresh volume opened first-account setup");
+        await assertBuildInfo(page, build, "Setup", true);
+        await policy.assertClean("Setup");
+        return;
+    }
+    await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    assert.equal((await page.request.get(`${origin}/auth/session`)).status(), 401);
+    console.log("Signed-out browser opened sign-in with no session");
+    await assertBuildInfo(page, build, "Sign-in", true);
+    await policy.assertClean("Sign-in");
     await login(page, origin, { username, password }, "editor");
     if (profile === "populated") await populated(browser, page, policy);
     else if (profile === "generic") await generic(page, policy);

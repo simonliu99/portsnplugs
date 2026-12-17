@@ -39,10 +39,7 @@ export function AppShell({ items, moreItems = [], active, children }: SidebarPro
 }) {
   const sidebar = <SidebarContent items={[...items, ...moreItems]} active={active} />;
   return (
-    <div className="grid min-h-dvh grid-cols-[12rem_minmax(0,1fr)] max-[599px]:grid-cols-1 lg:grid-cols-[14rem_minmax(0,1fr)]">
-      <Button asChild className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50">
-        <a href="#main-content">Skip to main content</a>
-      </Button>
+    <div className="grid flex-1 grid-cols-[12rem_minmax(0,1fr)] max-[599px]:grid-cols-1 lg:grid-cols-[14rem_minmax(0,1fr)]">
       <aside aria-label="Ports and Plugs" className="border-r bg-sidebar max-[599px]:hidden">
         <div className="sticky top-0 grid max-h-dvh gap-6 overflow-y-auto px-3 py-5">{sidebar}</div>
       </aside>

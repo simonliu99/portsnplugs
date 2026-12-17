@@ -64,6 +64,7 @@ jobs:
           metadata="$RUNNER_TEMP/stage-metadata.json"
           rm -f -- "$metadata"
           docker buildx build --builder portsnplugs-publish --platform linux/amd64 --provenance=false --sbom=false \
+            --build-arg "APP_VERSION=${GITHUB_REF#refs/tags/}" \
             --build-arg "VCS_REF=$(git rev-parse HEAD)" --file deploy/Dockerfile \
             --output "type=image,name=$REGISTRY_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file "$metadata" .

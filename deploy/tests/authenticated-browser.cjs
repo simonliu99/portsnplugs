@@ -1,9 +1,11 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
+const { assertBuildInfo, localBuild } = require("./browser-build-info.cjs");
 const { login, open, request, withBrowser } = require("./browser-session.cjs");
 
-const [origin, artifact, docker, ...composeArgs] = process.argv.slice(2);
+const [origin, artifact, revision, docker, ...composeArgs] = process.argv.slice(2);
+const build = localBuild(revision);
 
 function compose(args, input) {
     const result = spawnSync(docker, [...composeArgs, ...args], {
@@ -56,9 +58,20 @@ async function checkProfile(browser) {
     assert.equal((await request(viewerPage, "/api/v1/nodes")).status, 401);
     const viewerCsrf = await login(viewerPage, origin, viewer, "viewer");
     await seededNodes(viewerPage);
+    await viewerPage.setViewportSize({ width: 390, height: 844 });
+    await viewerPage.goto(`${origin}/nodes/compute`);
+    await viewerPage.getByRole("heading", { name: "Dual-fed node", level: 1 }).waitFor();
+    const tabs = viewerPage.getByRole("navigation", { name: "Inventory" });
+    assert.equal(await tabs.getByRole("link").count(), 4);
+    assert.equal(await viewerPage.getByRole("button", { name: "More", exact: true }).count(), 0);
+    console.log("390-pixel viewer opened the node detail with four tabs and no More button");
+    await assertBuildInfo(viewerPage, build, "Narrow viewer", true);
 
     const editorPage = await open(browser, origin);
     const editorCsrf = await login(editorPage, origin, editor, "editor");
+    await editorPage.goto(`${origin}/settings`);
+    await editorPage.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
+    await assertBuildInfo(editorPage, build, "Fixture editor", true);
     // Use the same inventory ETag and write payload for the viewer and editor.
     const inventory = await request(editorPage, "/api/v1/inventory");
     assert.equal(inventory.status, 200);
