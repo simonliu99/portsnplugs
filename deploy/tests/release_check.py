@@ -1461,19 +1461,20 @@ def git_input_transport(f: Fixture, label: str) -> None:
     source = """\
 import hashlib, os, stat, sys
 mode = os.fstat(0).st_mode
+print(f"regular={stat.S_ISREG(mode)} mode={stat.S_IMODE(mode):o}", flush=True)
+if not stat.S_ISREG(mode):
+    raise SystemExit(7)
 sys.stdout.buffer.write(b"o" * (128 * 1024))
 sys.stdout.buffer.write(hashlib.sha256(sys.stdin.buffer.read()).hexdigest().encode() + b"\\n")
-print(f"regular={stat.S_ISREG(mode)} mode={stat.S_IMODE(mode):o}")
 print("synthetic child stderr", file=sys.stderr)
 """
     with (f.directory / "transport.log").open("w+b", buffering=0) as log:
         with rc.sessions(f.work_root, log) as session:
             status, stdout = session.run((sys.executable, "-c", source), data=payload)
+        transport, _, body = stdout.partition(b"\n")
+        assert transport == b"regular=True mode=600", "buffered Git stdin must be a private regular file"
         expected = output + rc.digest(payload).encode() + b"\n"
-        assert status == 0 and stdout.startswith(expected), "child did not return full output through EOF"
-        assert stdout[len(expected):] == b"regular=True mode=600\n", (
-            "buffered Git stdin must be a private regular file"
-        )
+        assert status == 0 and body == expected, "child did not return full output through EOF"
         log.seek(0)
         assert log.read() == b"synthetic child stderr\n" + stdout
     assert not any(f.work_root.iterdir())
