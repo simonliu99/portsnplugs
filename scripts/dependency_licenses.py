@@ -44,6 +44,10 @@ WEB_SCOPE = "These notices cover the third-party code and assets in the Ports an
 NOTICE_FILE = re.compile(
     r"(?:licen[cs]es?|copying|copyright(?:notice)?|notice|authors|unlicense)(?:[._ -].*)?", re.I
 )
+NON_NOTICE_SUFFIXES = {
+    ".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts",
+    ".jsx", ".tsx", ".map", ".json", ".css", ".so",
+}
 EXTENSION = re.compile(r"\.so(?:\.[0-9]+)*$")
 LOCK_PATH = re.compile(r"(?:node_modules/(?:@[^/]+/)?[^/]+)")
 TERMS = {
@@ -62,6 +66,12 @@ TERMS = {
     "Zlib": "Permissive grant with origin and notice requirements.",
 }
 INCOMPATIBLE = {"GPL-2.0-only", "EPL-2.0"}
+
+
+def is_notice(name: str) -> bool:
+    return NOTICE_FILE.fullmatch(name) is not None and NON_NOTICE_SUFFIXES.isdisjoint(
+        PurePosixPath(name.lower()).suffixes
+    )
 
 
 @dataclass(frozen=True, order=True)
@@ -262,10 +272,7 @@ def wheel_entries(
         paths = dist.files
         if paths is None:
             raise CheckError(f"{identity}: installed wheel has no RECORD")
-        attribution = {
-            path for path in paths
-            if NOTICE_FILE.fullmatch(path.name) and not path.name.endswith(".py")
-        }
+        attribution = {path for path in paths if is_notice(path.name)}
         for declared in dist.metadata.get_all("License-File") or ():
             matches = {
                 path for path in paths if ".dist-info/" in path.as_posix()
@@ -371,7 +378,7 @@ def npm_entries(
         notices = [
             Notice(f"{location}/{file.relative_to(package_dir)}", file.read_bytes())
             for file in package_dir.rglob("*")
-            if file.is_file() and NOTICE_FILE.fullmatch(file.name)
+            if file.is_file() and is_notice(file.name)
             and "node_modules" not in file.relative_to(package_dir).parts
         ]
         if missing := {f"{location}/{name}" for name in rule.get("required_files", [])} - {
