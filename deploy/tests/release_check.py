@@ -1312,21 +1312,17 @@ def documented_push(f: Fixture, label: str) -> None:
             oid.encode(), alternate_oid.encode()))
         override = f"if stage == 'pre': rc.write_record(run / 'receipt.txt', {original!r})"
     if label in ("P4", "P4b"):
-        pre_actions = (f"git -C \"$checkout\" tag -d {CANDIDATE} && "
-                       f"git -C \"$checkout\" tag -a {CANDIDATE} -m moved")
-        script = add_after(script, "confirm --stage pre", pre_actions)
+        pre_actions = ('git -C "$checkout" tag -d "$version" && '
+                       'git -C "$checkout" tag -a "$version" -m moved')
+        script = add_after(script, "tag_object=${handoff##* }", pre_actions)
     if label in ("P5", "P9a"):
         alternate_oid = f.tag("other", "competing tag")
-        override = (
-            f"if stage == 'pre':\n"
-            f"    prior = rc.confirm(run, {approved!r}, stage, remote=remote, production=False,"
-            f"checkout=Path({str(f.repo)!r}))\n"
-            "    if prior: raise SystemExit(prior)\n"
-            f"    import subprocess\n"
-            f"    subprocess.run([{shutil.which('git')!r}, '-C', {str(f.repo)!r}, 'push', '-q',"
-            f"remote, {'refs/tags/other:' + TAG_REF!r}], check=True)\n"
-            f"    Path({str(f.directory / 'confirm-remotes')!r}).write_text(remote + '\\n')\n"
-            "    raise SystemExit(0)"
+        fixture_git = shutil.which("git")
+        assert fixture_git
+        script = add_after(
+            script, "tag_object=${handoff##* }",
+            f'{shlex.quote(fixture_git)} -C "$checkout" push -q remote '
+            '"refs/tags/other:refs/tags/${version}"',
         )
         prior[TAG_REF] = alternate_oid
     other = f.directory / "rewrite.git"
@@ -1405,7 +1401,8 @@ def documented_push(f: Fixture, label: str) -> None:
     expected = 2 if label in ("P4", "P4b", "P7", "P8", "P10") else (
         1 if label in ("P5", "P9a") else 0
     )
-    output = execute_push(f, script, env, expected)
+    shell = "zsh" if label in ("P4", "P4b", "P5") else "sh"
+    output = execute_push(f, script, env, expected, shell=shell)
     attempts = recorder_pushes(f)
     if label == "P6":
         assert b"push-reached" in output and not attempts and not invoked.exists()
