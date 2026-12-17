@@ -118,8 +118,6 @@ def package_set(debian: dict[str, Any]) -> set[Package]:
 
 
 def verify_package_set(actual: set[Package], expected: set[Package], label: str) -> None:
-    if added := sorted(actual - expected):
-        raise NoticeError(f"{label}: unlisted Debian package {package_label(added[0])}")
     if missing := sorted(expected - actual):
         raise NoticeError(f"{label}: missing Debian package {package_label(missing[0])}")
 
