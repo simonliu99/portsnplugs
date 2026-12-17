@@ -569,6 +569,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/machine/v1/networking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Networking */
+        get: operations["networking_api_machine_v1_networking_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine/v1/power": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Power */
+        get: operations["power_api_machine_v1_power_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine/v1/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Nodes */
+        get: operations["nodes_api_machine_v1_nodes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine/v1/nodes/{node_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Node */
+        get: operations["node_api_machine_v1_nodes__node_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/machine/v1/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sources */
+        get: operations["sources_api_machine_v1_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -784,14 +869,14 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import";
+            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "machine_credential.issue" | "machine_credential.rotate" | "machine_credential.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import";
             subject: components["schemas"]["AuditSubject"];
             /** Revision */
             revision: number | null;
             /** Before */
-            before: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
+            before: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | components["schemas"]["AuditMachineCredential"] | null;
             /** After */
-            after: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | null;
+            after: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | components["schemas"]["AuditMachineCredential"] | null;
         };
         /** AuditInventoryImport */
         AuditInventoryImport: {
@@ -869,6 +954,11 @@ export interface components {
              * @enum {string}
              */
             outcome: "success" | "rejected" | "throttled";
+        };
+        /** AuditMachineCredential */
+        AuditMachineCredential: {
+            /** Scopes */
+            scopes: "inventory:read"[];
         };
         /** AuditPage */
         AuditPage: {
@@ -960,7 +1050,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "site" | "account" | "asset" | "component" | "link" | "readers";
+            kind: "site" | "account" | "asset" | "component" | "link" | "readers" | "machine_credential";
             /** Id */
             id: string | null;
         };
@@ -1282,6 +1372,250 @@ export interface components {
             asset_id: string;
             /** Component Id */
             component_id: string;
+        };
+        /** MachineAsset */
+        MachineAsset: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "node" | "switch" | "pdu" | "ups";
+        };
+        /** MachineBank */
+        MachineBank: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Outlets */
+            outlets: components["schemas"]["MachineOutlet"][];
+        };
+        /** MachineBmc */
+        MachineBmc: {
+            observation: components["schemas"]["MachineSource"];
+            power: components["schemas"]["MachineValue_str_"];
+            health: components["schemas"]["MachineValue_str_"];
+        };
+        /** MachineEndpoint */
+        MachineEndpoint: {
+            asset: components["schemas"]["MachineAsset"];
+            /** Component Id */
+            component_id: string;
+        };
+        /** MachineLag */
+        MachineLag: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Member Ids */
+            member_ids: string[];
+        };
+        /** MachineLink */
+        MachineLink: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ethernet" | "power_feed";
+            a: components["schemas"]["MachineEndpoint"];
+            b: components["schemas"]["MachineEndpoint"];
+            /**
+             * Verified At
+             * Format: date-time
+             */
+            verified_at: string;
+            /** Revision */
+            revision: number;
+            /** Imported */
+            imported: boolean;
+        };
+        /** MachineNetworking */
+        MachineNetworking: {
+            site: components["schemas"]["MachineSite"];
+            /** Switches */
+            switches: components["schemas"]["MachineSwitch"][];
+        };
+        /** MachineNode */
+        MachineNode: {
+            asset: components["schemas"]["MachineAsset"];
+            observation: components["schemas"]["MachineSource"] | null;
+            cpu: components["schemas"]["MachineValue_float_"];
+            memory: components["schemas"]["MachineValue_int_"];
+            bmc: components["schemas"]["MachineBmc"] | null;
+            /** Interfaces */
+            interfaces: components["schemas"]["MachineNodeComponent"][];
+            /** Psus */
+            psus: components["schemas"]["MachineNodeComponent"][];
+            /** Switches */
+            switches: components["schemas"]["MachineSwitch"][];
+            /** Pdus */
+            pdus: components["schemas"]["MachinePdu"][];
+        };
+        /** MachineNodeComponent */
+        MachineNodeComponent: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            link: components["schemas"]["MachineLink"] | null;
+        };
+        /** MachineNodeDetail */
+        MachineNodeDetail: {
+            site: components["schemas"]["MachineSite"];
+            node: components["schemas"]["MachineNode"];
+        };
+        /** MachineNodes */
+        MachineNodes: {
+            site: components["schemas"]["MachineSite"];
+            /** Nodes */
+            nodes: components["schemas"]["MachineAsset"][];
+        };
+        /** MachineOutlet */
+        MachineOutlet: {
+            /** Id */
+            id: string;
+            energized: components["schemas"]["MachineValue_bool_"];
+            link: components["schemas"]["MachineLink"] | null;
+        };
+        /** MachinePdu */
+        MachinePdu: {
+            asset: components["schemas"]["MachineAsset"];
+            observation: components["schemas"]["MachineSource"] | null;
+            /** Banks */
+            banks: components["schemas"]["MachineBank"][];
+        };
+        /** MachinePort */
+        MachinePort: {
+            /** Id */
+            id: string;
+            speed: components["schemas"]["MachineValue_int_"];
+            vlans: components["schemas"]["MachineValue_tuple_int__________"];
+            link: components["schemas"]["MachineLink"] | null;
+        };
+        /** MachinePower */
+        MachinePower: {
+            site: components["schemas"]["MachineSite"];
+            /** Pdus */
+            pdus: components["schemas"]["MachinePdu"][];
+            /** Ups */
+            ups: components["schemas"]["MachineUps"][];
+        };
+        /** MachineSite */
+        MachineSite: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+        };
+        /** MachineSource */
+        MachineSource: {
+            /** Id */
+            id: string;
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "switch" | "pdu" | "ups" | "metrics" | "bmc";
+            /**
+             * Capability
+             * @enum {string}
+             */
+            capability: "fixture" | "snapshot" | "reader";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "synthetic" | "captured_snapshot" | "live";
+            /**
+             * Identity
+             * @enum {string}
+             */
+            identity: "verified" | "mismatch" | "unknown" | "attested";
+            /**
+             * Quality
+             * @enum {string}
+             */
+            quality: "fresh" | "stale" | "unknown" | "uncertain" | "mismatch";
+            /** Sample At */
+            sample_at: string | null;
+            /** Collected At */
+            collected_at: string | null;
+            /** Last Attempt At */
+            last_attempt_at: string | null;
+            /** Failure */
+            failure: ("timeout" | "unavailable" | "invalid_reply" | "identity_mismatch" | "clock_uncertain" | "too_large" | "auth_failed" | "refused" | "unsupported" | "reader_error" | "certificate_unconfirmed" | "certificate_mismatch" | "credential_missing") | null;
+            /** Reason Code */
+            reason_code: ("certificate_mismatch" | "identity_mismatch" | "time_uncertain" | "awaiting_observation" | "read_failed" | "capture_time_unknown" | "expired") | null;
+        };
+        /** MachineSources */
+        MachineSources: {
+            site: components["schemas"]["MachineSite"];
+            /** Sources */
+            sources: components["schemas"]["MachineSource"][];
+        };
+        /** MachineSwitch */
+        MachineSwitch: {
+            asset: components["schemas"]["MachineAsset"];
+            observation: components["schemas"]["MachineSource"] | null;
+            /** Ports */
+            ports: components["schemas"]["MachinePort"][];
+            /** Lags */
+            lags: components["schemas"]["MachineLag"][];
+        };
+        /** MachineUps */
+        MachineUps: {
+            asset: components["schemas"]["MachineAsset"];
+            observation: components["schemas"]["MachineSource"] | null;
+            state: components["schemas"]["MachineValue_str_"];
+            charge: components["schemas"]["MachineValue_float_"];
+            load: components["schemas"]["MachineValue_float_"];
+            runtime: components["schemas"]["MachineValue_int_"];
+        };
+        /** MachineValue[bool] */
+        MachineValue_bool_: {
+            /** Value */
+            value: boolean | null;
+            /** Unit */
+            unit: string | null;
+        };
+        /** MachineValue[float] */
+        MachineValue_float_: {
+            /** Value */
+            value: number | null;
+            /** Unit */
+            unit: string | null;
+        };
+        /** MachineValue[int] */
+        MachineValue_int_: {
+            /** Value */
+            value: number | null;
+            /** Unit */
+            unit: string | null;
+        };
+        /** MachineValue[str] */
+        MachineValue_str_: {
+            /** Value */
+            value: string | null;
+            /** Unit */
+            unit: string | null;
+        };
+        /** MachineValue[tuple[int, ...]] */
+        MachineValue_tuple_int__________: {
+            /** Value */
+            value: number[] | null;
+            /** Unit */
+            unit: string | null;
         };
         /** MutationResult */
         MutationResult: {
@@ -2311,7 +2645,7 @@ export interface operations {
                 actor_kind?: ("host" | "account" | "unauthenticated") | null;
                 actor_id?: string | null;
                 asset_id?: string | null;
-                action?: ("seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import") | null;
+                action?: ("seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "machine_credential.issue" | "machine_credential.rotate" | "machine_credential.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import") | null;
                 cursor?: number | null;
                 limit?: number;
             };
@@ -2775,6 +3109,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    networking_api_machine_v1_networking_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineNetworking"];
+                };
+            };
+        };
+    };
+    power_api_machine_v1_power_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachinePower"];
+                };
+            };
+        };
+    };
+    nodes_api_machine_v1_nodes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineNodes"];
+                };
+            };
+        };
+    };
+    node_api_machine_v1_nodes__node_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineNodeDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sources_api_machine_v1_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSources"];
                 };
             };
         };

@@ -110,6 +110,19 @@ class AccountEvent:
     after: AccountState
 
 
+MachineCredentialAction = Literal[
+    "machine_credential.issue", "machine_credential.rotate", "machine_credential.revoke",
+]
+MachineScope = Literal["inventory:read"]
+
+
+@dataclass(frozen=True)
+class MachineCredentialEvent:
+    action: MachineCredentialAction
+    credential_id: str
+    scopes: tuple[MachineScope, ...]
+
+
 @dataclass(frozen=True)
 class LoginEvent:
     account_id: str | None
@@ -222,7 +235,7 @@ class InventoryEvent:
 
 Event = (
     SeedEvent | ExportEvent | SiteUpdateEvent | InventoryImportEvent | AccountListEvent | AccountEvent |
-    LoginEvent | LogoutEvent | ReadersEvent |
+    LoginEvent | LogoutEvent | ReadersEvent | MachineCredentialEvent |
     CommissionEvent | SnapshotEvent | DriftEvent | ReaderSourceEvent | RestoreEvent | InventoryEvent
 )
 
@@ -260,6 +273,9 @@ def append(conn: sqlite3.Connection, actor: Actor, now: datetime, event: Event) 
             action, subject_kind, subject_id = event.action, "account", event.account_id
             before = asdict(event.before) if event.before else None
             after = asdict(event.after)
+        case MachineCredentialEvent():
+            action, subject_kind, subject_id = event.action, "machine_credential", event.credential_id
+            after = {"scopes": event.scopes}
         case LoginEvent():
             action = "login.success" if event.outcome == "success" else "login.failed"
             subject_kind, subject_id = "account", event.account_id or "unknown"
