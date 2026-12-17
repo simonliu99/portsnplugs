@@ -339,7 +339,7 @@ For a publicly reachable deployment, make the complete Corresponding Source for 
 
 Official releases display their stable version tag and link to the immutable upstream build commit. A clean build using `VCS_REF` as above displays the first 12 characters of that revision and links to the full commit. A build without version or revision metadata displays **Development build**. Its default **Upstream source** link identifies the project home. That home page and an upstream commit that omits your modifications are insufficient source offers for a modified build. Publish the complete source for a dirty build or unpublished revision before making it publicly reachable.
 
-For a fork or an offer hosted elsewhere, pass `--build-arg "SOURCE_URL=https://source.example.test/portsnplugs/build-42"` to `docker build`, substituting your public HTTPS URL without credentials. `SOURCE_URL`, `VCS_REF`, and the release tag input `APP_VERSION` are build inputs. Rebuild the image to change the offer. Compose environment variables, profile selection, image aliases, and volume restores leave the embedded values intact.
+For a fork or an offer hosted elsewhere, add `--build-arg "SOURCE_URL=https://source.example.test/portsnplugs/build-42"` to the [local build](#local-build) command, substituting your public HTTPS URL without credentials. `SOURCE_URL`, `VCS_REF`, and the release tag input `APP_VERSION` are build inputs. Rebuild the image to change the offer. Compose environment variables, profile selection, image aliases, and volume restores leave the embedded values intact.
 
 Release maintainers verify public availability and completeness for each published image digest under [#67](https://github.com/simonliu99/portsnplugs/issues/67).
 
