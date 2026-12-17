@@ -157,6 +157,9 @@ elif args[:2] == ["buildx", "build"]:
         "architecture": "amd64", "os": "linux",
         "config": {"Labels": {"org.opencontainers.image.revision": build_args.get("VCS_REF", ""),
                               "org.opencontainers.image.source": "https://github.com/simonliu99/portsnplugs"}}}}
+    if knobs.get("active_workflow") and knobs.get("license") != "missing":
+        labels = state["manifests"][digest_of(raw)]["config"]["config"]["Labels"]
+        labels["org.opencontainers.image.licenses"] = knobs.get("license", "AGPL-3.0-or-later")
     Path(option("--metadata-file")).write_text(json.dumps({
         "buildx.build.ref": "portsnplugs-publish/portsnplugs-publish0/synthetic",
         "containerimage.config.digest": config, "containerimage.digest": digest,
@@ -488,7 +491,10 @@ def main(run, workflow_path, case):
             selected = select_jobs(workflow, event, ref, repository, deleted, fork)
             steps = [step for job in selected for step in workflow["jobs"][job]["steps"]]
             with tempfile.TemporaryDirectory(dir=run, prefix="image-workflow-") as temp:
-                status, transcript, state, output = replay(steps, Path(temp), ref, workflow_env, signer, knobs)
+                status, transcript, state, output = replay(
+                    steps, Path(temp), ref, workflow_env, signer,
+                    {**knobs, "active_workflow": signer == SIGNER},
+                )
             if no_writes:
                 staged = sorted(set(state["manifests"]) - {SECOND})
                 assert not staged, f"expected zero staged writes, got {staged} from jobs {selected}"
@@ -569,6 +575,11 @@ def main(run, workflow_path, case):
            attested=[], message="Expected a manifest digest distinct from the config digest", stage="config")
     verify("different remote digest", HIGHER, [*stopped_before_attest, *check_calls], expected_exit=1, attested=[],
            message=f"The registry resolved {STAGED} to a manifest with digest", remote="different")
+    if signer == SIGNER:
+        for value, observed in (("missing", "None"), ("MIT", "'MIT'")):
+            verify(f"{value} license label stops before attestation", HIGHER, [*stopped_before_attest, *check_calls],
+                   expected_exit=1, attested=[], license=value, rows=version_rows,
+                   message=f"has unexpected OCI license label {observed}")
     for knob, label in (("missing", "missing attestation"), ("subject", "attestation for another image"),
                         ("source_digest", "wrong source commit"), ("source_ref", "wrong source ref"),
                         ("repo", "wrong repository"), ("workflow", "wrong signer workflow"),
