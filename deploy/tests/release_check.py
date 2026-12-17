@@ -1,5 +1,3 @@
-"""Synthetic release check controls. Every case owns its repository and run directory."""
-
 from __future__ import annotations
 
 import argparse
@@ -564,14 +562,10 @@ def scanner_guards(f: Fixture, label: str) -> None:
     if label == "S4":
         hooks.before_scan = lambda work: (work / "export1/b" / oid).chmod(0)
     if label in ("S7", "S7b"):
-        # The rule is enabled in pass 2. The report's fingerprint uses the
-        # source-relative path with the export root retained.
         fingerprint = f"export2/p/{oid}-none/x.txt:pp-private-ipv4:2"
         def inject_ignore(work: Path) -> None:
             (work / ".gitleaksignore").write_text(fingerprint + "\n")
             if label == "S7b":
-                # Use the mutated source argument with only this pass present.
-                # The real report proves the fingerprint before testing suppression.
                 probe = f.directory / "source-probe"
                 export = probe / f"export2/p/{oid}-none/x.txt"
                 export.parent.mkdir(parents=True)
@@ -591,7 +585,6 @@ def scanner_guards(f: Fixture, label: str) -> None:
                 hits = json.loads(report.read_bytes())
                 assert [hit["RuleID"] for hit in hits] == ["pp-canary"]
         hooks.before_scan = inject_ignore
-    # The real scanner is used for MIME, inline allowances and output isolation.
     if label in ("S2", "S4"):
         f.check(2, "canary-missing", hooks=hooks)
     else:

@@ -1,5 +1,3 @@
-"""Check a public ref snapshot and bind release confirmation to the approved receipt."""
-
 from __future__ import annotations
 
 import argparse
@@ -111,7 +109,6 @@ def timestamp() -> str:
 
 
 def write_record(path: Path, data: bytes) -> None:
-    """Replace a record only after all of its bytes have been written."""
     fd, name = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
     temporary = Path(name)
     try:
@@ -174,7 +171,6 @@ def sessions(work_root: Path | None, log: BinaryIO) -> Iterator[Session]:
 
 
 class Session:
-    # Every child owns a session so interruption also reaches its helpers.
     def __init__(self, work: Path, log: BinaryIO) -> None:
         self.work = work
         self.log = log
@@ -197,8 +193,6 @@ class Session:
     def run(self, args: Sequence[str | Path], *, cwd: Path | None = None,
             env: dict[str, str] | None = None, data: bytes | None = None,
             ) -> tuple[int, bytes]:
-        # A signal may arrive after launch and before Popen returns. Register the
-        # child before letting interruption unwind into the session cleanup.
         self.defer_interrupts = True
         try:
             child = subprocess.Popen(
@@ -229,7 +223,6 @@ class Session:
         except subprocess.TimeoutExpired:
             pass
         try:
-            # The leader may already have exited while a helper remains.
             os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
@@ -625,7 +618,6 @@ def registry_resolution(value: str) -> bool:
 
 
 def lockfile_origins(data: bytes, approved_link: bool) -> tuple[int, int]:
-    """Return qualifying local links and unresolved origins without retaining values."""
     try:
         parsed = json.loads(data)
     except (ValueError, RecursionError):
@@ -870,7 +862,6 @@ def finding_rows(history: History, scans: list[tuple[dict[str, Export], list[Hit
             seen_content.add(coord)
             if hit.rule == "pp-email" and kind in ("commit", "tag"):
                 span = identity_spans(history.objects[kind][oid], kind).get(line)
-                # Gitleaks anchors columns at the preceding LF for wrapped lines.
                 if (span and hit.line == hit.end_line and hit.column - 2 >= span[0]
                         and hit.end_column - 1 <= span[1]):
                     counts["identity-emails"] += 1
@@ -1264,7 +1255,6 @@ def collect(session: Session, checkout: Path, private: Path, receipt: Receipt,
     write_rows(private / "findings.tsv", rows)
     if terms:
         check_terms(session, private, history, terms, dispositions, receipt.terms)
-    # An unreviewed gitlink still refuses after checking every scannable input.
     require(not pending_gitlink, "gitlink")
     return int(any(receipt.secrets[key] for key in ("unexcepted", "path-rule", "name-findings"))
                or receipt.terms["undispositioned"] > 0)
