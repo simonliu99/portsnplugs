@@ -307,6 +307,7 @@ for phase in "${steps[@]}"; do
                     tests=(
                         hub/tests/test_auth.py::test_rate_limits_persist_per_shard
                         hub/tests/test_auth.py::test_ordinary_shard_rows_stay_bounded
+                        hub/tests/test_auth.py::test_spent_absent_group_preserves_other_absent_allowance
                         hub/tests/test_auth.py::test_login_failure_response_parity
                         hub/tests/test_auth.py::test_login_failure_verifier_work
                         hub/tests/test_auth.py::test_login_ineligible_device_uses_ordinary_lane

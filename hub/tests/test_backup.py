@@ -815,9 +815,10 @@ SIGN_IN_REFUSED = (429, b'{"detail":"Sign-in temporarily unavailable"}')
 CHECK_REFUSED = (429, b'{"detail":"Password check temporarily unavailable"}')
 
 
+@pytest.mark.parametrize("schema_version", [8, 9], ids=["schema-8", "schema-9"])
 @pytest.mark.parametrize("mode", ["startup", "fresh", "replace"])
 def test_pre_shard_limits_on_start_and_restore(
-    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, schema_version: int,
 ) -> None:
     from hub.tests.test_auth import NativeChecks, sign_in
 
@@ -832,10 +833,15 @@ def test_pre_shard_limits_on_start_and_restore(
         (f"known:{account_id}", second, store.ACCOUNT_LIMIT + 1),
         (f"password-change:{account_id}", second, store.ACCOUNT_LIMIT + 1),
     ])
-    with closing(connect(db)) as conn:
+    with closing(connect(db)) as conn, transaction(conn, write=True):
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        if schema_version == 8:
+            # Migration 009 adds only this table. Recreate the schema-8 layout before opening the volume.
+            conn.execute("DROP TABLE machine_credentials")
+            conn.execute("PRAGMA user_version = 8")
         conn.execute("DELETE FROM login_attempts")
         conn.executemany("INSERT INTO login_attempts VALUES (?, ?, ?)", saved)
-    assert rows(db, "PRAGMA user_version") == [(len(MIGRATIONS),)]
+    assert rows(db, "PRAGMA user_version") == [(schema_version,)]
     if mode == "startup":
         target = db
     else:
@@ -854,6 +860,7 @@ def test_pre_shard_limits_on_start_and_restore(
         assert (response.status_code, response.content) == SIGN_IN_REFUSED
         assert password_check(client, signed.json()["csrf_token"], account.password) == CHECK_REFUSED
         assert len(checks.calls) == 1
+    assert rows(target, "PRAGMA user_version") == [(9,)]
     assert [row for row in attempt_rows(target) if not str(row[0]).startswith("name:")] == saved
 
 
@@ -910,15 +917,16 @@ def test_restored_shard_limits_apply_before_expiry(
         assert signed.status_code == 200
         device = signed.cookies.get(DEVICE)
         assert device is not None and len(checks.calls) == 1
-        response = sign_in(remembered, control.username, control.password, device)
-        assert (response.status_code, response.content) == SIGN_IN_REFUSED
-        assert password_check(fresh, signed.json()["csrf_token"], control.password) == CHECK_REFUSED
-        assert len(checks.calls) == 1
         stale.cookies.set(SESSION_COOKIE, stale_session, domain=stale.base_url.host, path="/")
         assert stale.get("/auth/session").status_code == 401
         response = sign_in(stale, control.username, control.password, stale_device)
         assert reserved[-1] == f"name:{name_group(control.username)}", f"the stale cookie reserved {reserved[-1]}"
         assert response.status_code == 200
+        assert len(checks.calls) == 2
+        response = sign_in(remembered, control.username, control.password, device)
+        assert (response.status_code, response.content) == SIGN_IN_REFUSED
+        assert password_check(fresh, signed.json()["csrf_token"], control.password) == CHECK_REFUSED
+        assert len(checks.calls) == 2
         assert [row for row in attempt_rows(target) if row[0] != "name:4"] == saved
         clock.advance(store.WINDOW_SECONDS)
         assert sign_in(fresh, spent.username, spent.password).status_code == 200
