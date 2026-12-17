@@ -672,12 +672,12 @@ else
         git -c tar.umask=022 archive "$revision" > "$archive" || {
             status=$?
             printf 'container mode: archive creation failed (exit %s)\n' "$status" >&2
-            :
+            exit "$status"
         }
         tar -x -p -C "$context" -f "$archive" || {
             status=$?
             printf 'container mode: archive extraction failed (exit %s)\n' "$status" >&2
-            exit "$status"
+            :
         }
     )
     chmod 0600 "$context/fixtures/generic/site.json"
