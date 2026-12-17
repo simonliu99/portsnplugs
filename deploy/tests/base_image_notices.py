@@ -133,14 +133,17 @@ def layer_delta(snapshots: list[tuple[int, list[Package]]], final: set[Package])
     return delta
 
 
-def saved_layers(archive: tarfile.TarFile, image_id: str) -> dict[str, Any]:
+def saved_layers(archive: tarfile.TarFile, diff_ids: list[str]) -> dict[str, Any]:
     manifest_file = archive.extractfile("manifest.json")
     if manifest_file is None:
         raise NoticeError("Saved image has no manifest")
     manifest, = json.load(manifest_file)
     config = archive.extractfile(manifest["Config"])
-    if config is None or "sha256:" + sha256(config.read()) != image_id:
-        raise NoticeError("Saved image configuration differs from the inspected image ID")
+    if config is None:
+        raise NoticeError("Saved image has no configuration")
+    require(json.load(config)["rootfs"]["diff_ids"] == diff_ids,
+            "Saved image layer order differs from the inspected root filesystem")
+    require(len(manifest["Layers"]) == len(diff_ids), "Saved image has the wrong number of layers")
 
     files: dict[str, LayerEntry] = {}
     snapshots: list[tuple[int, list[Package]]] = []
@@ -179,14 +182,18 @@ def load(path: Path) -> dict[str, Any]:
     return data
 
 
-def image_identity(image: str, platform: str, revision: str) -> str:
-    fmt = '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Id}}'
+def image_identity(image: str, platform: str, revision: str) -> tuple[str, list[str]]:
+    fmt = ('{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} '
+           '{{.Id}} {{json .RootFS.Layers}}')
     output = subprocess.check_output(["docker", "image", "inspect", "--format", fmt, image], text=True, timeout=20)
-    actual, image_revision, image_id = output.split()
+    actual, image_revision, image_id, raw_layers = output.split(maxsplit=3)
     require(actual == platform, f"Expected {platform} final image, got {actual}")
     require(image_revision == revision, f"{platform}: expected image revision {revision}, got {image_revision}")
     require(re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is not None, f"Invalid image ID {image_id}")
-    return image_id
+    diff_ids: list[str] = json.loads(raw_layers)
+    require(bool(diff_ids) and all(re.fullmatch(r"sha256:[0-9a-f]{64}", layer) for layer in diff_ids),
+            f"{platform}: invalid inspected root filesystem layer IDs")
+    return image_id, diff_ids
 
 
 def verify_pin(debian: dict[str, Any]) -> None:
@@ -206,23 +213,26 @@ def verify_supplement(cpython: dict[str, Any]) -> None:
 
 
 def probe(image: str, platform: str, revision: str, tree: str, out: Path) -> None:
-    image_id = image_identity(image, platform, revision)
+    image_id, diff_ids = image_identity(image, platform, revision)
     out.mkdir()
-    stamp = {"platform": platform, "revision": revision, "tree": tree, "image_id": image_id}
+    stamp = {"platform": platform, "revision": revision, "tree": tree, "image_id": image_id,
+             "layer_ids": diff_ids}
     print(f"{platform} final image {image_id} revision {revision}", flush=True)
-    raw = subprocess.check_output(
+    result = subprocess.run(
         ["docker", "run", "--rm", "--init", "-i", "--network", "none", "--pull", "never",
          "--platform", platform, "--entrypoint", "python", image_id, "-", platform],
-        input=PROBE.read_bytes(), timeout=55,
+        input=PROBE.read_bytes(), stdout=subprocess.PIPE, timeout=55,
     )
-    runtime = json.loads(raw)
+    if result.returncode:
+        sys.exit(result.returncode)
+    runtime = json.loads(result.stdout)
     (out / "runtime.json").write_text(json_data({"image": stamp, "runtime": runtime}))
     archive = out / "image.tar"
     try:
         subprocess.run(["docker", "image", "save", "--output", str(archive), image_id],
                        check=True, timeout=120)
         with tarfile.open(archive, mode="r:") as saved:
-            layers = saved_layers(saved, image_id)
+            layers = saved_layers(saved, diff_ids)
         (out / "layers.json").write_text(json_data({"image": stamp, "layers": layers}))
     finally:
         archive.unlink(missing_ok=True)
@@ -257,6 +267,8 @@ def platform_inventory(out: Path, platform: str, revision: str, tree: str) -> di
     require(bool(snapshots), f"{platform}: missing layer snapshots")
     require([index for index, _ in snapshots] == sorted({index for index, _ in snapshots}),
             f"{platform}: disordered or repeated layer snapshots")
+    require(1 <= snapshots[0][0] <= snapshots[-1][0] <= len(stamp["layer_ids"]),
+            f"{platform}: dpkg snapshots fall outside the saved image layers")
     final = package_set(runtime["debian"])
     verify_package_set(final, set(snapshots[-1][1]), f"{platform} final image versus layers")
     verify_pin(runtime["debian"])
@@ -273,7 +285,8 @@ def platform_inventory(out: Path, platform: str, revision: str, tree: str) -> di
         f"{platform}: UID 10001, Debian packages {len(final)}, delegated paths {len(runtime['debian']['common'])}, "
         f"dpkg snapshots {counts}, layer-only packages {len(shadowed)}, "
         f"CPython supplemental notices {len(runtime['cpython']['supplemental'])}, "
-        f"pip vendors {len(runtime['pip']['vendors'])}, bundled wheels {len(runtime['pip']['bundled'])}",
+        f"pip vendors {len(runtime['pip']['vendors'])}, installed notices {len(runtime['pip']['installed_notices'])}, "
+        f"bundled wheels {len(runtime['pip']['bundled'])}",
         flush=True,
     )
     return {**runtime, "layer_only": [entry["notice"] for entry in layers["shadowed"]]}
@@ -298,6 +311,7 @@ def check_inventory(actual: dict[str, Any], approved: dict[str, Any], platform: 
 
 
 def resolve_inventory(amd64: Path, arm64: Path, revision: str, tree: str, run: Path) -> None:
+    print(f"revision {revision} tree {tree}", flush=True)
     rows = {
         platform: platform_inventory(out, platform, revision, tree)
         for platform, out in zip(PLATFORMS, (amd64, arm64), strict=True)
@@ -321,6 +335,8 @@ def main() -> None:
         target.add_argument("--revision", required=True)
         target.add_argument("--tree", required=True)
     args = parser.parse_args()
+    require(re.fullmatch(r"[0-9a-f]{40}", args.revision) is not None, "Expected a full image revision")
+    require(re.fullmatch(r"[0-9a-f]{40}", args.tree) is not None, "Expected a full source tree revision")
     if args.mode == "resolve":
         resolve_inventory(args.amd64, args.arm64, args.revision, args.tree, args.run)
     else:

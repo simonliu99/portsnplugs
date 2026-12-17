@@ -29,9 +29,13 @@ project and historical terms. `Expat-COPYING` is `Modules/expat/COPYING` verbati
 The other supplemental files identify each source before its verbatim
 opening attribution header.
 
-The CPython OpenSSL, libffi and zlib acknowledgments also appear in
-`CPython-Doc-license.rst`. Shared-library notice locations for Debian packages
-are in the platform inventory under `debian`.
+Both images link `_ssl` and `_hashlib` to Debian's `libssl3`, `_ctypes` to
+`libffi8`, and `zlib` to `zlib1g`. Read each package's notice at
+`/usr/share/doc/<package>/copyright` and its delegated paths in the
+inventory. The CPython acknowledgments for these libraries also appear in
+`CPython-Doc-license.rst`. The inventory maps the other resolved shared
+libraries to their Debian packages. The slim images include `_tkinter` and
+leave its `libtcl8.6.so` and `libtk8.6.so` dependencies unresolved.
 
 ## Debian gzip pointer
 

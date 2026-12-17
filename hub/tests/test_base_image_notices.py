@@ -101,13 +101,17 @@ def test_shadowed_layer_version_keeps_its_original_notice() -> None:
         newer_license[1:]: b"New shared license\n",
         COMMON[1:] + ".wh.Old": b"",
     })
-    config = b"{}"
+    layers = ["sha256:" + hashlib.sha256(layer).hexdigest() for layer in (earlier, later)]
+    config = json.dumps({"rootfs": {"diff_ids": layers}}).encode()
     contents = _tar({
         "manifest.json": json.dumps([{"Config": "config.json", "Layers": ["a.tar", "b.tar"]}]).encode(),
         "config.json": config, "a.tar": earlier, "b.tar": later,
     })
     with tarfile.open(fileobj=io.BytesIO(contents)) as archive:
-        evidence = inventory.saved_layers(archive, "sha256:" + hashlib.sha256(config).hexdigest())
+        evidence = inventory.saved_layers(archive, layers)
+    with tarfile.open(fileobj=io.BytesIO(contents)) as archive:
+        with pytest.raises(NoticeError, match="Saved image layer order differs"):
+            inventory.saved_layers(archive, layers[::-1])
     assert evidence["snapshots"] == [(1, [OLDER]), (2, [PACKAGE])]
     old_rows = evidence["shadowed"]
     assert len(old_rows) == 1, "Expected one older package version in the distributed layers"
@@ -132,8 +136,13 @@ def _evidence(folder: Path, platform: str) -> dict[str, Any]:
     resolved = _platform([package])
     old = debian_notices([early], lambda _: b"Earlier copyright\n")
     image_hash = hashlib.sha256(platform.encode()).hexdigest()
-    stamp = {"platform": platform, "revision": REVISION, "tree": TREE, "image_id": f"sha256:{image_hash}"}
-    runtime = resolved | {"uid": 10001, "platform": platform, "pip": {"vendors": {}, "bundled": []}}
+    stamp = {
+        "platform": platform, "revision": REVISION, "tree": TREE, "image_id": f"sha256:{image_hash}",
+        "layer_ids": [f"sha256:{digest * 64}" for digest in "123"],
+    }
+    runtime = resolved | {
+        "uid": 10001, "platform": platform, "pip": {"vendors": {}, "installed_notices": {}, "bundled": []},
+    }
     layers = {"snapshots": [[1, [early]], [3, [package]]], "shadowed": [{"snapshot": 1, "notice": old}]}
     folder.mkdir()
     (folder / "runtime.json").write_text(json.dumps({"image": stamp, "runtime": runtime}))
