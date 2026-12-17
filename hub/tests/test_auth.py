@@ -238,7 +238,6 @@ UNAVAILABLE = b'{"detail":"Sign-in is unavailable"}'
 
 
 class NativeChecks:
-    """Delegating spy on Argon2's native verification: each verifier checked and its result."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.calls: list[tuple[str, str]] = []
@@ -257,7 +256,6 @@ class NativeChecks:
 
 
 def envelope(response: httpx.Response) -> tuple[int, bytes, list[tuple[str, str]]]:
-    """A failed sign-in reply as a client sees it, which never sets a cookie or retry time."""
     headers = sorted((name.lower(), value) for name, value in response.headers.multi_items())
     assert not {"set-cookie", "retry-after"} & {name for name, _ in headers}, headers
     return response.status_code, response.content, headers
@@ -273,7 +271,6 @@ def seed_attempts(database: Path, entries: list[tuple[str, int, int]]) -> None:
 
 
 def attempt_state(database: Path) -> tuple[list[tuple[object, ...]], list[tuple[object, ...]]]:
-    """Every attempt row and every failed sign-in audit row."""
     with closing(connect(database)) as conn:
         return (
             [tuple(row) for row in conn.execute("SELECT * FROM login_attempts ORDER BY bucket")],
@@ -306,11 +303,9 @@ BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 
 def corrupt(verifier: str, field: str) -> str:
-    """Keep the verifier's length and profile, with an invalid salt or a noncanonical tag encoding."""
     prefix, salt, tag = verifier.rsplit("$", 2)
     if field == "salt":
         return f"{prefix}$!{salt[1:]}${tag}"
-    # A 32-byte tag leaves the low two bits of its last character unused; a set bit is noncanonical.
     return f"{prefix}${salt}${tag[:-1]}{BASE64[BASE64.index(tag[-1]) | 1]}"
 
 
@@ -736,7 +731,6 @@ PARITY_GROUPS = {
 
 
 def post_login(client: TestClient, username: str, password: str) -> httpx.Response:
-    """Sign in keeping the browser's cookies, with a fresh bootstrap token."""
     csrf = client.get("/auth/bootstrap").json()["csrf_token"]
     response: httpx.Response = client.post(
         "/auth/login", headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
@@ -769,7 +763,6 @@ def test_login_failure_response_parity(tmp_path: Path, monkeypatch: pytest.Monke
     set_account(database, "pending-51", "recovery_pending = 1")
     pending_verifier = stored_verifier(database, "pending-51")
     wrong_password = "wrong-" + token_hex(10)
-    # Disabled and pending accounts send their correct passwords.
     compared = {
         "other-absent-36": wrong_password, "é-absent-25": wrong_password, "active-8": wrong_password,
         "disabled-25": accounts["disabled-25"].password, "pending-51": accounts["pending-51"].password,
@@ -796,7 +789,6 @@ def test_login_failure_response_parity(tmp_path: Path, monkeypatch: pytest.Monke
         assert wrong(client, "spent-absent-12", store.ACCOUNT_LIMIT + 1) == [401] * store.ACCOUNT_LIMIT + [429]
         admitted = each_name(client)
         alike(admitted, 401, NOT_SIGNED_IN, 1)
-        # The pending account's correct password is checked once, against the dummy.
         assert verified["pending-51"] == verified["other-absent-36"] != [pending_verifier]
         for name, password in compared.items():
             assert [sign_in(client, name, password).status_code for _ in range(4)] == [401] * 4
@@ -804,7 +796,6 @@ def test_login_failure_response_parity(tmp_path: Path, monkeypatch: pytest.Monke
         alike(refused, 429, THROTTLED, 0)
         assert each_name(client) == refused
 
-        # A failed sign-in leaves the browser's existing session in place.
         owner = accounts["previous-session-63"]
         assert sign_in(client, owner.username, owner.password).status_code == 200
         session, token = client.get("/auth/session").json(), client.cookies.get(SESSION_COOKIE)
@@ -824,7 +815,6 @@ def test_login_failure_response_parity(tmp_path: Path, monkeypatch: pytest.Monke
 
 
 def trace(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
-    """Record reservation, profile, encoding, device MAC and native work in call order."""
     events: list[tuple[str, object]] = []
     reserve = store.reserve_attempt
     codec, mac, native = store.canonical_base64, store.device_mac, verify_secret
@@ -862,7 +852,6 @@ def trace(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
 
 
 def work_legacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: str) -> None:
-    """A spent legacy account or unknown count leaves the new ordinary groups unspent."""
     database = fresh_site(tmp_path)
     clock = TestClock()
     account = provision(database)
@@ -877,7 +866,6 @@ def work_legacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: str) ->
 
 
 def work_verifiers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each admitted failure runs one native check of the pinned profile, against the dummy when ineligible."""
     database = fresh_site(tmp_path / "current")
     clock = TestClock()
     names = ("active", "disabled", "pending", "malformed", "salt", "tag", "off-profile")
@@ -921,7 +909,6 @@ def work_verifiers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def work_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two verifications run at once; a third waits at the slot gate until one finishes."""
     database = fresh_site(tmp_path)
     names = [provision(database).username for _ in range(3)]
     state = threading.Condition()
@@ -976,7 +963,6 @@ GENERATION_NAMES = {
 
 
 def work_missing_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A missing restore generation refuses every sign-in alike, before any attempt is counted."""
     assert {name: name_group(name) for names in GENERATION_NAMES.values() for name in names} == {
         name: group for group, names in GENERATION_NAMES.items() for name in names
     }
@@ -1017,7 +1003,6 @@ def work_missing_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def work_fast_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a usable device cookie, a refusal reserves first and does no verifier work."""
     database = fresh_site(tmp_path)
     clock = TestClock()
     account = provision(database)
@@ -1049,7 +1034,6 @@ def work_fast_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def work_cookie_trace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An in-date device cookie gets the same bounded checks and one MAC before reservation."""
     database = fresh_site(tmp_path)
     clock = TestClock()
     usable, salt, tag = (provision(database).username for _ in range(3))
@@ -1090,7 +1074,6 @@ WORK: dict[str, Callable[[Path, pytest.MonkeyPatch], None]] = {
     "verifiers": work_verifiers,
     "slots": work_slots,
     "missing-generation": work_missing_generation,
-    # These two spy on helpers that exist only with username groups.
     "fast-refusal": work_fast_refusal,
     "cookie-trace": work_cookie_trace,
 }
@@ -1122,7 +1105,6 @@ def test_login_ineligible_device_uses_ordinary_lane(tmp_path: Path, monkeypatch:
         return reserve(conn, bucket, now)
 
     with monkeypatch.context() as forced:
-        # Every device comparison and password check passes; only eligibility decides.
         forced.setattr(store, "reserve_attempt", record)
         forced.setattr(store, "device_matches", lambda *_: True)
         forced.setattr(store, "password_matches", lambda *_: True)
@@ -1192,7 +1174,6 @@ def test_login_rechecks_verifier_and_recovery_before_session(
 
 
 def setup_account(database: Path, username: str, clock: TestClock) -> Account:
-    """Create the first editor through web setup."""
     from hub.tests.test_setup import Announcements, submit
     from hub.tests.test_setup import bootstrap as setup_bootstrap
 
@@ -1321,7 +1302,6 @@ def test_ordinary_shard_rows_stay_bounded(tmp_path: Path, monkeypatch: pytest.Mo
     LIMIT = store.ACCOUNT_LIMIT
     for window in range(3):
         start = (verifications, len(attempt_state(database)[1]))
-        # Each window restarts the hub and uses different names in every group.
         with fixture_client(database, clock=clock) as client:
             for index in range(NAME_GROUPS):
                 name = shard_name(f"bound-{window}", index)
@@ -1338,7 +1318,6 @@ def test_ordinary_shard_rows_stay_bounded(tmp_path: Path, monkeypatch: pytest.Mo
         assert outside() == protected
         clock.advance(store.WINDOW_SECONDS)
 
-    # Two requests race for a group's last admission: one is admitted and one is the first refusal.
     now = second_of(clock)
     seed_attempts(database, [("name:9", now, LIMIT - 1)])
     racers = [shard_name("race-a", 9), shard_name("race-b", 9)]
@@ -1415,7 +1394,6 @@ def test_first_refusal_audit_fault_rolls_back(tmp_path: Path, monkeypatch: pytes
             assert [(event["subject"]["id"], event["after"]["outcome"]) for event in refusals] == [(subject, "throttled")]
     assert replies["existing"] == replies["absent"]
 
-    # A fault in the later rejection record leaves the admitted attempt counted.
     database = fresh_site(tmp_path / "admitted")
     account = provision(database)
     start = len(checks.calls)

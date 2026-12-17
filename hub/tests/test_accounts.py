@@ -600,7 +600,6 @@ def expired_session_headers(response: httpx.Response) -> list[str]:
     ("own-revoke", False), ("revoke", False), ("revoke", True),
 ])
 def test_account_actions_revoke_all_target_sessions(site: Site, action: Action, admin_self: bool) -> None:
-    # Up to five sign-ins for the target in one window: the other two accounts use other groups.
     editor = provision(site.db, "editor", username=shard_name("revoke-editor", 0))
     target = provision(site.db, "editor" if admin_self else "viewer", username=shard_name("revoke-target", 1))
     stranger = provision(site.db, username=shard_name("revoke-stranger", 2))

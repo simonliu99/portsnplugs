@@ -48,7 +48,6 @@ NAME_GROUPS = 32
 
 
 def name_group(username: str) -> int:
-    """Test reference for a username's sign-in group, independent of the hub's own selector."""
     return int.from_bytes(sha256(username.encode("utf-8")).digest(), "big") % NAME_GROUPS
 
 
@@ -57,7 +56,6 @@ def name_bucket(username: str) -> str:
 
 
 def shard_name(prefix: str, index: int) -> str:
-    """Return the first name `<prefix>-<n>` whose sign-in group is `index`."""
     assert 0 <= index < NAME_GROUPS
     suffix = 0
     while name_group(f"{prefix}-{suffix}") != index:

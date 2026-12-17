@@ -647,7 +647,6 @@ def test_v7_login_attempts_migrate_on_open_and_restore(
             observed["legacy_spent_account_refusals"] = refusals(client, target, account.username)
         results[mode] = observed
 
-    # The spent legacy account count no longer limits sign-in: both wrong passwords are checked.
     common = {"attempt_rows": surviving, "schema_version": 9, "legacy_spent_account_refusals": ([401, 401], 0)}
     restored = common | {
         "staged_generation_is_hex32": True, "published_generation_is_marker": True,
@@ -827,7 +826,6 @@ def test_pre_shard_limits_on_start_and_restore(
     account = provision(db, "editor")
     [(account_id,)] = rows(db, f"SELECT id FROM accounts WHERE username = '{account.username}'")
     second = int(clock().timestamp())
-    # A volume from before username groups, with every counter it kept still active.
     saved = sorted([
         (account_id, second, store.ACCOUNT_LIMIT + 1), ("unknown", second, store.ACCOUNT_LIMIT + 1),
         (f"known:{account_id}", second, store.ACCOUNT_LIMIT + 1),
@@ -836,7 +834,6 @@ def test_pre_shard_limits_on_start_and_restore(
     with closing(connect(db)) as conn, transaction(conn, write=True):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
         if schema_version == 8:
-            # Migration 009 adds only this table. Recreate the schema-8 layout before opening the volume.
             conn.execute("DROP TABLE machine_credentials")
             conn.execute("PRAGMA user_version = 8")
         conn.execute("DELETE FROM login_attempts")
@@ -919,8 +916,9 @@ def test_restored_shard_limits_apply_before_expiry(
         assert device is not None and len(checks.calls) == 1
         stale.cookies.set(SESSION_COOKIE, stale_session, domain=stale.base_url.host, path="/")
         assert stale.get("/auth/session").status_code == 401
+        start = len(reserved)
         response = sign_in(stale, control.username, control.password, stale_device)
-        assert reserved[-1] == f"name:{name_group(control.username)}", f"the stale cookie reserved {reserved[-1]}"
+        assert reserved[start:] == [f"name:{name_group(control.username)}"], reserved[start:]
         assert response.status_code == 200
         assert len(checks.calls) == 2
         response = sign_in(remembered, control.username, control.password, device)

@@ -34,7 +34,6 @@ test('explains a refused sign-in', async ({ page }) => {
   for (let count = 0; count < 5; count += 1) await attempt(401, REJECTED);
   await attempt(429, THROTTLED);
 
-  // A name in another sign-in group keeps its own allowance.
   await username.fill('absent-second-signin-name');
   await attempt(401, REJECTED);
 

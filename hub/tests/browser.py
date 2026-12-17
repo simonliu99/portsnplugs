@@ -34,7 +34,6 @@ from hub.tests.sim.snmp import Simulator, load_walk
 from hub.tests.support import CAPTURED, cli, shard_name
 from hub.tests.support import seeded as seeded_fixture
 
-# Sign-in groups 0, 1 and 2 keep the fixture accounts apart from the sign-in spec's absent names.
 FIXTURE_ACCOUNTS: dict[str, tuple[str, Literal["viewer", "editor"], int]] = {
     "viewer": (shard_name("viewer", 0), "viewer", 0),
     "editor": (shard_name("editor", 1), "editor", 1),
