@@ -146,10 +146,10 @@ def system_library_owners(paths: set[str]) -> dict[str, str]:
             owners[merged_path(filename)] = package.split(":", 1)[0]
     result = {}
     for path in sorted(paths):
-        package = owners.get(merged_path(path))
-        if not package:
+        owner = owners.get(merged_path(path))
+        if not owner:
             raise NoticeError(f"{path}: no Debian package owns the linked CPython library")
-        result[path] = package
+        result[path] = owner
     return result
 
 
@@ -259,7 +259,7 @@ def pip_notices(stdlib: Path) -> dict[str, object]:
     require(bool(copies), f"{stdlib}/ensurepip/_bundled: no bundled pip wheel")
     return {
         "version": dist.version,
-        "installed_root": str(installed_vendors[0].locate().parents[2]),
+        "installed_root": str(Path(vendor_path).parents[2]),
         "installed_notices": installed,
         "vendor_manifest": text_record(vendor_path, read_text_bytes(vendor_path)),
         "vendors": vendors,

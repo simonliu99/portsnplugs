@@ -38,6 +38,7 @@ RUN chmod 0644 /app/fixtures/generic/site.json
 COPY --from=web /build/dist /app/web/dist
 COPY LICENSE /app/licenses/LICENSE
 COPY deploy/licenses/notices/base/cpython/ /app/licenses/base/cpython/
+RUN rm /app/licenses/base/cpython/HACL-LICENSE.txt
 COPY web/src/components/ui/LICENSE-shadcn-ui.md /app/licenses/shadcn-ui.md
 COPY --from=dependency-license-report /THIRD-PARTY-NOTICES.txt /app/licenses/THIRD-PARTY-NOTICES.txt
 COPY --from=dependency-license-report /THIRD-PARTY-WEB-NOTICES.txt /app/web/dist/assets/THIRD-PARTY-WEB-NOTICES.txt
