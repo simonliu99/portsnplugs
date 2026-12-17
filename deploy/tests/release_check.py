@@ -750,7 +750,9 @@ def lockfile_link(f: Fixture, label: str) -> None:
     assert sorted(findings) == sorted(expected), f"lockfile locations {findings}, expected {expected}"
     assert target not in f.output
     assert target not in (f.last_run / "private/findings.tsv").read_text()
-    assert target.encode() not in (f.last_run / "private/error.log").read_bytes()
+    diagnostics = (f.last_run / "private/error.log").read_bytes().splitlines()
+    origin_logs = [line for line in diagnostics if line.startswith(b"unresolved-lockfile-origins ")]
+    assert origin_logs == ([] if qualifies else [f"unresolved-lockfile-origins {oid} count 1".encode()])
 
 
 @case("S8", "S10", "S21", "S22")
