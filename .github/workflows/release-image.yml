@@ -103,6 +103,9 @@ jobs:
               "linux/amd64", revision, "https://github.com/simonliu99/portsnplugs"
           ):
               raise SystemExit(f"Staged {digest} has platform {platform}, labels {labels}")
+          license_id = labels.get("org.opencontainers.image.licenses")
+          if license_id != "AGPL-3.0-or-later":
+              raise SystemExit(f"Staged {digest} has unexpected OCI license label {license_id!r}")
           print(f"Staged manifest {digest}: {media_type}, {platform}, revision {revision}")
           PY
       - name: Attest the staged manifest

@@ -34,6 +34,8 @@ Import UI primitives through `@/components/ui` and keep Radix imports inside tha
 
 Use fully invented sites and payloads for fixtures. Keep real site configuration, identifiers, device captures, credentials, and backups outside the repository and tracker. Record fixture provenance in [the fixture guide](fixtures/README.md).
 
+When changing dependencies that ship in the image or browser bundle, update the [dependency license audit](docs/ENGINEERING.md#dependency-license-audit) and preserve the upstream notices for both Linux platforms.
+
 ## Run maintainer checks on contributions
 
 The local gate runs checkout code and package hooks on the worker host. A maintainer may run it only after reviewing and explicitly trusting the exact contributor commit to be executed, including workflow, build and dependency inputs and tests. Review and establish trust again when the commit changes. Apply the same rule to contributor commits included in the merge-tree gate. Use the hosted pull request checks for submissions awaiting that trust decision.
