@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import os
 import re
 import shlex
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import tomllib
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -52,10 +53,11 @@ def call(args: list[str | Path], cwd: Path, env: dict[str, str],
 
 
 class Fixture:
-    def __init__(self, directory: Path, scanner: Path) -> None:
+    def __init__(self, directory: Path, scanner: Path, archive: Path) -> None:
         self.directory = directory
         self.directory.mkdir(mode=0o700)
         self.scanner = scanner
+        self.archive = archive
         self.home = directory / "home"
         self.home.mkdir()
         self.env = rc.git_env(directory)
@@ -314,8 +316,8 @@ def unsupported_history(f: Fixture, label: str) -> None:
         f.tag(target="HEAD:seed.txt")
         f.push(TAG_REF)
     elif label == "W10":
-        f.git(
-            "update-ref", "refs/pull/9/head", f.rev("HEAD:seed.txt"), cwd=f.remote)
+        oid = f.git("hash-object", "-w", "--stdin", cwd=f.remote, data=b"orphaned blob").decode()
+        f.git("update-ref", "refs/pull/9/head", oid, cwd=f.remote)
         reason = "ref-target"
     elif label == "W11":
         f.tag()
@@ -331,7 +333,10 @@ def unsupported_history(f: Fixture, label: str) -> None:
         f.commit(PRIVATE_IP.decode())
         f.commit()
         f.push("master")
-        hooks.after_clone = lambda mirror: (mirror / "shallow").write_text(f.rev() + "\n")
+        def mark_shallow(mirror: Path) -> None:
+            (mirror / "shallow").write_text(f.rev() + "\n")
+
+        hooks.after_clone = mark_shallow
         reason = "shallow"
     elif label == "W14":
         old = f.rev("HEAD:seed.txt")
@@ -493,11 +498,12 @@ def check_endpoint(f: Fixture, label: str) -> None:
 @case("S1", "D3a", "D4", "D5", "D6")
 def run_contract(f: Fixture, label: str) -> None:
     if label == "D6":
+        f.prepare_remote()
         run = f.new_run()
         output = io.StringIO()
         with redirect_stdout(output):
-            result = rc.run_check(run, checkout=f.repo, remote=f.remote.as_uri())
-        assert result == 2 and output.getvalue() == "incomplete: unsafe-output\n"
+            status = rc.run_check(run, checkout=f.repo, remote=f.remote.as_uri(), archive=f.archive)
+        assert status == 2 and output.getvalue() == "incomplete: unsafe-output\n"
         assert not (run / "receipt.txt").exists()
         return
     if label == "D5":
@@ -505,11 +511,11 @@ def run_contract(f: Fixture, label: str) -> None:
             raise OSError(TERM.decode() + stage)
         output = io.StringIO()
         with redirect_stdout(output):
-            result = rc.run_check(f.new_run(), checkout=f.repo, scanner=f.scanner,
+            status = rc.run_check(f.new_run(), checkout=f.repo, scanner=f.scanner,
                                   remote=f.remote.as_uri(), production=False,
                                   work_root=f.work_root, hooks=rc.Hooks(fail_at=fail))
-        assert result == 2 and output.getvalue().splitlines()[0] == "OSError"
-        assert f"incomplete: internal\n" in output.getvalue() and TERM.decode() not in output.getvalue()
+        assert status == 2 and output.getvalue().splitlines()[0] == "OSError"
+        assert "incomplete: internal\n" in output.getvalue() and TERM.decode() not in output.getvalue()
         return
     if label == "D3a":
         f.check(0)
@@ -550,7 +556,30 @@ def scanner_guards(f: Fixture, label: str) -> None:
         # The rule is enabled in pass 2. The report's fingerprint uses the
         # source-relative path with the export root retained.
         fingerprint = f"export2/p/{oid}-none/x.txt:pp-private-ipv4:2"
-        hooks.before_scan = lambda work: (work / ".gitleaksignore").write_text(fingerprint + "\n")
+        def inject_ignore(work: Path) -> None:
+            (work / ".gitleaksignore").write_text(fingerprint + "\n")
+            if label == "S7b":
+                # Use the mutated source argument with only this pass present.
+                # The real report proves the fingerprint before testing suppression.
+                probe = f.directory / "source-probe"
+                export = probe / f"export2/p/{oid}-none/x.txt"
+                export.parent.mkdir(parents=True)
+                shutil.copyfile(work / export.relative_to(probe), export)
+                ignore = probe / "empty-ignore"
+                ignore.mkdir()
+                report = f.directory / "source-probe.json"
+                args = [f.scanner, "dir", ".", "--config", work / "config-2.toml",
+                        "--gitleaks-ignore-path", ignore, "--report-format", "json",
+                        "--report-path", report, "--redact=100", "--exit-code", "10", "--no-banner"]
+                call(args, probe, f.env, expected=10)
+                hits = json.loads(report.read_bytes())
+                found = [hit["Fingerprint"] for hit in hits if hit["RuleID"] == "pp-private-ipv4"]
+                assert found == [fingerprint], "ignore fingerprint differs under source dot"
+                (probe / ".gitleaksignore").write_text(fingerprint + "\n")
+                call(args, probe, f.env, expected=10)
+                hits = json.loads(report.read_bytes())
+                assert [hit["RuleID"] for hit in hits] == ["pp-canary"]
+        hooks.before_scan = inject_ignore
     # The real scanner is used for MIME, inline allowances and output isolation.
     if label in ("S2", "S4"):
         f.check(2, "canary-missing", hooks=hooks)
@@ -644,7 +673,7 @@ def content_bounds(f: Fixture, label: str) -> None:
             data = b"q\0" + TERM + b"\n"
         else:
             marker = TERM if owner else PRIVATE_IP
-            data = b"q" * (125_000 - len(marker) // 2) + marker + b"q" * 25_000
+            data = b"q" * (125_000 - len(marker) // 2) + marker + b"\n" + b"q" * 25_000
         f.write("large.txt", data)
         commit = f.commit()
         if owner or label == "S5b":
@@ -694,10 +723,10 @@ def scanner_policy(f: Fixture, label: str) -> None:
         f.write("compose.browser-upgrade-test.yaml", b"another file\n")
         f.commit()
         first, second = set(), set()
-        for source, scope, target in (("seed.txt", "none", "x.txt"),
+        for filename, scope, target in (("seed.txt", "none", "x.txt"),
                                       (".gitleaksignore", "none", "x.txt"),
                                       ("compose.browser-upgrade-test.yaml", "yaml", "x.yaml")):
-            oid = f.rev("HEAD:" + source)
+            oid = f.rev("HEAD:" + filename)
             first.add(f"export1/b/{oid}")
             second.add(f"export2/p/{oid}-{scope}/{target}")
         for number, manifest in ((1, first), (2, second)):
@@ -763,7 +792,7 @@ def long_inputs(f: Fixture, label: str) -> None:
     assert_found(f, rule)
 
 
-@case("S16a", "S17a", "S17b", "S17c", "S18path", "S18ref", "S19a1", "S19a2",
+@case("S16a", "S17a", "S17b", "S17c", "S17d", "S18path", "S18ref", "S19a1", "S19a2",
       "S19a3", "S19a4", "S19a5", "S19b", "S19c", "S19d", "S20a", "S20b", "S20c",
       "S20d", "S20e", "S23", "S24")
 def rules(f: Fixture, label: str) -> None:
@@ -799,10 +828,17 @@ def rules(f: Fixture, label: str) -> None:
         commit = f.commit()
         if label == "S17c":
             f.gaps(("binary", f.rev("HEAD:a/x.p12"), commit))
+        if label == "S17d":
+            first = f.rev("HEAD:a/x.p12")
+            f.write("a/x.p12", b"updated synthetic text")
+            f.commit()
+            assert f.rev("HEAD:a/x.p12") < first, "fixture must reverse the path's object-ID order"
         result = f.check(1)
         assert result["path_rule"] == ("2" if label == "S17b" else "1")
         assert result["gaps"] == ("1" if label == "S17c" else "0")
         assert all(row[2] == "path-rule" and row[4:6] == ["0", "0"] for row in f.findings())
+        if label == "S17d":
+            assert f.findings()[0][6] == commit, "path-rule location is not its earliest introduction"
     elif label.startswith("S18"):
         if label == "S18path":
             f.write(PRIVATE_IP.decode(), b"ordinary file")
@@ -1029,7 +1065,7 @@ def confirmation(f: Fixture, label: str) -> None:
         f.receipt().write_text(re.sub(rc.CLOCK, "2001-01-01 01:00:00 PST", original))
         f.confirm(2, "receipt-digest", approved=before)
         assert not (f.last_run / "confirm.txt").exists()
-    elif label.startswith("R2"):
+    elif label in {"R2a", "R2b", "R2c", "R2d", "R2e", "R2f", "R2g"}:
         replacements = {
             "R2a": ("findings 0 excepted 0 unexcepted 0", "findings 1 excepted 0 unexcepted 1"),
             "R2b": ("findings 0 excepted", "findings 1 excepted"),
@@ -1068,9 +1104,9 @@ def confirmation(f: Fixture, label: str) -> None:
         f.tag(message="different tag object at the same commit")
         f.confirm(2, "local-tag")
     elif label == "R8":
-        result = call([sys.executable, SOURCE, "confirm", "--run", f.last_run,
+        invocation = call([sys.executable, SOURCE, "confirm", "--run", f.last_run,
                        "--stage", "pre", "--receipt-sha256", before], f.repo, f.env, expected=2)
-        assert result.stdout == b"incomplete: receipt-not-release\n"
+        assert invocation.stdout == b"incomplete: receipt-not-release\n"
     elif label == "R10":
         (f.last_run / "confirm.txt").write_text(
             f"confirm pre receipt-sha256 {'0' * 64} tag-object {tag_oid} result ok exit 0 time "
@@ -1357,7 +1393,7 @@ def documented_push(f: Fixture, label: str) -> None:
             assert not remote_refs(f, other)
 
 
-def wait_then_signal(args: list[str | Path], cwd: Path, env: dict[str, str], event: Path,
+def wait_then_signal(args: Sequence[str | Path], cwd: Path, env: dict[str, str], event: Path,
                      signum: int, *, group: bool = True) -> tuple[int, bytes, bytes]:
     import select
     import signal
@@ -1455,7 +1491,7 @@ def main() -> int:
     selected = args.case or sorted(CASES)
     for name in selected:
         try:
-            CASES[name](Fixture(run / name, scanner), name)
+            CASES[name](Fixture(run / name, scanner, archive), name)
         except Exception:
             failed += 1
             print(f"FAIL {name}", flush=True)
