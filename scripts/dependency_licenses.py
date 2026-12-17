@@ -35,10 +35,14 @@ POLICY = Path("deploy/licenses/policy.json")
 AUDIT = Path("docs/DEPENDENCY-LICENSES.md")
 SCOPE = (
     "These notices cover the application Python and web-bundle dependencies. "
-    "Debian notices are available at /usr/share/doc/<package>/copyright and the "
-    "CPython license is at /usr/local/lib/python3.13/LICENSE.txt. "
-    "Full base-image notices and release source verification are tracked in "
-    "https://github.com/simonliu99/portsnplugs/issues/67."
+    "Debian notices are at /usr/share/doc/<package>/copyright and in the referenced "
+    "texts under /usr/share/common-licenses/. "
+    "The CPython license is at /usr/local/lib/python3.13/LICENSE.txt, with incorporated "
+    "software notices in /app/licenses/base/cpython/. "
+    "Installed pip and vendor attributions are in "
+    "/usr/local/lib/python3.13/site-packages/pip-<version>.dist-info/licenses/. "
+    "The bundled pip wheel under /usr/local/lib/python3.13/ensurepip/_bundled/ "
+    "contains its own pip-<version>.dist-info/licenses/ attributions."
 )
 WEB_SCOPE = "These notices cover the third-party code and assets in the Ports and Plugs browser bundle."
 NOTICE_FILE = re.compile(
@@ -495,7 +499,7 @@ def write_document(amd64: Path, arm64: Path) -> str:
         "The browser bundle includes the web notices alongside its assets.", "",
         "The [native provenance record](../deploy/licenses/NATIVE.md) identifies embedded components and wheel evidence.",
         "The [reviewed policy](../deploy/licenses/policy.json) pins choices, notice sources, and native path hashes.",
-        "Base-image notices and release source verification are tracked in [#67](https://github.com/simonliu99/portsnplugs/issues/67).",
+        "The [base-image inventory](../deploy/licenses/base-image.json) records Debian, CPython and pip notices.",
         "", "| Ecosystem | Name | Version | Platform | Evidence | Upstream terms | Selected terms | Assessment |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
         *sorted({*amd, *arm}), "",
