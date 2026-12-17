@@ -15,6 +15,7 @@ from deploy.tests.base_image_notice_probe import (
     DOCS,
     STATUS,
     NoticeError,
+    Package,
     debian_notices,
     delegated_paths,
     installed_packages,
@@ -40,7 +41,7 @@ def status(package: tuple[str, str, str, str, str]) -> bytes:
 def test_delegated_references_cross_lines_and_respect_delimiters() -> None:
     assert delegated_paths(
         b"See (/usr/share/common-licenses/GPL-2), then\n"
-        b" /usr/share/common-licenses/\n   LGPL-2.1.\n"
+        b" /usr/share/\n common-licenses/\n   LGPL-2.1.\n"
         b"Ignored: /draft/usr/share/common-licenses/example and /usr/share/common-licenses/\n"
     ) == [COMMON + "GPL-2", COMMON + "LGPL-2.1"]
 
@@ -116,7 +117,7 @@ def test_shadowed_layer_version_keeps_its_original_notice() -> None:
     assert entry["notice"]["common"] == {older_license: hashlib.sha256(b"Original shared license\n").hexdigest()}
 
 
-def _platform(packages: list[inventory.Package]) -> dict[str, Any]:
+def _platform(packages: list[Package]) -> dict[str, Any]:
     return {
         "debian": debian_notices(packages, lambda _: b"Synthetic copyright\n"),
         "layer_only": [],
@@ -130,7 +131,8 @@ def _evidence(folder: Path, platform: str) -> dict[str, Any]:
     early = ("example", arch, "1", "example-src", "1")
     resolved = _platform([package])
     old = debian_notices([early], lambda _: b"Earlier copyright\n")
-    stamp = {"platform": platform, "revision": REVISION, "tree": TREE, "image_id": f"sha256:{arch}"}
+    image_hash = hashlib.sha256(platform.encode()).hexdigest()
+    stamp = {"platform": platform, "revision": REVISION, "tree": TREE, "image_id": f"sha256:{image_hash}"}
     runtime = resolved | {"uid": 10001, "platform": platform, "pip": {"vendors": {}, "bundled": []}}
     layers = {"snapshots": [[1, [early]], [3, [package]]], "shadowed": [{"snapshot": 1, "notice": old}]}
     folder.mkdir()

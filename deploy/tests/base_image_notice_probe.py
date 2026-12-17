@@ -11,7 +11,7 @@ import zipfile
 from collections.abc import Callable
 from email import message_from_bytes
 from importlib.metadata import distribution
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TypedDict
 
 STATUS = "/var/lib/dpkg/status"
@@ -21,7 +21,11 @@ SUPPLEMENT = "/app/licenses/base/cpython/"
 GFDL_ALIAS = COMMON + "GFDL-3"
 GFDL_TARGET = "GFDL-1.3"
 GZIP_COPYRIGHT = "1ca5dd5098fe2e1c0f0d05196f5b3da8b414a807702e6ca8b536eb5fd3059130"
-REFERENCE = re.compile(rb"(?<![\w/])" + COMMON.encode() + rb"(?:\r?\n[ \t]+)?([a-zA-Z0-9][a-zA-Z0-9._+-]*)")
+REFERENCE = re.compile(
+    rb"(?<![\w/])" + rb"(?:\r?\n[ \t]+)?".join([b"/usr/", b"share/", b"common-licenses/", b""])
+    + rb"([a-zA-Z0-9][a-zA-Z0-9._+-]*)"
+)
+VENDOR_NOTICE = re.compile(r"(?:licen[cs]e|copying|copyright|authors|notice)(?:[._ -].*)?", re.I)
 Package = tuple[str, str, str, str, str]
 
 
@@ -178,6 +182,16 @@ def vendor_versions(data: bytes) -> dict[str, str]:
     return versions
 
 
+def is_pip_attribution(path: str, prefix: str) -> bool:
+    if path.endswith("/"):
+        return False
+    if path.startswith(prefix):
+        return True
+    name = PurePosixPath(path).name
+    return (path.startswith("pip/_vendor/") and not name.endswith((".py", ".pyc", ".pyi"))
+            and VENDOR_NOTICE.fullmatch(name) is not None)
+
+
 def pip_notices(stdlib: Path) -> dict[str, object]:
     dist = distribution("pip")
     files = dist.files
@@ -191,10 +205,10 @@ def pip_notices(stdlib: Path) -> dict[str, object]:
     prefix = f"pip-{dist.version}.dist-info/licenses/"
     installed = {}
     for file in files:
-        if str(file).startswith(prefix):
+        if is_pip_attribution(str(file), prefix):
             path = str(file.locate())
             installed[str(file)] = text_digest(path, read_text_bytes(path))
-    require(bool(installed), f"{prefix}: no installed pip attribution files")
+    require(any(item.startswith(prefix) for item in installed), f"{prefix}: no installed pip attribution files")
     copies = []
     for wheel in sorted((stdlib / "ensurepip/_bundled").glob("*.whl")):
         with zipfile.ZipFile(wheel) as archive:
@@ -208,12 +222,12 @@ def pip_notices(stdlib: Path) -> dict[str, object]:
                     f"{wheel}: vendored packages differ from installed pip")
             embedded = {
                 item: text_digest(f"{wheel}!{item}", archive.read(item))
-                for item in members if item.startswith(prefix) and not item.endswith("/")
+                for item in members if is_pip_attribution(item, prefix)
             }
             for item in sorted(installed.keys() | embedded.keys()):
                 require(installed.get(item) == embedded.get(item),
                         f"{wheel}!{item}: attribution differs from the installed pip copy")
-        copies.append({"wheel": text_record(str(wheel), wheel.read_bytes()), "notices": embedded})
+        copies.append({"wheel": {"path": str(wheel), "sha256": sha256(wheel.read_bytes())}, "notices": embedded})
     require(bool(copies), f"{stdlib}/ensurepip/_bundled: no bundled pip wheel")
     return {
         "version": dist.version,

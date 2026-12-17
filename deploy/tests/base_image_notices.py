@@ -1,7 +1,6 @@
 """Capture, resolve and verify notice inventories of the two supported final images."""
 
 import argparse
-import io
 import json
 import posixpath
 import re
@@ -248,6 +247,8 @@ def platform_inventory(out: Path, platform: str, revision: str, tree: str) -> di
         (stamp["platform"], stamp["revision"], stamp["tree"]) == (platform, revision, tree),
         f"{platform}: evidence has the wrong platform, revision or tree",
     )
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", stamp["image_id"]) is not None,
+            f"{platform}: evidence has no valid final image ID")
     runtime = runtime_evidence["runtime"]
     require(runtime.pop("platform") == platform and runtime.pop("uid") == 10001,
             f"{platform}: probe did not run on the expected platform as UID 10001")
@@ -308,18 +309,17 @@ def resolve_inventory(amd64: Path, arm64: Path, revision: str, tree: str, run: P
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    for mode in ("check", "capture"):
+    for mode in ("check", "capture", "resolve"):
         target = modes.add_parser(mode)
-        target.add_argument("--platform", choices=PLATFORMS, required=True)
-        target.add_argument("--image", required=True)
+        if mode == "resolve":
+            target.add_argument("--amd64", type=Path, required=True)
+            target.add_argument("--arm64", type=Path, required=True)
+        else:
+            target.add_argument("--platform", choices=PLATFORMS, required=True)
+            target.add_argument("--image", required=True)
         target.add_argument("--run", type=Path, required=True)
-    resolve = modes.add_parser("resolve")
-    resolve.add_argument("--amd64", type=Path, required=True)
-    resolve.add_argument("--arm64", type=Path, required=True)
-    resolve.add_argument("--run", type=Path, required=True)
-    for command in (target, modes.choices["check"], resolve):
-        command.add_argument("--revision", required=True)
-        command.add_argument("--tree", required=True)
+        target.add_argument("--revision", required=True)
+        target.add_argument("--tree", required=True)
     args = parser.parse_args()
     if args.mode == "resolve":
         resolve_inventory(args.amd64, args.arm64, args.revision, args.tree, args.run)
@@ -333,5 +333,5 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

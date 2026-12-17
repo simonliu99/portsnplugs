@@ -23,8 +23,9 @@ platform=$3
 revision=$4
 tree=$5
 out=$6
-read -r actual actual_revision image_id <<< "$(docker image inspect \
-    --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Id}}' "$image")"
+identity=$(timeout -k 5 20 docker image inspect \
+    --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Id}}' "$image")
+read -r actual actual_revision image_id <<< "$identity"
 if [[ $actual != "$platform" ]]; then
     printf 'Expected %s final image, got %s\n' "$platform" "$actual" >&2
     exit 1
@@ -78,6 +79,9 @@ assert hashlib.sha256((licenses / "LICENSE").read_bytes()).hexdigest() == (
     "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
 ), "image LICENSE differs from the FSF text"
 notice = (licenses / "THIRD-PARTY-NOTICES.txt").read_bytes()
+for source in ("/usr/share/doc/gzip/copyright", "/usr/local/lib/python3.13/LICENSE.txt"):
+    assert Path(source).read_bytes(), f"Stock notice was empty: {source}"
+    print(f"Readable stock notice {source}", flush=True)
 for source in (
     b"application Python and web-bundle dependencies",
     b"/usr/share/doc/<package>/copyright",
@@ -88,8 +92,6 @@ for source in (
     b"/app/licenses/base/cpython/",
 ):
     assert source in notice.splitlines()[0], f"Image notice scope is missing {source!r}"
-for source in ("/usr/share/doc/openssl/copyright", "/usr/local/lib/python3.13/LICENSE.txt"):
-    assert Path(source).read_bytes(), f"Stock notice was empty: {source}"
 browser = (dist / "assets/THIRD-PARTY-WEB-NOTICES.txt").read_bytes()
 assert b"--- node_modules/lucide-react/dist/" not in browser, "Browser notices include Lucide code files"
 assert b"/assets/THIRD-PARTY-WEB-NOTICES.txt" in (dist / "index.html").read_bytes()

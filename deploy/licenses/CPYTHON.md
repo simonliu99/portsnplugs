@@ -13,9 +13,9 @@ The supplemental files ship under `/app/licenses/base/cpython/`.
 
 | Incorporated code | Source and installed evidence | Shipped notice |
 | --- | --- | --- |
-| mimalloc | `Makefile.pre.in` includes `Objects/mimalloc/alloc.c` and the other mimalloc files for `Objects/obmalloc.o`. `libpython3.13.so.1.0` contains the mimalloc marker. | `CPython-Doc-license.rst`, mimalloc section |
+| mimalloc | `Makefile.pre.in` includes `Objects/mimalloc/alloc.c` and the other mimalloc files for `Objects/obmalloc.o`. `libpython3.13.so.1.0` contains the mimalloc marker. | `mimalloc-NOTICE.txt`, the opening header of `Objects/mimalloc/alloc.c`, and the mimalloc section of `CPython-Doc-license.rst` |
 | HACL* | `Modules/Setup.stdlib.in` compiles the MD5, SHA1 and SHA3 sources in `Modules/_hacl/` into the hash modules and links the SHA2 archive into `_sha2`. The installed `_sha3` contains the `Hacl_Hash_SHA3` marker. | `HACL-LICENSE.txt`, the opening MIT headers from the four `Hacl_Hash_*.c` files |
-| Expat | `Modules/Setup.stdlib.in` describes the internal Expat archive and the system Expat option. The configuration selects the internal build and the installed `pyexpat` contains the `XML_ParserCreate` marker. | `Expat-COPYING` and the Expat material in `CPython-Doc-license.rst` |
+| Expat | `Modules/Setup.stdlib.in` describes the internal Expat archive and the system Expat option. The configuration selects the internal build and the installed `pyexpat` contains the `XML_ParserCreate` marker. | `Expat-COPYING`, the source headers in `Expat-SOURCE-NOTICES.txt`, and the Expat material in `CPython-Doc-license.rst` |
 | mpdecimal | `Makefile.pre.in` builds the sources in `Modules/_decimal/libmpdec/` into the internal archive for `_decimal`. The installed `_decimal` contains the mpdecimal marker. | `mpdecimal-NOTICE.txt`, the opening header of `Modules/_decimal/libmpdec/mpdecimal.c`, and the libmpdec section of `CPython-Doc-license.rst` |
 | BLAKE2 | `Modules/Setup.stdlib.in` builds the BLAKE2b and BLAKE2s implementations into `_blake2`. The installed module contains the `blake2b` marker. | `BLAKE2-NOTICE.txt`, containing the credits and CC0 statements from the sources in `Modules/_blake2/`, with the CC0 text in `/usr/share/common-licenses/CC0-1.0` |
 
