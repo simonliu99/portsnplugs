@@ -25,7 +25,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image image-amd64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     portable-checks) steps=(checkout python-env python-deps web-deps "${portable_phases[@]}") ;;
     hub-lint|hub-types) steps=(checkout python-env python-deps "$focus") ;;
@@ -37,7 +37,8 @@ case "$focus" in
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
     runtime-policy) steps=(checkout runtime-policy) ;;
     image-metadata) steps=(checkout image) ;;
-    dependency-licenses) steps=(checkout image dependency-licenses-image dependency-licenses-amd64) ;;
+    dependency-licenses|dependency-license-evidence)
+        steps=(checkout image dependency-licenses-image image-amd64 dependency-licenses-amd64) ;;
     dependency-license-reports) steps=(checkout dependency-license-report-arm64 dependency-license-report-amd64) ;;
     dependency-license-policy) steps=(checkout python-env python-deps hub-tests) ;;
     image-inputs) steps=(checkout image image-inputs) ;;
@@ -101,6 +102,10 @@ done
 
 project="pn-$(basename "$run" | tr -cd 'a-z0-9' | cut -c1-25)-$$"
 image="portsnplugs:$project"
+amd64_image="portsnplugs:$project-amd64"
+amd64_started=
+license_mode=check
+if [[ $focus == dependency-license-evidence ]]; then license_mode=capture; fi
 container=
 completed=0
 # The deploy step's exact Compose project; any resource left in it fails the run.
@@ -148,6 +153,25 @@ cleanup() {
             rc=1
         fi
     fi
+    if [[ -n "$amd64_started" ]]; then
+        local amd64_tags
+        amd64_tags=$(timeout -k 5 30 docker image ls --quiet --filter "reference=$amd64_image") || rc=1
+        if [[ -n "$amd64_tags" ]]; then
+            timeout -k 5 30 docker image rm "$amd64_image" >/dev/null || rc=1
+        fi
+        amd64_tags=$(timeout -k 5 30 docker image ls --quiet --filter "reference=$amd64_image") || rc=1
+        if [[ -z "$amd64_tags" ]]; then
+            printf 'Removed staged image tag %s\n' "$amd64_image" | tee -a "$summary"
+        else
+            rc=1
+        fi
+    fi
+    for arch in arm64 amd64; do
+        if [[ -e "$run/base-image-$arch/image.tar" ]]; then
+            rm "$run/base-image-$arch/image.tar" || rc=1
+            rc=1
+        fi
+    done
     if (( completed != ${#steps[@]} )); then rc=1; fi
     printf 'steps: %s/%s completed\n' "$completed" "${#steps[@]}" | tee -a "$summary"
     printf 'result: %s\n' "$([[ "$rc" == 0 ]] && printf ok || printf failed)" | tee -a "$summary"
@@ -198,13 +222,20 @@ for phase in "${steps[@]}"; do
         runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
         image)
             revision=$(git rev-parse HEAD)
-            step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
+            tree=$(git rev-parse 'HEAD^{tree}')
+            step "$phase" 720 docker build --platform linux/arm64 --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
         image-metadata)
             check "$phase" 30 deploy/tests/image-labels.sh "$image" "$revision" ;;
         dependency-licenses-image)
-            check "$phase" 55 deploy/tests/dependency-licenses.sh image "$image" ;;
+            check "$phase" 310 deploy/tests/dependency-licenses.sh "$license_mode" "$image" \
+                linux/arm64 "$revision" "$tree" "$run/base-image-arm64" ;;
+        image-amd64)
+            amd64_started=1
+            step "$phase" 720 docker buildx build --platform linux/amd64 --load \
+                --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$amd64_image" . ;;
         dependency-licenses-amd64)
-            check "$phase" 720 deploy/tests/dependency-licenses.sh check-report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
+            check "$phase" 310 deploy/tests/dependency-licenses.sh "$license_mode" "$amd64_image" \
+                linux/amd64 "$revision" "$tree" "$run/base-image-amd64" ;;
         dependency-license-report-arm64)
             step "$phase" 720 deploy/tests/dependency-licenses.sh report linux/arm64 "$run/dependency-licenses/linux-arm64" ;;
         dependency-license-report-amd64)
@@ -257,7 +288,7 @@ for phase in "${steps[@]}"; do
                 bmc-generation)
                     tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
-                dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py) ;;
+                dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py hub/tests/test_base_image_notices.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
                 inventory-validation)
