@@ -29,7 +29,6 @@ SESSION_SECONDS = 8 * 60 * 60
 WINDOW_SECONDS = 60
 ACCOUNT_LIMIT = 5
 DEVICE_SECONDS = 90 * 24 * 60 * 60
-# The mapping is persisted in login_attempts. Changes require a policy transition.
 _LOGIN_SHARDS = 32
 _TOKEN = re.compile(r"[0-9a-f]{64}")
 _DEVICE = re.compile(r"([1-9][0-9]{0,11})\.([0-9a-f]{64})")
@@ -315,7 +314,6 @@ def login_credential(account: sqlite3.Row | None) -> str | None:
 
 
 def canonical_base64(field: str) -> bool:
-    # Argon2 uses unpadded standard Base64.
     try:
         decoded = b64decode(field + "=" * (-len(field) % 4), validate=True)
     except ValueError:
@@ -381,7 +379,6 @@ class Store:
             profile_ok = not _HASHER.check_needs_rehash(verifier)
         except InvalidHashError:
             profile_ok = False
-        # The profile check only infers the decoded lengths. Check both fields independently.
         salt_ok = canonical_base64(salt)
         tag_ok = canonical_base64(tag)
         if profile_ok and prefix == dummy_prefix and salt_ok and tag_ok:
@@ -424,7 +421,6 @@ class Store:
                 verifier is None or not matched or candidate is None or current is None
                 or current["id"] != candidate["id"]
                 or current["epoch"] != candidate["epoch"]
-                # The same credential retains its original profile classification.
                 or login_credential(current) != verifier
             ):
                 resolved_id = current["id"] if current is not None else candidate_id
