@@ -53,7 +53,8 @@ def authorize(
 def credential_volume(
     database: Path, verify_site: VerifySite, *, write: bool = False,
 ) -> Iterator[tuple[sqlite3.Connection, sqlite3.Row]]:
-    with data_volume_lock(database.parent), closing(connect(database, read_only=not write)) as conn:
+    # A writer-capable close lets SQLite remove idle WAL sidecars after an offline list.
+    with data_volume_lock(database.parent), closing(connect(database)) as conn:
         with transaction(conn, write=write):
             yield conn, verify_site(conn)
 
