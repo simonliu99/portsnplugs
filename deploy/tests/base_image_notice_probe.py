@@ -132,6 +132,27 @@ def gzip_alias(debian: DebianNotices) -> dict[str, str]:
     return {"path": GFDL_ALIAS, "target": target, "sha256": digest}
 
 
+def system_library_owners(paths: set[str]) -> dict[str, str]:
+    def merged_path(path: str) -> str:
+        return path.removeprefix("/usr") if path.startswith(("/usr/lib/", "/usr/lib64/")) else path
+
+    queries = sorted({"*/" + Path(path).name for path in paths})
+    require(bool(queries), "CPython shared-library readback has no Debian libraries")
+    output = subprocess.check_output(["dpkg-query", "--search", *queries], text=True, timeout=10)
+    owners = {}
+    for line in output.splitlines():
+        package, filename = line.split(": ", 1)
+        if filename.startswith("/"):
+            owners[merged_path(filename)] = package.split(":", 1)[0]
+    result = {}
+    for path in sorted(paths):
+        package = owners.get(merged_path(path))
+        if not package:
+            raise NoticeError(f"{path}: no Debian package owns the linked CPython library")
+        result[path] = package
+    return result
+
+
 def cpython_notices(stdlib: Path) -> dict[str, object]:
     require(sys.implementation.name == "cpython", "Expected a CPython runtime")
     supplemental = {
@@ -143,13 +164,19 @@ def cpython_notices(stdlib: Path) -> dict[str, object]:
     libdir = Path(sysconfig.get_config_var("LIBDIR"))
     library = libdir / sysconfig.get_config_var("INSTSONAME")
     binaries = [Path(sys.executable), library, *sorted((stdlib / "lib-dynload").glob("*.so"))]
-    linkage: dict[str, list[str]] = {}
-    for binary in binaries:
-        output = subprocess.check_output(["ldd", str(binary)], text=True, timeout=5)
-        require("=> not found" not in output, f"{binary}: missing shared library")
-        linkage[binary.name] = sorted({
-            line.split(" => ", 1)[0].strip() for line in output.splitlines() if " => " in line
-        })
+    linkage: dict[str, dict[str, str]] = {}
+    output = subprocess.check_output(["ldd", *map(str, binaries)], text=True, timeout=15)
+    binary_name = ""
+    for line in output.splitlines():
+        if line.startswith("/") and line.endswith(":"):
+            binary_name = Path(line[:-1]).name
+            linkage[binary_name] = {}
+        elif binary_name and " => " in line:
+            soname, path = line.strip().split(" => ", 1)
+            linkage[binary_name][soname] = path.split(" (", 1)[0]
+    require(linkage.keys() == {binary.name for binary in binaries}, "Incomplete CPython shared-library readback")
+    system_paths = {path for paths in linkage.values() for path in paths.values()
+                    if path.startswith(("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/"))}
     marker_names = {
         "_decimal": b"mpdecimal", "_sha3": b"Hacl_Hash_SHA3", "pyexpat": b"XML_ParserCreate",
         "_blake2": b"blake2b", "libpython3": b"mimalloc",
@@ -169,6 +196,7 @@ def cpython_notices(stdlib: Path) -> dict[str, object]:
         "config_args": sysconfig.get_config_var("CONFIG_ARGS"),
         "binaries": markers,
         "shared_libraries": linkage,
+        "shared_library_packages": system_library_owners(system_paths),
     }
 
 
