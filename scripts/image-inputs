@@ -76,9 +76,10 @@ def dockerfile_bases(text: str) -> dict[str, str]:
         options = [word for word in words[1:] if word.startswith("--")]
         rest = [word for word in words[1:] if not word.startswith("--")]
         stage = rest[2] if len(rest) == 3 and rest[1].upper() == "AS" else f"line {number}"
-        if options or len(rest) not in (1, 3):
+        expected_options = [[], ["--platform=$BUILDPLATFORM"]] if stage == "web" else [[]]
+        if options not in expected_options or (len(rest) != 1 and stage == f"line {number}"):
             raise InputError(f"{DOCKERFILE}:{number} stage {stage}: unsupported FROM form")
-        if rest[0] not in stages:
+        if rest[0] != "scratch" and rest[0] not in stages:
             if OFFICIAL.fullmatch(rest[0]) is None:
                 raise InputError(
                     f"{DOCKERFILE}:{number} stage {stage}: FROM {rest[0]} must name an official image tag "
@@ -373,7 +374,7 @@ def resolve(run: Run, args: argparse.Namespace) -> None:
         raise InputError(f"resolve failed in {run.failures} steps; see {run.summary}")
     dockerfile = read(DOCKERFILE)
     for stage, reference in dockerfile_bases(dockerfile).items():
-        dockerfile = dockerfile.replace(f"FROM {reference}", f"FROM {images[stage]}")
+        dockerfile = dockerfile.replace(f" {reference}", f" {images[stage]}")
     outputs = {
         DOCKERFILE: dockerfile,
         WORKFLOW: read(WORKFLOW).replace(buildkit_image(), images["buildkit"]),
