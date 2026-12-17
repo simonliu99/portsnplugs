@@ -745,6 +745,18 @@ def post_login(client: TestClient, username: str, password: str) -> httpx.Respon
     return response
 
 
+def test_spent_absent_group_preserves_other_absent_allowance(tmp_path: Path) -> None:
+    spent, other = "spent-absent-12", "other-absent-36"
+    assert (name_group(spent), name_group(other)) == (10, 11)
+    database = fresh_site(tmp_path)
+    provision(database, username="active-8")
+    with fixture_client(database, clock=TestClock()) as client:
+        assert wrong(client, spent, store.ACCOUNT_LIMIT + 1) == [401] * store.ACCOUNT_LIMIT + [429]
+        response = sign_in(client, other, "wrong-" + token_hex(10))
+        assert response.status_code == 401
+        assert envelope(response)[1] == NOT_SIGNED_IN
+
+
 def test_login_failure_response_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert {name: name_group(name) for name in PARITY_GROUPS} == PARITY_GROUPS
     database = fresh_site(tmp_path)
