@@ -568,7 +568,7 @@ def scanner_guards(f: Fixture, label: str) -> None:
                 ignore = probe / "empty-ignore"
                 ignore.mkdir()
                 report = f.directory / "source-probe.json"
-                args = [f.scanner, "dir", ".", "--config", work / "config-2.toml",
+                args: list[str | Path] = [f.scanner, "dir", ".", "--config", work / "config-2.toml",
                         "--gitleaks-ignore-path", ignore, "--report-format", "json",
                         "--report-path", report, "--redact=100", "--exit-code", "10", "--no-banner"]
                 call(args, probe, f.env, expected=10)
@@ -829,10 +829,10 @@ def rules(f: Fixture, label: str) -> None:
         if label == "S17c":
             f.gaps(("binary", f.rev("HEAD:a/x.p12"), commit))
         if label == "S17d":
-            first = f.rev("HEAD:a/x.p12")
+            first_oid = f.rev("HEAD:a/x.p12")
             f.write("a/x.p12", b"updated synthetic text")
             f.commit()
-            assert f.rev("HEAD:a/x.p12") < first, "fixture must reverse the path's object-ID order"
+            assert f.rev("HEAD:a/x.p12") < first_oid, "fixture must reverse the path's object-ID order"
         result = f.check(1)
         assert result["path_rule"] == ("2" if label == "S17b" else "1")
         assert result["gaps"] == ("1" if label == "S17c" else "0")

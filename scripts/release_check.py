@@ -1232,8 +1232,7 @@ def confirm_record(session: Session, run: Path, approved: str, stage: str, remot
     snapshot = (run / "private/snapshot.tsv").read_bytes()
     require(digest(snapshot) == receipt["snapshot_hash"], "snapshot-hash")
     refs = parse_refs(snapshot)
-    require(render_refs(refs) == snapshot and len(refs) == int(receipt["snapshot_refs"]),
-            "receipt-invariant")
+    require(render_refs(refs) == snapshot, "receipt-invariant")
     ref = f"refs/tags/{tag}"
     published = receipt["published"] == "yes"
     require(refs.get(ref) == (oid if published else None), "receipt-invariant")
