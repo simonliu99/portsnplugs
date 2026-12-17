@@ -186,6 +186,7 @@ check() {
 
 python="$run/venv/bin/python"
 export PLAYWRIGHT_BROWSERS_PATH="$run/browsers" PORTSNPLUGS_BROWSER_STATIC="$run/static"
+unset PORTSNPLUGS_BROWSER_REVISION
 for phase in "${steps[@]}"; do
     case "$phase" in
         checkout)
@@ -217,8 +218,9 @@ for phase in "${steps[@]}"; do
             check "$phase" 1500 python3.13 scripts/image-inputs check --run "$run/image-inputs-check" ;;
         assets)
             container=$(docker create "$image")
-            step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static" ;;
-        web-build) step "$phase" 120 npm --prefix web run build -- --outDir "$run/static" ;;
+            step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static"
+            export PORTSNPLUGS_BROWSER_REVISION="$revision" ;;
+        web-build) step "$phase" 120 env APP_VERSION= VCS_REF= SOURCE_URL= npm --prefix web run build -- --outDir "$run/static" ;;
         hub-lint|hub-types|web-lint|web-types|api-types|bash-statements) run_portable_phase "$phase" check "$run" ;;
         hub-tests)
             tests=()

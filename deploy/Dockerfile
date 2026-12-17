@@ -4,6 +4,9 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/index.html web/tsconfig.json web/vite.config.ts ./
 COPY web/src ./src
+ARG VCS_REF
+ARG APP_VERSION
+ARG SOURCE_URL
 RUN PORTSNPLUGS_PACKAGED=1 npm run build && mkdir /build/license-evidence && \
     mv dist/.vite/dependency-*.json /build/license-evidence/
 

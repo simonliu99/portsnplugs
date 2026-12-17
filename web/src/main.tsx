@@ -1,4 +1,5 @@
 import { AppShell } from '@/components/ui/app-shell';
+import { Button } from '@/components/ui/button';
 import { Activity, Boxes, ClipboardList, Network, Settings as SettingsIcon, Users, Zap } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
@@ -11,6 +12,8 @@ import { NodeDetail, Nodes } from './pages/Nodes';
 import { Power } from './pages/Power';
 import { Settings } from './pages/Settings';
 import { Sources } from './pages/Sources';
+
+declare const __BUILD_INFO__: { version: string; source: string; sourceLabel: string };
 
 const navigation = [
   { label: 'Networking', href: '/networking', icon: <Network /> },
@@ -52,4 +55,15 @@ function App() {
 }
 
 const root = document.getElementById('root');
-if (root) createRoot(root).render(<RequireSession title={page?.title}><App /></RequireSession>);
+if (root) createRoot(root).render(
+  <div className="flex min-h-dvh flex-col">
+    <Button asChild className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50">
+      <a href="#main-content">Skip to main content</a>
+    </Button>
+    <section aria-label="About" className="flex flex-wrap justify-end gap-x-3 gap-y-1 border-b px-4 py-2 text-sm text-muted-foreground">
+      <span>{__BUILD_INFO__.version}</span>
+      <a href={__BUILD_INFO__.source} className="text-foreground">{__BUILD_INFO__.sourceLabel}</a>
+    </section>
+    <RequireSession title={page?.title}><App /></RequireSession>
+  </div>,
+);

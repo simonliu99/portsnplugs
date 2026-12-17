@@ -5,10 +5,13 @@ const { readFileSync } = require("node:fs");
 const { request } = require("node:https");
 const { join } = require("node:path");
 const { promisify } = require("node:util");
+const { assertBuildInfo, localBuild } = require("./browser-build-info.cjs");
 const { shellAssets } = require("./browser-policy.cjs");
 const { login, withBrowser } = require("./browser-session.cjs");
 
-const [origin, artifact, username, dist, docker, ...compose] = process.argv.slice(2);
+const [origin, artifact, username, dist, revision, docker, ...compose] = process.argv.slice(2);
+const buildA = localBuild(revision);
+const buildB = { version: "Version v88.12.5", source: "https://source.example.test/portsnplugs/upgrade-b" };
 const password = process.env.PORTSNPLUGS_TEST_PASSWORD;
 delete process.env.PORTSNPLUGS_TEST_PASSWORD;
 const certificate = readFileSync(join(artifact, "certificate.pem"));
@@ -101,6 +104,7 @@ withBrowser(artifact, async (browser) => {
         const [scriptA] = a.scripts;
         await page.getByRole("heading", { name: "Networking", level: 1 }).waitFor();
         assert.equal(await page.getByText(marker, { exact: true }).count(), 0);
+        await assertBuildInfo(page, buildA, "Warm build A");
         for (const asset of [...a.scripts, ...a.styles]) assert.ok(loads.has(asset), `A loaded ${asset}`);
 
         const expectedB = shellAssets(readFileSync(join(dist, "index.html"), "utf8"));
@@ -137,6 +141,7 @@ withBrowser(artifact, async (browser) => {
         assert.ok(loads.has(scriptB), "Ordinary navigation should load the new hashed JS asset");
         assert.equal(validator, etagA, "Chromium should conditionally request the warm build A shell");
         console.log(`Warm navigation rendered ${marker} from ${scriptB}`);
+        await assertBuildInfo(page, buildB, "Replacement build B");
     } finally {
         await context.close();
     }
