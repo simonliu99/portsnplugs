@@ -309,5 +309,5 @@ Base-image notices and release source verification are tracked in [#67](https://
 
 | Platform | Rows | Image notice SHA-256 | Browser notice SHA-256 |
 | --- | --- | --- | --- |
-| linux/amd64 | 166 | `65fcf1b12d6d0537c9fc89beab3260bc3e7faadd27cd9aafb760109bb4c9e802` | `4f011b328ba0ca1ae52b73bfda40c28ad99b9f2d5a7d6a9d19671eb38a3e725f` |
-| linux/arm64 | 166 | `19796872b4e98125ce5a3b071d0abab5986b9044393e6fa7fb7d1c6e62eafd53` | `4f011b328ba0ca1ae52b73bfda40c28ad99b9f2d5a7d6a9d19671eb38a3e725f` |
+| linux/amd64 | 166 | `960e6557a14967c026493e630817585bf5ef0fbc27d256e82a20e9dace8446f4` | `80ad4c81d08772a6dd52365a39c6c5003b6ed061059a4df353820ab44ba3ed0a` |
+| linux/arm64 | 166 | `95a1dd0841cd11c1fd4e9551e901424118a9f26ba4ef6cf1f2f979983c7480a6` | `80ad4c81d08772a6dd52365a39c6c5003b6ed061059a4df353820ab44ba3ed0a` |

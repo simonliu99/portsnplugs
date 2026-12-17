@@ -82,6 +82,7 @@ for source in (
 for source in ("/usr/share/doc/openssl/copyright", "/usr/local/lib/python3.13/LICENSE.txt"):
     assert Path(source).read_bytes(), f"Stock notice was empty: {source}"
 browser = (dist / "assets/THIRD-PARTY-WEB-NOTICES.txt").read_bytes()
+assert b"--- node_modules/lucide-react/dist/" not in browser, "Browser notices include Lucide code files"
 assert b"/assets/THIRD-PARTY-WEB-NOTICES.txt" in (dist / "index.html").read_bytes()
 for name in (b"CopyrightNotice.txt", b"LICENSE.txt"):
     assert b"--- node_modules/tslib/" + name + b" ---" in browser, f"Missing tslib notice {name!r}"

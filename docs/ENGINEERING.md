@@ -26,6 +26,7 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 
 - Check source dependencies, web lint and types, and the generated API with `source-check`, `web-checks`, and `api-contract`.
 - Use `portable-checks` to run all the portable source phases through the sequence, with the checkout check and locked installs.
+- Run the hub workspace's lint or type checks with `hub-lint` or `hub-types`.
 - Use `bash-statements` to check Bash source with the pinned parser and its fixture controls. The check discovers regular Git files with an absolute Bash shebang, `/usr/bin/env bash`, or `/usr/bin/env -S bash`, including nonignored untracked files in a working-tree run. Handle each `[[ ]]` or `(( ))` status explicitly in a condition, an AND or OR list that consumes it, or as the direct final statement of a function. The check excludes POSIX shell files, symlinks, gitlinks, comments, heredoc bodies, quoted scripts and runtime-generated code. POSIX `test` and `[ ]`, arithmetic expansions, and arithmetic `for` headers are outside its rule. It requires curl and HTTPS access to GitHub release assets.
 - Claim the Docker resource for `container-setup-firefox`, which installs the locked Firefox build and verifies first-account setup, sign-in, and session restoration after reloading the packaged HTTPS site.
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.

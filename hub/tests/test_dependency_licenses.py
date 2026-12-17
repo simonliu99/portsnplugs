@@ -4,9 +4,29 @@ from typing import Any
 import pytest
 
 from scripts.check_dependency_advisories import CheckError
-from scripts.dependency_licenses import Notice, make_entry, wheel_entries
+from scripts.dependency_licenses import Notice, is_notice, make_entry, wheel_entries
 
 PLATFORM = "linux/amd64"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("copyright.js", False),
+        ("copyright.js.map", False),
+        ("license.py", False),
+        ("notice.d.ts", False),
+        ("CopyrightNotice.txt", True),
+        ("LICENSE", True),
+        ("LICENSE-MIT", True),
+        ("LICENSE.md", True),
+        ("COPYING", True),
+        ("AUTHORS", True),
+        ("License", True),
+    ],
+)
+def test_notice_file_names(name: str, expected: bool) -> None:
+    assert is_notice(name) is expected
 
 
 def test_cryptography_choice_preserves_upstream() -> None:
