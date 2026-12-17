@@ -27,6 +27,8 @@ from hub.db import connect
 from hub.demo import FixtureVolume
 from hub.live import LiveVolume, load_site
 from hub.models import utc_now
+from hub.readers import store as reader_store
+from hub.readers.device import Found, Target
 from hub.readers.fixture import settings_for
 from hub.readers.refresh import Clock
 from hub.readers.sentry import st4OutletID, st4OutletState, st4UnitProductSN
@@ -112,6 +114,15 @@ def test_machine_authority(
 
     caplog.set_level(logging.INFO, logger=machine.MACHINE_LOGGER)
     simulator = readers.nut()
+    read_nut = reader_store.READERS["nut"]
+    reader_calls = 0
+
+    async def observe_reader(target: Target, identity: str | None) -> Found:
+        nonlocal reader_calls
+        reader_calls += 1
+        return await read_nut(target, identity)
+
+    monkeypatch.setitem(reader_store.READERS, "nut", observe_reader)
     with live_client(readers) as client:
         security = readers.signed_in(client)
         source = create(client, security, simulator)
@@ -122,9 +133,11 @@ def test_machine_authority(
         )
         assert node.status_code == 201
         client.cookies.clear()
+        calls_before_poll = reader_calls
         before_poll = simulator.peer_count()
         poll(readers)
         after_poll = simulator.peer_count()
+        assert reader_calls == calls_before_poll + 1, "The control poll did not invoke the NUT reader"
         assert after_poll == before_poll + 1, "The control poll did not reach the NUT reader"
         assert simulator.finished(after_poll)[-1] == [f"LIST VAR {simulator.ups}", "LOGOUT"]
         monkeypatch.setattr(machine, "authorize", lookup)
@@ -149,12 +162,12 @@ def test_machine_authority(
                 response = client.get(path, headers=headers)
                 assert response.status_code == 401, "Invalid bearer accepted"
                 assert response.headers["WWW-Authenticate"] == "Bearer"
-            reader_calls = simulator.peer_count()
+            calls_before_request = reader_calls
             response = client.get(path, headers=bearer(unscoped))
-            assert simulator.peer_count() == reader_calls, "Unscoped machine GET invoked the NUT reader"
-            assert not snapshots, "An unscoped machine GET entered projection"
             assert response.status_code == 403, "Unscoped credential entered the machine API"
             assert response.json() == {"detail": "Machine access denied"}
+            assert reader_calls == calls_before_request, "Unscoped machine GET invoked the NUT reader"
+            assert not snapshots, "An unscoped machine GET entered projection"
             lookup_calls.clear()
             duplicate = client.get(path, headers=[*bearer(token).items(), *bearer(token).items()])
             assert duplicate.status_code == 400, "Duplicate Authorization did not fail at the header guard"
