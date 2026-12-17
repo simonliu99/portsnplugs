@@ -6,6 +6,7 @@ import io
 import json
 import os
 import platform
+import posixpath
 import re
 import shutil
 import signal
@@ -583,28 +584,28 @@ def path_class(path: str) -> str:
                 "none")
 
 
-
-def relative_lock_link(value: str) -> bool:
+def lock_link_location(value: str) -> str | None:
     for path in (value, unquote(value)):
         if (not path or path.startswith("/") or "\\" in path or "?" in path or "#" in path
                 or any(ord(char) < 32 or ord(char) == 127 for char in path)):
-            return False
+            return None
         try:
             parts = urlsplit(path)
         except ValueError:
-            return False
+            return None
         if (parts.path != path or parts.scheme or parts.netloc
                 or parts.username is not None or parts.password is not None):
-            return False
+            return None
         depth = len(PurePosixPath(NPM_LOCK).parent.parts)
         for component in path.split("/"):
             if component == "..":
                 depth -= 1
                 if depth < 0:
-                    return False
+                    return None
             elif component not in ("", "."):
                 depth += 1
-    return True
+    location = posixpath.normpath(value)
+    return "" if location == "." else location
 
 
 def registry_resolution(value: str) -> bool:
@@ -624,9 +625,11 @@ def lockfile_origins(data: bytes, approved_link: bool) -> tuple[int, int]:
         return 0, 1
     if not isinstance(parsed, dict) or not isinstance(parsed.get("packages"), dict):
         return 0, 1
-    package_entries = {id(entry) for entry in parsed["packages"].values()
+    packages = parsed["packages"]
+    package_entries = {id(entry) for entry in packages.values()
                        if isinstance(entry, dict)}
-    links: list[str] = []
+    qualified: set[str] = set()
+    approved = 0
     resolutions: list[str] = []
     invalid = 0
     pending = [parsed]
@@ -640,23 +643,29 @@ def lockfile_origins(data: bytes, approved_link: bool) -> tuple[int, int]:
         pending.extend(value.values())
         if id(value) in package_entries and value.get("link") is True:
             target = value.get("resolved")
-            if isinstance(target, str):
-                links.append(target)
-            else:
+            if not approved_link or not isinstance(target, str):
                 invalid += 1
+                continue
+            location = lock_link_location(target)
+            descriptor = packages.get(location) if location is not None else None
+            if not isinstance(descriptor, dict) or descriptor.get("link", False) is not False:
+                invalid += 1
+                continue
+            qualified.add(target)
+            approved += 1
         elif "resolved" in value:
             target = value["resolved"]
             if isinstance(target, str):
                 resolutions.append(target)
             else:
                 invalid += 1
-    qualified = {value for value in links if approved_link and relative_lock_link(value)}
-    invalid += sum(value not in qualified for value in links)
     invalid += sum(value not in qualified and not registry_resolution(value) for value in resolutions)
-    return sum(value in qualified for value in links), invalid
+    return approved, invalid
+
 
 def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, str]],
-                        coverage: dict[str, int], log: BinaryIO) -> tuple[list[dict[str, Export]], bool, int]:
+                        coverage: dict[str, int], log: BinaryIO
+                        ) -> tuple[list[dict[str, Export]], bool, dict[str, int]]:
     manifests: list[dict[str, Export]] = [{}, {}]
     for pass_number in (1, 2):
         (work / f"export{pass_number}").mkdir()
@@ -673,7 +682,7 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
 
     consumed = set()
     unresolved: set[tuple[str, str, str]] = set()
-    origin_findings = 0
+    origin_findings: dict[str, int] = {}
 
     def check_gap(reason: str, oid: str, commits: set[str]) -> None:
         for commit in commits:
@@ -697,15 +706,14 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
             if reason:
                 check_gap(reason, oid, {commit for commit, _ in locations} or {"-"})
                 if reason == "oversize":
-                    lock_commits = {commit for commit, path in locations if path == NPM_LOCK
-                                    and (reason, oid, commit) in gaps}
-                    if lock_commits:
-                        approved_links = all(("local-link", oid, commit) in gaps
-                                             for commit in lock_commits)
+                    if any(path == NPM_LOCK and (reason, oid, commit) in gaps
+                           for commit, path in locations):
+                        approved_links = all(path == NPM_LOCK and ("local-link", oid, commit) in gaps
+                                             for commit, path in locations)
                         count, invalid = lockfile_origins(content, approved_links)
                         coverage["local-links"] += count
-                        origin_findings += invalid
                         if invalid:
+                            origin_findings[oid] = invalid
                             log.write(f"unresolved-lockfile-origins {oid} count {invalid}\n".encode())
             else:
                 write(1, f"{directory}/{oid}", kind, oid, content)
@@ -816,7 +824,7 @@ def identity_spans(raw: bytes, kind: str) -> dict[int, tuple[int, int]]:
 
 
 def finding_rows(history: History, scans: list[tuple[dict[str, Export], list[Hit]]],
-                 exceptions: set[Coordinate], terms: list[bytes],
+                 exceptions: set[Coordinate], terms: list[bytes], origin_findings: dict[str, int],
                  counts: dict[str, int]) -> list[tuple[object, ...]]:
     name_indices = {name: index for index, name in enumerate(history.names, 1)}
     seen_names: set[tuple[str, str, str]] = set()
@@ -829,6 +837,11 @@ def finding_rows(history: History, scans: list[tuple[dict[str, Export], list[Hit
         if any(term.lower() in name.encode().lower() for term in terms):
             return f"[redacted {kind} {name_indices[kind, name]}]"
         return name
+
+    for oid, count in origin_findings.items():
+        for commit, path in history.introductions.blobs[oid]:
+            row = (0, "-", "lockfile-origin", oid, 0, 0, commit, display("path", path))
+            rows.extend([row] * count)
 
     for number, (manifest, hits) in enumerate(scans, 1):
         for hit in hits:
@@ -1240,8 +1253,7 @@ def collect(session: Session, checkout: Path, private: Path, receipt: Receipt,
     manifests, pending_gitlink, origin_findings = exports_for_history(
         session.work, history, gaps, receipt.coverage, session.log
     )
-    receipt.secrets["unexcepted"] = origin_findings
-    receipt.secrets["findings"] = origin_findings
+    receipt.secrets["unexcepted"] = receipt.secrets["findings"] = sum(origin_findings.values())
     receipt.coverage["exports"] = sum(map(len, manifests))
     if hooks.before_scan is not None:
         hooks.before_scan(session.work)
@@ -1251,7 +1263,7 @@ def collect(session: Session, checkout: Path, private: Path, receipt: Receipt,
                                 manifest)
         scans.append((manifest, hits))
         receipt.canaries += count
-    rows = finding_rows(history, scans, exceptions, terms, receipt.secrets)
+    rows = finding_rows(history, scans, exceptions, terms, origin_findings, receipt.secrets)
     write_rows(private / "findings.tsv", rows)
     if terms:
         check_terms(session, private, history, terms, dispositions, receipt.terms)

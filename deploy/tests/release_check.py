@@ -697,13 +697,17 @@ def content_bounds(f: Fixture, label: str) -> None:
         f.check(2, "oversize", tag=tag)
 
 
-@case("L1", "L2", "L3", "L4", "L5", "L6")
+@case("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8")
 def lockfile_link(f: Fixture, label: str) -> None:
     relative = "../package-source"
-    target = {"L2": rc.NPM_REGISTRY + "synthetic", "L3": "../" + relative}.get(label, relative)
+    target = {"L2": rc.NPM_REGISTRY + "synthetic", "L3": "../" + relative,
+              "L7": relative}.get(label, ".././package-source")
     record = {"resolved": target, "link": label != "L5"}
-    lockfile = {"lockfileVersion": 3, "packages": {"node_modules/synthetic": record},
-                "padding": "q" * 100_000}
+    packages = {"node_modules/synthetic": record}
+    if label != "L8":
+        location = target if label in ("L2", "L3") else relative
+        packages[location] = {"name": "synthetic", "version": "1.0.0"}
+    lockfile = {"lockfileVersion": 3, "packages": packages, "padding": "q" * 100_000}
     payload = json.dumps(lockfile).encode()
     assert len(rc.export_bytes(payload)) > 99_000
     f.write(rc.NPM_LOCK, payload)
@@ -714,18 +718,39 @@ def lockfile_link(f: Fixture, label: str) -> None:
         rows.append(("oversize", oid, introduction))
     if label != "L4":
         rows.append(("local-link", oid, introduction))
+    if label == "L7":
+        copied_path = "copied-lock.json"
+        f.write(copied_path, payload)
+        copy_commit = f.commit()
+        assert f.rev("HEAD:" + copied_path) == oid
+        rows.append(("oversize", oid, copy_commit))
+        f.owner(copied_path.encode(), ("path", 1, copied_path))
     f.gaps(*rows)
     if label == "L6":
         result = f.check(2, "oversize")
         assert result["gaps"] == "0" and result["unresolved_gaps"] == "1"
         return
     qualifies = label == "L1"
-    result = f.check(0 if qualifies else 1)
+    result = f.check(0 if qualifies else 1, owner=label == "L7")
     assert_canaries(result)
-    assert result["gaps"] == "1" and result["unresolved_gaps"] == "0"
+    assert result["gaps"] == ("2" if label == "L7" else "1") and result["unresolved_gaps"] == "0"
     assert result["local_links"] == ("1" if qualifies else "0")
-    assert result["unexcepted"] == ("0" if qualifies else "1")
+    assert result["findings"] == result["unexcepted"] == ("0" if qualifies else "1")
+    findings = f.findings()
+    expected = [] if qualifies else [
+        ["0", "-", "lockfile-origin", oid, "0", "0", introduction, rc.NPM_LOCK]
+    ]
+    if label == "L7":
+        assert result["locations"] == result["dispositioned"] == "1"
+        assert copied_path not in f.output
+        redacted = ["0", "-", "lockfile-origin", oid, "0", "0", copy_commit]
+        [copy_row] = [row for row in findings if row[:7] == redacted]
+        assert re.fullmatch(r"\[redacted path [1-9][0-9]*\]", copy_row[7])
+        expected.append(copy_row)
+    assert sorted(findings) == sorted(expected), f"lockfile locations {findings}, expected {expected}"
     assert target not in f.output
+    assert target not in (f.last_run / "private/findings.tsv").read_text()
+    assert target not in (f.last_run / "private/error.log").read_text()
 
 
 @case("S8", "S10", "S21", "S22")
@@ -1275,9 +1300,8 @@ def render_push(f: Fixture, *, production_dest: bool = False) -> str:
     return script
 
 
-def execute_push(f: Fixture, script: str, env: dict[str, str], expected: int,
-                 shell: str = "sh") -> bytes:
-    result = call([shell, "-c", script], f.repo, env, expected=expected)
+def execute_push(f: Fixture, script: str, env: dict[str, str], expected: int) -> bytes:
+    result = call(["zsh", "-c", script], f.repo, env, expected=expected)
     remotes = read_confirm_remotes(f)
     assert remotes and set(remotes) == {f.remote.as_uri()}
     return result.stdout + result.stderr
@@ -1387,7 +1411,7 @@ def documented_push(f: Fixture, label: str) -> None:
         interrupted_paths = recorder_pushes(f)
         assert len(interrupted_paths) == 1 and not interrupted_paths[0].exists()
         configure_recorder(f)
-        execute_push(f, script, env, 0, shell="zsh")
+        execute_push(f, script, env, 0)
         paths = recorder_pushes(f)
         assert len(paths) == 2 and paths[0] != paths[1] and not paths[1].exists()
         assert remote_refs(f) == prior | {TAG_REF: oid}
@@ -1395,8 +1419,7 @@ def documented_push(f: Fixture, label: str) -> None:
     expected = 2 if label in ("P4", "P4b", "P7", "P8", "P10") else (
         1 if label in ("P5", "P9a") else 0
     )
-    shell = "zsh" if label in ("P4", "P4b", "P5") else "sh"
-    output = execute_push(f, script, env, expected, shell=shell)
+    output = execute_push(f, script, env, expected)
     attempts = recorder_pushes(f)
     if label == "P6":
         assert b"push-reached" in output and not attempts and not invoked.exists()
