@@ -585,7 +585,9 @@ def path_class(path: str) -> str:
 
 
 def lock_link_location(value: str) -> str | None:
-    for path in (value, unquote(value)):
+    decoded = unquote(value)
+    location = posixpath.normpath(value)
+    for path in (value, decoded, location, posixpath.normpath(decoded)):
         if (not path or path.startswith("/") or "\\" in path or "?" in path or "#" in path
                 or any(ord(char) < 32 or ord(char) == 127 for char in path)):
             return None
@@ -604,7 +606,6 @@ def lock_link_location(value: str) -> str | None:
                     return None
             elif component not in ("", "."):
                 depth += 1
-    location = posixpath.normpath(value)
     return "" if location == "." else location
 
 
