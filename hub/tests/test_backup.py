@@ -1,4 +1,5 @@
 import fcntl
+import json
 import os
 import re
 import sqlite3
@@ -24,6 +25,7 @@ from hub.auth.http import SESSION_COOKIE
 from hub.auth.store import reenable_login, review_recovery
 from hub.db import (
     MIGRATIONS,
+    SIDECARS,
     connect,
     data_volume_lock,
     migrate,
@@ -50,6 +52,7 @@ from hub.tests.support import (
     seeded,
     shard_name,
 )
+from hub.tests.test_machine_access import PREFIX, bearer, client_for, run_credential
 
 PROFILE = "demo:dual"
 OPERATOR = "fixture-operator"
@@ -334,6 +337,44 @@ def test_restore_plain_snapshot(
         login(client, editor)
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_restore_revokes_machine_credentials(
+    tmp_path: Path, replace: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = seeded(directory(tmp_path, "original"))
+    provision(original, "editor")
+    backup_dir = directory(tmp_path, "backup")
+    credential = run_credential(original, tmp_path, "issue", "client", "--operator", "operator")
+    path = PREFIX + "/nodes"
+    with client_for(original) as client:
+        assert client.get(path, headers=bearer(credential)).status_code == 200
+    artifact = recovery.backup(original, backup_dir, "demo-dual", "demo:dual")
+    public_id = credential.partition(".")[0]
+    result = cli(original, "machine-credentials", "revoke", public_id, "--operator", "operator")
+    assert result.returncode == 0
+    with client_for(original) as client:
+        assert client.get(path, headers=bearer(credential)).status_code == 401
+    target = original if replace else directory(tmp_path, "restored") / "inventory.db"
+    if replace:
+        assert recovery.restore_target(target, "demo-dual", "demo:dual", replace=True)
+        listed = cli(target, "machine-credentials", "list")
+        assert listed.returncode == 0
+        assert [entry["id"] for entry in json.loads(listed.stdout)] == [public_id]
+        assert not [suffix for suffix in SIDECARS if Path(f"{target}{suffix}").exists()], (
+            "Offline machine credential list left SQLite sidecars"
+        )
+    monkeypatch.setattr(sys, "argv", cli_argv(
+        target, "restore", "--artifact", str(artifact), "--operator", "operator",
+        *(("--replace",) if replace else ()),
+    )[2:])
+    cli_module.main()
+    with client_for(target) as client:
+        assert client.get(path, headers=bearer(credential)).status_code == 401, "Restore revived the old token"
+    reissued = run_credential(target, tmp_path, "issue", "client", "--operator", "operator")
+    with client_for(target) as client:
+        assert client.get(path, headers=bearer(reissued)).status_code == 200
+
+
 def test_restore_requires_replace_for_existing_volume(
     source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -607,7 +648,7 @@ def test_v7_login_attempts_migrate_on_open_and_restore(
         results[mode] = observed
 
     # The spent legacy account count no longer limits sign-in: both wrong passwords are checked.
-    common = {"attempt_rows": surviving, "schema_version": 8, "legacy_spent_account_refusals": ([401, 401], 0)}
+    common = {"attempt_rows": surviving, "schema_version": 9, "legacy_spent_account_refusals": ([401, 401], 0)}
     restored = common | {
         "staged_generation_is_hex32": True, "published_generation_is_marker": True,
         "marker_differs_from_staged": True, "artifact_bytes_unchanged": True,

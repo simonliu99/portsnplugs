@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from hub.audit import write as audit
+from hub.auth.machine import machine_path
 from hub.auth.store import DEVICE_SECONDS, SESSION_SECONDS, Session, Store
 from hub.db import connect, transaction
 from hub.demo import FixtureUnavailable
@@ -25,7 +26,7 @@ DEVICE_COOKIE = "__Host-pp-device"
 CSRF_HEADER = "x-csrf-token"
 BOOTSTRAP_SECONDS = 300
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-_AUTH_HEADERS = {"host", "origin", "cookie", CSRF_HEADER, "if-match"}
+_AUTH_HEADERS = {"host", "origin", "cookie", CSRF_HEADER, "if-match", "authorization"}
 _BOOTSTRAP_VALUE = re.compile(r"([0-9]{1,12})\.([0-9a-f]{64})\.([0-9a-f]{64})")
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
@@ -131,22 +132,25 @@ def _csrf_matches(request: Request, expected: str) -> bool:
 
 
 class AuthHTTP:
-    def __init__(self, store: Store, origin: Origin | None) -> None:
+    def __init__(self, store: Store, origin: Origin | None, *, machine_enabled: bool = False) -> None:
         self.store = store
         self.origin = origin
+        self.machine_enabled = machine_enabled
         self.bootstrap_key = token_bytes(32)
 
     async def guard(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        machine = machine_path(request.url.path)
+        error_headers = {"Cache-Control": "no-store"} if machine else None
         seen: set[str] = set()
         for raw_name, _ in request.headers.raw:
             name = raw_name.decode("latin1").lower()
             if name == "forwarded" or name.startswith("x-forwarded-") or name == "x-real-ip":
-                return JSONResponse({"detail": "Forwarding headers are refused"}, 400)
+                return JSONResponse({"detail": "Forwarding headers are refused"}, 400, headers=error_headers)
             if name in _AUTH_HEADERS:
                 if name in seen:
-                    return JSONResponse({"detail": "Duplicate security header"}, 400)
+                    return JSONResponse({"detail": "Duplicate security header"}, 400, headers=error_headers)
                 seen.add(name)
         host = request.headers.get("host")
         origin = self.origin
@@ -157,15 +161,17 @@ class AuthHTTP:
             except ValueError:
                 origin = None
         if origin is None or host != origin.authority:
-            return JSONResponse({"detail": "Invalid Host"}, 400)
+            return JSONResponse({"detail": "Invalid Host"}, 400, headers=error_headers)
+        if machine and self.machine_enabled and request.scope["scheme"] != "https":
+            return JSONResponse({"detail": "HTTPS required"}, 400, headers=error_headers)
         try:
             request.state.browser_cookies = _cookies(request)
         except ValueError:
-            return JSONResponse({"detail": "Invalid request cookies"}, 400)
+            return JSONResponse({"detail": "Invalid request cookies"}, 400, headers=error_headers)
         if request.method not in _SAFE_METHODS and request.headers.get("origin") != origin.url:
-            return JSONResponse({"detail": "Invalid Origin"}, 403)
+            return JSONResponse({"detail": "Invalid Origin"}, 403, headers=error_headers)
         response = await call_next(request)
-        if request.url.path.startswith(("/api/v1/", "/auth/")):
+        if machine or request.url.path.startswith(("/api/v1/", "/auth/")):
             response.headers["Cache-Control"] = "no-store"
         return response
 

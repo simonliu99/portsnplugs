@@ -4,7 +4,7 @@ from typing import Annotated, Literal, TypeAlias
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from hub.audit.write import CommissionCode, ReaderOutcome, SnapshotCode, host_actor
+from hub.audit.write import CommissionCode, MachineScope, ReaderOutcome, SnapshotCode, host_actor
 from hub.auth.http import AuthHTTP, ReadAccess
 from hub.inventory.write import ComponentKind
 from hub.models import ID, AssetKind, Label, LinkKind, Role, SiteDescription
@@ -15,6 +15,7 @@ Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 AuditAction = Literal[
     "seed", "export", "account.create", "account.enable", "account.disable", "account.role", "account.reset",
     "account.list", "account.password.change", "account.sessions.revoke",
+    "machine_credential.issue", "machine_credential.rotate", "machine_credential.revoke",
     "login.success", "login.failed", "login.reenable", "logout", "readers.enable", "restore",
     "readers.commission", "readers.import", "readers.drift",
     "reader_source.create", "reader_source.update", "reader_source.enable", "reader_source.disable",
@@ -32,7 +33,7 @@ class AuditActor(BaseModel):
 
 
 class AuditSubject(BaseModel):
-    kind: Literal["site", "account", "asset", "component", "link", "readers"]
+    kind: Literal["site", "account", "asset", "component", "link", "readers", "machine_credential"]
     id: str | None
 
 
@@ -150,12 +151,16 @@ class AuditLinkReplacement(AuditLinkEnd):
     replacement_id: ID
 
 
+class AuditMachineCredential(BaseModel):
+    scopes: list[MachineScope]
+
+
 AuditDetail: TypeAlias = (
     AuditInventoryImport | AuditSiteState | AuditSeed | AuditAccountState | AuditLogin | AuditReaders |
     AuditCommission | AuditSnapshot |
     AuditDrift | AuditReaderSource | AuditRestore |
     AuditAssetState | AuditAssetUpdate | AuditAssetRetirement | AuditComponentState |
-    AuditComponentRetirement | AuditLinkState | AuditLinkEnd | AuditLinkReplacement
+    AuditComponentRetirement | AuditLinkState | AuditLinkEnd | AuditLinkReplacement | AuditMachineCredential
 )
 
 # Parse each column with only the model for its action. Unknown JSON fields are discarded.
@@ -172,6 +177,9 @@ _DETAILS: dict[str, tuple[type[AuditDetail] | None, type[AuditDetail] | None]] =
     "account.list": (None, None),
     "account.password.change": (AuditAccountState, AuditAccountState),
     "account.sessions.revoke": (AuditAccountState, AuditAccountState),
+    "machine_credential.issue": (None, AuditMachineCredential),
+    "machine_credential.rotate": (None, AuditMachineCredential),
+    "machine_credential.revoke": (None, AuditMachineCredential),
     "login.success": (None, AuditLogin),
     "login.failed": (None, AuditLogin),
     "login.reenable": (AuditAccountState, AuditAccountState),
