@@ -163,7 +163,6 @@ def saved_layers(archive: tarfile.TarFile, diff_ids: list[str]) -> dict[str, Any
     verify_package_set(final, set(snapshots[-1][1]), "last dpkg layer")
 
     delta = layer_delta(snapshots, final)
-    # Read each older version at a snapshot where that exact version was installed.
     shadowed = []
     for row, index in sorted(delta.items()):
         notice = debian_notices([row], lambda path: layer_notice(views[index], path))
