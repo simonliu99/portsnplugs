@@ -302,9 +302,9 @@ def load_inventories(directory: Path) -> dict[str, dict[str, Any]]:
         document = load(path)
         require(document.get("schema") == SCHEMA, f"{path.name}: unsupported base-image inventory schema")
         entries = document.get("platforms")
-        if not isinstance(entries, dict):
+        if not isinstance(entries, dict) or entries.keys() != {platform}:
             raise NoticeError(f"{path.name}: expected exactly the {platform} inventory")
-        entries_for_platform = next(iter(entries.values()))
+        entries_for_platform = entries[platform]
         if not isinstance(entries_for_platform, dict):
             raise NoticeError(f"{path.name}: expected an inventory object for {platform}")
         inventories[platform] = entries_for_platform
