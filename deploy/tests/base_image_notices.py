@@ -126,7 +126,7 @@ def verify_package_set(actual: set[Package], expected: set[Package], label: str)
 
 def layer_delta(snapshots: list[tuple[int, list[Package]]], final: set[Package]) -> dict[Package, int]:
     delta: dict[Package, int] = {}
-    for index, packages in snapshots[-1:]:
+    for index, packages in snapshots:
         for package in packages:
             if package not in final:
                 delta[package] = index
