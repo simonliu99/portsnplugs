@@ -31,7 +31,7 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 - Claim the Docker resource for `container-setup-firefox`, which installs the locked Firefox build and verifies first-account setup, sign-in, and session restoration after reloading the packaged HTTPS site.
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.
 - Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its steps against a synthetic registry, attestation store and verifier, from staging by digest through attestation, verification and promotion. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision, source, and license labels. Every sequence selection that builds the image checks those labels.
-- Claim Docker resources for `dependency-licenses`, which checks the installed notices and project license as the staged arm64 image's serving user and compares a locally exported amd64 audit with the committed evidence. The full sequence runs both checks. Run the offline policy tests with `dependency-license-policy`.
+- Claim Docker resources for `dependency-licenses`, which builds the final arm64 and amd64 images, reads the installed notices as UID 10001, and compares both images and their ordered layers with the committed audit and base-image inventory. The full sequence runs both platform checks. Run the offline policy tests with `dependency-license-policy`.
 - Check the runtime policy probe with `runtime-policy`. It runs the probe's host mode against a synthetic container and requires a named failure, and no success line, for a missing, ambiguous or malformed serving-process result and for each invalid `/tmp` size, mode or mount flag.
 - Claim the Docker resource for `image-inputs`, which checks the pinned base digests, the frozen Debian sources and package pins, and the hashed runtime lock offline, compares the staged image's installed versions with the pins, builds the runtime stage for `linux/amd64` without cache, and requires build refusals for an unavailable base digest, a nonexistent Debian version, a mismatched wheel hash and a lock without hashes. Claim it for `image-promotion`, which runs the workflow's promotion step against a registry on an ephemeral loopback port and requires a digest mismatch without `--prefer-index=false`. Both need Docker Hub, `snapshot.debian.org` and PyPI.
 - Run `image-inputs-reproduce` as a focused job on a pushed head that changes image inputs. It runs `scripts/image-inputs check`, which re-derives the base platform manifests, the Debian transaction on both architectures and the hashed lock from the recorded digests and snapshot date, and fails on any difference. It stays out of the full sequence because it depends on those services' current content.
@@ -79,7 +79,7 @@ To update the committed API contract after changing a route, export OpenAPI from
 
 ## Dependency license audit
 
-The [application license audit](DEPENDENCY-LICENSES.md) records the installed Python lock and the production Vite contributors. It also covers embedded native components and their notices. The image checks its own platform's report against the committed audit during the build. The staged-image check verifies the project license, the installed notice bytes, and the browser bundle's web notice. The staged registry check verifies the OCI license label before attestation.
+The [application license audit](DEPENDENCY-LICENSES.md) records the installed Python lock, embedded native components and production Vite contributors and their notices. The image checks its own platform's report against the committed audit during the build. The final-image check verifies the project license, installed notice bytes, browser notice, and the [base-image inventory](../deploy/licenses/base-image.json) on both platforms. The staged registry check verifies the OCI license label before attestation.
 
 When a dependency or build input changes, review the license terms and notice files from the exact wheel or registry archive. Update the [license policy](../deploy/licenses/policy.json) and [native provenance record](../deploy/licenses/NATIVE.md) for affected versions and platforms. Pin any additional notice by its source and SHA-256 digest. The gate compares offline against the reviewed audit after the usual locked package installation.
 
@@ -90,3 +90,14 @@ scripts/dependency-licenses render-audit --amd64 "$RUN/dependency-licenses/linux
 ```
 
 Set `RUN` to the absolute path of the completed report export. Run `dependency-licenses` and the full sequence on the pushed revision containing the updated audit.
+
+When the base image or Debian pins change, review the [CPython provenance record](../deploy/licenses/CPYTHON.md) against the new release. Submit the focused `dependency-license-evidence` sequence case on a clean, pushed checkout with updated notices and application audit. It builds both final images and collects serving-UID notice evidence and ordered dpkg snapshots in `base-image-arm64` and `base-image-amd64` in the run directory. Keep the sequence summary and evidence files together. For each older package version that remains in a distributed layer, the evidence includes the earlier version's copyright and delegated texts from the layer view that installed it.
+
+Read `REVISION` and `TREE` from the evidence run's summary. Set `EVIDENCE` to that run directory and `PROPOSED` to a new absolute directory. Generate the proposed inventory from both sets of evidence.
+
+```sh
+python3.13 -m deploy.tests.base_image_notices resolve --revision "$REVISION" --tree "$TREE" \
+    --amd64 "$EVIDENCE/base-image-amd64" --arm64 "$EVIDENCE/base-image-arm64" --run "$PROPOSED"
+```
+
+Review the proposed `base-image.json` against the previous inventory and the exact release inputs. Copy the approved file to `deploy/licenses/base-image.json` and rerun `dependency-licenses` and the full sequence on the pushed revision.
