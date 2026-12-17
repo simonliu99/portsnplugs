@@ -1,0 +1,37 @@
+#!/bin/bash
+set -eu
+
+run=$1
+for name in python3.13 python3; do
+    if ! candidate=$(type -P "$name"); then
+        printf '%s: missing from PATH\n' "$name"
+        continue
+    fi
+    if [[ "$candidate" != /* ]]; then candidate="$PWD/$candidate"; fi
+    if ! version=$(perl -e 'alarm 4; exec @ARGV or die "exec: $!"' "$candidate" -I -S -c \
+        'import platform, sys; print(sys.implementation.name, platform.python_version())'); then
+        printf '%s: version probe failed\n' "$candidate"
+        continue
+    fi
+    if [[ ! "$version" =~ ^[a-zA-Z][a-zA-Z0-9_]*\ [0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
+        printf '%s: unusable version report %q\n' "$candidate" "$version"
+        continue
+    fi
+    if [[ "$version" != 'cpython 3.13.'* ]]; then
+        printf '%s: found %s\n' "$candidate" "$version"
+        continue
+    fi
+
+    mkdir "$run/host-bin"
+    cat > "$run/host-bin/python3" <<'SH'
+#!/bin/sh
+exec "${PORTSNPLUGS_SEQUENCE_PYTHON:?Missing selected sequence Python}" "$@"
+SH
+    chmod +x "$run/host-bin/python3"
+    ln -s python3 "$run/host-bin/python3.13"
+    printf '%s\0' "$candidate" > "$run/host-python.path"
+    printf 'Selected host Python %s (%s)\n' "$candidate" "$version"
+    exit 0
+done
+printf 'Install CPython 3.13 and expose python3.13 or python3 on the job PATH.\n' >&2
+exit 1
