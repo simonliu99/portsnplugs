@@ -213,6 +213,7 @@ def restore(
                     if conn.execute(rotate, (token_hex(16),)).rowcount != 1:
                         raise sqlite3.DatabaseError("Restore generation is missing")
                     conn.execute("DELETE FROM sessions")
+                    conn.execute("DELETE FROM machine_credentials")
                     previous = conn.execute("SELECT max(id) FROM audit_events").fetchone()[0]
                     audit.append(conn, audit.host_actor(operator), now, audit.RestoreEvent(site_id, digest, previous))
                 integrity(conn)
