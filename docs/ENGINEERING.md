@@ -231,6 +231,8 @@ Exceptions in `scripts/release-check-exceptions.tsv` bind a rule, object ID, lin
 
 The checker writes complete records to temporary files before replacing the destination. It starts each child in its own process session and defers interrupt handling until it registers the child. Cleanup signals the process group even if its leader has already exited.
 
+The two Git `cat-file` batches and `diff-tree --stdin` read from private temporary files in the transient work directory. The checker rewinds each request before launch and closes its copy of the file after launch while the child drains the request through stdin.
+
 The project configuration copies five path-scoped rules from Gitleaks 8.30.1. [Freemius](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L598), [Terraform](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2333), [Kubernetes](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2443), [NuGet](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2665), [PKCS #12](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2724)
 
 The commit and tag identity check accounts for Gitleaks anchoring columns at the preceding newline for wrapped lines. Each synthetic case uses its own repository and run directory. The ignore-file control uses the real second-pass report to verify the fingerprint with the export root in the path before testing suppression. The MIME, inline allowance, and output isolation controls also run the real scanner.

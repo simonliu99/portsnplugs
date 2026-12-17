@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -194,18 +194,24 @@ class Session:
     def run(self, args: Sequence[str | Path], *, cwd: Path | None = None,
             env: dict[str, str] | None = None, data: bytes | None = None,
             ) -> tuple[int, bytes]:
-        self.defer_interrupts = True
-        try:
-            child = subprocess.Popen(
-                args, cwd=cwd or self.work, env=self.env if env is None else env,
-                stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=self.log, start_new_session=True,
-            )
-            self.active = child
-        finally:
-            self.defer_interrupts = False
+        with (nullcontext() if data is None else tempfile.TemporaryFile(mode="w+b", dir=self.work)) as source:
+            stdin = subprocess.DEVNULL
+            if source is not None:
+                assert data is not None
+                source.write(data)
+                source.seek(0)
+                stdin = source.fileno()
+            self.defer_interrupts = True
+            try:
+                child = subprocess.Popen(
+                    args, cwd=cwd or self.work, env=self.env if env is None else env,
+                    stdin=stdin, stdout=subprocess.PIPE, stderr=self.log, start_new_session=True,
+                )
+                self.active = child
+            finally:
+                self.defer_interrupts = False
         self.raise_pending_interrupt()
-        out, _ = child.communicate(data)
+        out, _ = child.communicate()
         self.active = None
         self.log.write(out)
         return child.returncode, out
