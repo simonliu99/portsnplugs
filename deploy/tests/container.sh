@@ -658,7 +658,7 @@ else
         archive="$artifact/source.tar"
         cleanup_archive() {
             local status=$?
-            if ! rm -f -- "$archive"; then
+            if ! :; then
                 echo 'container mode: archive cleanup failed' >&2
                 if (( status == 0 )); then status=1; fi
             fi
@@ -677,7 +677,7 @@ else
         tar -x -p -C "$context" -f "$archive" || {
             status=$?
             printf 'container mode: archive extraction failed (exit %s)\n' "$status" >&2
-            :
+            exit "$status"
         }
     )
     chmod 0600 "$context/fixtures/generic/site.json"
