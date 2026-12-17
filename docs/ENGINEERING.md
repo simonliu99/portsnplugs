@@ -195,14 +195,14 @@ The receipt uses ten LF-terminated lines in order.
 | `candidate` | Tag name and object ID, or `none` for both, and whether the tag was already published |
 | `remote` | Fixed HTTPS origin, snapshot ref count and canonical listing SHA-256 |
 | `scanner` | Gitleaks version, archive SHA-256 and the four policy file SHA-256 values |
-| `coverage` | Commits, annotated tags, trees, blobs, introductions, merge introductions, typed names, snapshot refs, exports and cleared gaps |
+| `coverage` | Commits, annotated tags, trees, blobs, introductions, merge introductions, typed names, snapshot refs, exports, cleared gaps, approved local links and unresolved gaps |
 | `canaries` | Expected and observed counts |
 | `secrets` | Total findings, excepted, unexcepted, path-rule, name findings, unused exceptions and identity emails |
 | `terms` | Owner or none, term lines, locations, dispositioned and undispositioned |
 | `time` | Pacific timestamp with PST or PDT |
 | `result` | Clean and exit 0, finding and exit 1, or incomplete with a reason code and exit 2 |
 
-Counts are decimal with up to nine digits. Object IDs use 40 lowercase hex characters and digests use 64. The tag has three numeric components of one to four digits, prefixed with `v`. A clean receipt has zero unexcepted, path-rule, name and undispositioned term findings. Its canary counts both equal the export count and its ref counts match. A finding receipt has at least one of those findings. The secret finding total equals the sum of the excepted, unexcepted, path-rule and name counts. The term location total equals the sum of dispositioned and undispositioned counts.
+Counts are decimal with up to nine digits. Object IDs use 40 lowercase hex characters and digests use 64. The tag has three numeric components of one to four digits, prefixed with `v`. A clean receipt has zero unexcepted, path-rule, name and undispositioned term findings. Its canary counts both equal the export count and its ref counts match. It has zero unresolved gaps. A finding receipt has at least one of those findings. The secret finding total equals the sum of the excepted, unexcepted, path-rule and name counts. The term location total equals the sum of dispositioned and undispositioned counts.
 
 Release acceptance requires the approved receipt SHA-256 and a `confirm.txt` with exactly two lines from that run. Both confirmation lines contain the stage, receipt SHA-256, tag object ID, `result ok exit 0` and a Pacific timestamp. The postflight line also records `case fresh` or `case published-before-check` and `drift 0`. The preflight writes the verified tag name and object as `tag <version> object <id>` in `push-input.txt`.
 
@@ -216,7 +216,11 @@ Release acceptance requires the approved receipt SHA-256 and a `confirm.txt` wit
 | Terms | Owner literals match raw bytes of in-scope blobs, commits and tags, plus every typed name. Blob matches are expanded to each introduction. |
 | Push isolation | The documented block is replayed against synthetic repositories to check endpoint and scope refusal, exact object transfer, cleanup and retry. |
 
-A scanner gap needs a reviewed row in `scripts/release-check-gaps.tsv` for the exact kind, object ID, introducing commit ID or `-` for a commit or tag object, and issue. The kinds are `binary`, `lfs`, `gitlink`, and `oversize`. For an oversize package lockfile, review the dependency versions and every resolved origin against the npm registry and check for URL userinfo before recording the disposition. Record any relative link for coordinator review. The historical gitlink requires the exact disposition from issue #63. A gap clears only the scanner content refusal. The owner term pass still scans in-scope object bytes covered by a gap.
+A scanner gap needs a hand-reviewed row in `scripts/release-check-gaps.tsv` for the exact kind, object ID, introducing commit ID or `-` for a commit or tag object, and issue. The scanner gap kinds are `binary`, `lfs`, `gitlink`, and `oversize`. For an oversized npm lockfile, review the dependency versions, resolved origins and any URL userinfo before approving its `oversize` row.
+
+A `local-link` disposition is a second row for the same lockfile object and introduction. A qualifying value is a target of a `link: true` package entry in that lockfile. It must be a relative path without a scheme, host, userinfo, query, or fragment. Normalizing the path from the lockfile directory must stay within the repository root at every step. The receipt counts approved links separately. A resolved value outside the public npm registry and the exact local-link disposition is a finding. The local-link row provides no scanner size clearance.
+
+An unresolved historical gitlink requires the exact disposition from issue #63. The checker continues scanning the remaining in-scope inputs, records unresolved gap and finding counts, and still exits 2. A gap clears only the scanner content refusal. The owner term pass still scans in-scope object bytes covered by a gap.
 
 Exceptions in `scripts/release-check-exceptions.tsv` bind a rule, object ID, line and column to a reviewed class. Path, ref and path-rule findings cannot use that file. Author, committer and tagger email matches inside parsed identity addresses are counted separately. The check excludes image layers, the registry, hosted logs and artifacts, historical gitlink target contents and encoded owner literals. A Gitleaks MIME skip refuses the release with `canary-missing`. That refusal has no gap row form. A scanner pin change requires review of the default rule families, path rules, archive detection and all archive pins.
 

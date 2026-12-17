@@ -392,7 +392,7 @@ def raw_tree(f: Fixture, label: str) -> None:
             assert f.findings()[0][2] == "path-name"
 
 
-@case("W18", "W19", "W20", "W21a", "W21b", "W23")
+@case("W18", "W19", "W20", "W21a", "W21b", "W21c", "W23")
 def object_classification(f: Fixture, label: str) -> None:
     if label == "W19":
         raw = f.git("cat-file", "commit", "HEAD") + b"\n\xff\n"
@@ -403,9 +403,18 @@ def object_classification(f: Fixture, label: str) -> None:
         link = f.rev()
         tree = blob_entry(b"160000", b"nested", link)
         commit = f.tree_commit(tree)
-        f.gaps(("gitlink", link, commit if label == "W21a" else "a" * 40))
+        if label != "W21c":
+            f.gaps(("gitlink", link, commit if label == "W21a" else "a" * 40))
+        if label == "W21c":
+            f.write("ordinary.txt", PRIVATE_IP)
+            f.commit()
         result = f.check(0 if label == "W21a" else 2, "none" if label == "W21a" else "gitlink")
         assert result["gaps"] == ("1" if label == "W21a" else "0")
+        assert result["unresolved_gaps"] == ("0" if label == "W21a" else "1")
+        assert_canaries(result)
+        if label == "W21c":
+            assert result["unexcepted"] == "1", "pending gitlink concealed a scanner finding"
+            assert_found(f, "pp-private-ipv4")
     else:
         lfs = b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"1" * 64 + b"\nsize 15\n"
         data = {"W18": b"part\0part", "W20": lfs, "W23": TERM}[label]
@@ -693,6 +702,37 @@ def content_bounds(f: Fixture, label: str) -> None:
         assert f.check(0, tag=tag)["gaps"] == "1"
     else:
         f.check(2, "oversize", tag=tag)
+
+
+@case("L1", "L2", "L3", "L4", "L5", "L6")
+def lockfile_link(f: Fixture, label: str) -> None:
+    relative = "../package-source"
+    target = {"L2": rc.NPM_REGISTRY + "synthetic", "L3": "../" + relative}.get(label, relative)
+    record = {"resolved": target, "link": label != "L5"}
+    lockfile = {"lockfileVersion": 3, "packages": {"node_modules/synthetic": record},
+                "padding": "q" * 100_000}
+    payload = json.dumps(lockfile).encode()
+    assert len(rc.export_bytes(payload)) > 99_000
+    f.write(rc.NPM_LOCK, payload)
+    introduction = f.commit()
+    oid = f.rev("HEAD:" + rc.NPM_LOCK)
+    rows = []
+    if label != "L6":
+        rows.append(("oversize", oid, introduction))
+    if label != "L4":
+        rows.append(("local-link", oid, introduction))
+    f.gaps(*rows)
+    if label == "L6":
+        result = f.check(2, "oversize")
+        assert result["gaps"] == "0" and result["unresolved_gaps"] == "1"
+        return
+    qualifies = label == "L1"
+    result = f.check(0 if qualifies else 1)
+    assert_canaries(result)
+    assert result["gaps"] == "1" and result["unresolved_gaps"] == "0"
+    assert result["local_links"] == ("1" if qualifies else "0")
+    assert result["unexcepted"] == ("0" if qualifies else "1")
+    assert target not in f.output
 
 
 @case("S8", "S10", "S21", "S22")
