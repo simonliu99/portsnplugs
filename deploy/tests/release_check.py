@@ -15,7 +15,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from unittest.mock import patch
 
 from scripts import release_check as rc
@@ -694,7 +694,10 @@ def content_bounds(f: Fixture, label: str) -> None:
     elif label in ("S5b", "S5d2"):
         assert f.check(0, tag=tag)["gaps"] == "1"
     else:
-        f.check(2, "oversize", tag=tag)
+        receipt = f.check(2, "oversize", tag=tag)
+        if label == "S5f":
+            assert ("coverage commits 2 tags 0 trees 402 blobs 1 introductions 1 merge-introductions 0 "
+                    "names 403 refs 2 exports 0 gaps 0 local-links 0 unresolved-gaps 0\n") in f.output, receipt
 
 
 @case("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9")
@@ -1451,6 +1454,80 @@ def documented_push(f: Fixture, label: str) -> None:
             assert not remote_refs(f, other)
 
 
+@case("D3e")
+def git_input_transport(f: Fixture, label: str) -> None:
+    payload = bytes(range(256)) * 512 + b"\0partial last line"
+    output = b"o" * (128 * 1024)
+    source = """\
+import hashlib, os, stat, sys
+mode = os.fstat(0).st_mode
+sys.stdout.buffer.write(b"o" * (128 * 1024))
+sys.stdout.buffer.write(hashlib.sha256(sys.stdin.buffer.read()).hexdigest().encode() + b"\\n")
+print(f"regular={stat.S_ISREG(mode)} mode={stat.S_IMODE(mode):o}")
+print("synthetic child stderr", file=sys.stderr)
+"""
+    with (f.directory / "transport.log").open("w+b", buffering=0) as log:
+        with rc.sessions(f.work_root, log) as session:
+            status, stdout = session.run((sys.executable, "-c", source), data=payload)
+        expected = output + rc.digest(payload).encode() + b"\n"
+        assert status == 0 and stdout.startswith(expected), "child did not return full output through EOF"
+        assert stdout[len(expected):] == b"regular=True mode=600\n", (
+            "buffered Git stdin must be a private regular file"
+        )
+        log.seek(0)
+        assert log.read() == b"synthetic child stderr\n" + stdout
+    assert not any(f.work_root.iterdir())
+    f.check(0)
+    assert ("coverage commits 1 tags 0 trees 1 blobs 1 introductions 1 merge-introductions 0 "
+            "names 2 refs 1 exports 8 gaps 0 local-links 0 unresolved-gaps 0\n") in f.output
+
+
+@case("D3f", "D3g")
+def git_input_failure(f: Fixture, label: str) -> None:
+    f.prepare_remote()
+    run = f.new_run()
+    original = subprocess.Popen
+    temporary_file = rc.tempfile.TemporaryFile
+    opened: list[BinaryIO] = []
+    launched: list[subprocess.Popen[bytes]] = []
+
+    def open_input(*, mode: str, dir: Path) -> BinaryIO:
+        assert dir.parent == f.work_root
+        stream: BinaryIO = temporary_file(mode=mode, dir=dir)
+        opened.append(stream)
+        return stream
+
+    def start(args: Sequence[str | Path], **kwargs: Any) -> subprocess.Popen[bytes]:
+        if args[:3] != ("git", "cat-file", "--batch-check=%(objectname) %(objecttype)"):
+            return original(args, **kwargs)
+        if label == "D3g":
+            return original((f.directory / "missing-git",), **kwargs)
+        child: subprocess.Popen[bytes] = original((sys.executable, "-c", (
+            "import sys; assert sys.stdin.buffer.read(); "
+            "print('synthetic Git refusal', file=sys.stderr); raise SystemExit(7)"
+        )), **kwargs)
+        launched.append(child)
+        return child
+
+    out = io.StringIO()
+    with (patch.object(rc.tempfile, "TemporaryFile", side_effect=open_input),
+          patch.object(subprocess, "Popen", side_effect=start), redirect_stdout(out)):
+        status = rc.run_check(run, checkout=f.repo, remote=f.remote.as_uri(), production=False,
+                              scanner=f.scanner, work_root=f.work_root, policy=f.policy)
+    reason = "internal" if label == "D3g" else "missing-object"
+    receipt = rc.parse_receipt(f.receipt().read_bytes(), "receipt-format")
+    assert status == 2 and (receipt["result"], receipt["reason"]) == ("incomplete", reason), out.getvalue()
+    assert out.getvalue().splitlines()[-1] == f"incomplete: {reason}"
+    assert len(opened) == 1 and opened[0].closed, "failed Git input file remained open"
+    assert not any(f.work_root.iterdir())
+    log = (run / "private/error.log").read_bytes()
+    if label == "D3g":
+        assert b"FileNotFoundError" in log and b"missing-git" in log
+    else:
+        assert len(launched) == 1 and launched[0].returncode == 7
+        assert b"synthetic Git refusal\n" in log and "synthetic Git refusal" not in out.getvalue()
+
+
 def wait_then_signal(args: Sequence[str | Path], cwd: Path, env: dict[str, str], event: Path,
                      signum: int, *, group: bool = True) -> tuple[int, bytes, bytes]:
     import select
@@ -1477,7 +1554,7 @@ def wait_then_signal(args: Sequence[str | Path], cwd: Path, env: dict[str, str],
         os.close(read_fd)
 
 
-@case("D3b", "D3c")
+@case("D3b", "D3c", "D3h")
 def checker_interruption(f: Fixture, label: str) -> None:
     import signal
 
@@ -1486,40 +1563,71 @@ def checker_interruption(f: Fixture, label: str) -> None:
     os.mkfifo(event, 0o600)
     pid = f.directory / "scanner-group"
     scanner = f.directory / "waiting-scanner"
-    scanner.write_text(f"""#!{sys.executable}
+    header = f"""#!{sys.executable}
 import os
 from pathlib import Path
 import signal
 import sys
-if sys.argv[1:] == ["version"]:
-    print({rc.VERSION!r})
-    raise SystemExit(0)
+"""
+    waiting = f"""\
 Path({str(pid)!r}).write_text(str(os.getpgrp()))
 with open({str(event)!r}, 'w') as ready:
     print("ready", file=ready)
 signal.pause()
-""")
+"""
+    scanner.write_text(header + f"""\
+if sys.argv[1:] == ["version"]:
+    print({rc.VERSION!r})
+    raise SystemExit(0)
+""" + waiting)
     scanner.chmod(0o700)
     run = f.new_run()
-    source = (
-        "from pathlib import Path\nfrom scripts import release_check as rc\n"
-        f"raise SystemExit(rc.run_check(Path({str(run)!r}), checkout=Path({str(f.repo)!r}),"
-        f"remote={f.remote.as_uri()!r}, production=False, scanner=Path({str(scanner)!r}),"
-        f"work_root=Path({str(f.work_root)!r}), policy=Path({str(f.policy)!r})))"
-    )
     env = {**f.env, "PYTHONPATH": str(ROOT)}
+    prefix = "from pathlib import Path\nfrom scripts import release_check as rc\n"
+    check = (
+        f"rc.run_check(Path({str(run)!r}), checkout=Path({str(f.repo)!r}),"
+        f"remote={f.remote.as_uri()!r}, production=False, scanner=Path({str(scanner)!r}),"
+        f"work_root=Path({str(f.work_root)!r}), policy=Path({str(f.policy)!r}))"
+    )
+    source = prefix + f"raise SystemExit({check})"
+    if label == "D3h":
+        git = shutil.which("git", path=env["PATH"])
+        assert git is not None
+        wrapper = f.directory / "git"
+        wrapper.write_text(header + f"""\
+if sys.argv[1:3] != ["cat-file", "--batch-check=%(objectname) %(objecttype)"]:
+    os.execv({git!r}, [{git!r}, *sys.argv[1:]])
+assert sys.stdin.buffer.read(), "Git inventory input was empty"
+""" + waiting)
+        wrapper.chmod(0o700)
+        env["PATH"] = f"{f.directory}{os.pathsep}{env['PATH']}"
+        source = prefix + f"""\
+from unittest.mock import patch
+opened = []
+temporary_file = rc.tempfile.TemporaryFile
+def remember_input(**kwargs):
+    stream = temporary_file(**kwargs)
+    opened.append(stream)
+    return stream
+with patch.object(rc.tempfile, "TemporaryFile", side_effect=remember_input):
+    status = {check}
+assert len(opened) == 1 and opened[0].closed, "interrupted Git input file remained open"
+raise SystemExit(status)
+"""
     bound = ["perl", "-e", 'alarm shift; exec @ARGV or die "exec: $!"', "600"]
     args = [*bound, sys.executable, "-c", source] if label == "D3c" else [sys.executable, "-c", source]
     sig = signal.SIGALRM if label == "D3c" else signal.SIGTERM
     try:
-        result, out, _ = wait_then_signal(args, f.repo, env, event, sig, group=False)
-        assert result == 2 and out.endswith(b"incomplete: interrupted\n")
+        result, out, err = wait_then_signal(args, f.repo, env, event, sig, group=False)
+        assert result == 2 and out.endswith(b"incomplete: interrupted\n"), err.decode()
         assert not any(f.work_root.iterdir()), "interrupted work directory was retained"
         try:
             os.killpg(int(pid.read_text()), 0)
         except ProcessLookupError:
             pass
         else:
+            if label == "D3h":
+                raise AssertionError("interrupted Git group still exists")
             raise AssertionError("interrupted scanner group still exists")
     finally:
         if pid.exists():
