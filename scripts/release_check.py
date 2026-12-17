@@ -20,8 +20,9 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Never
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 PUBLIC_URL = "https://github.com/simonliu99/portsnplugs.git"
@@ -52,7 +53,10 @@ dispositions-format terms-changed unsafe-output interrupted internal receipt-dig
 receipt-invariant receipt-not-release remote snapshot-hash local-tag confirm-exists confirm-sequence
 snapshot-drift readback-tag readback-drift
 """.split())
-COVERAGE_FIELDS = "commits tags trees blobs introductions merge-introductions names refs exports gaps"
+COVERAGE_FIELDS = (
+    "commits tags trees blobs introductions merge-introductions names refs exports gaps "
+    "local-links unresolved-gaps"
+)
 SECRET_FIELDS = "findings excepted unexcepted path-rule name-findings unused-exceptions identity-emails"
 TERM_FIELDS = "lines locations dispositioned undispositioned"
 POLICY_FILES = ("release-check.toml", "release-check-project.toml",
@@ -61,7 +65,9 @@ POLICY_HASHES = ("rules-sha256", "project-rules-sha256", "exceptions-sha256", "g
 EXCEPTION_CLASSES = {"synthetic-test-value", "documentation-example",
                      "public-by-design", "owner-accepted-exposure"}
 DISPOSITION_CLASSES = {"public-by-design", "owner-accepted-exposure", "false-positive"}
-GAP_KINDS = {"binary", "lfs", "gitlink", "oversize"}
+GAP_KINDS = {"binary", "lfs", "gitlink", "oversize", "local-link"}
+NPM_LOCK = "web/package-lock.json"
+NPM_REGISTRY = "https://registry.npmjs.org/"
 MAX_EXPORT = 99_000
 PREFIX = b"release-check object\n"
 CANARY_PREFIX = b"release-check-canary-"
@@ -491,6 +497,7 @@ def read_gaps(data: bytes) -> set[tuple[str, str, str]]:
         kind, oid, commit, issue = row
         require(kind in GAP_KINDS and re.fullmatch(OID, oid)
                 and (commit == "-" or re.fullmatch(OID, commit))
+                and (kind != "local-link" or commit != "-")
                 and re.fullmatch(r"#[1-9][0-9]{0,8}", issue), reason)
         key = (kind, oid, commit)
         require(key not in gaps, reason)
@@ -583,8 +590,81 @@ def path_class(path: str) -> str:
                 "none")
 
 
+
+def relative_lock_link(value: str) -> bool:
+    for path in (value, unquote(value)):
+        if (not path or path.startswith("/") or "\\" in path or "?" in path or "#" in path
+                or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+            return False
+        try:
+            parts = urlsplit(path)
+        except ValueError:
+            return False
+        if (parts.path != path or parts.scheme or parts.netloc
+                or parts.username is not None or parts.password is not None):
+            return False
+        depth = len(PurePosixPath(NPM_LOCK).parent.parts)
+        for component in path.split("/"):
+            if component == "..":
+                depth -= 1
+                if depth < 0:
+                    return False
+            elif component not in ("", "."):
+                depth += 1
+    return True
+
+
+def registry_resolution(value: str) -> bool:
+    if not value.startswith(NPM_REGISTRY):
+        return False
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return False
+    return url.username is None and url.password is None
+
+
+def lockfile_origins(data: bytes, approved_link: bool) -> tuple[int, int]:
+    """Return qualifying local links and unresolved origins without retaining values."""
+    try:
+        parsed = json.loads(data)
+    except (ValueError, RecursionError):
+        return 0, 1
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("packages"), dict):
+        return 0, 1
+    package_entries = {id(entry) for entry in parsed["packages"].values()
+                       if isinstance(entry, dict)}
+    links: list[str] = []
+    resolutions: list[str] = []
+    invalid = 0
+    pending = [parsed]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(value)
+            continue
+        if not isinstance(value, dict):
+            continue
+        pending.extend(value.values())
+        if id(value) in package_entries and value.get("link") is True:
+            target = value.get("resolved")
+            if isinstance(target, str):
+                links.append(target)
+            else:
+                invalid += 1
+        elif "resolved" in value:
+            target = value["resolved"]
+            if isinstance(target, str):
+                resolutions.append(target)
+            else:
+                invalid += 1
+    qualified = {value for value in links if approved_link and relative_lock_link(value)}
+    invalid += sum(value not in qualified for value in links)
+    invalid += sum(value not in qualified and not registry_resolution(value) for value in resolutions)
+    return sum(value in qualified for value in links), invalid
+
 def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, str]],
-                        coverage: dict[str, int], log: BinaryIO) -> list[dict[str, Export]]:
+                        coverage: dict[str, int], log: BinaryIO) -> tuple[list[dict[str, Export]], bool, int]:
     manifests: list[dict[str, Export]] = [{}, {}]
     for pass_number in (1, 2):
         (work / f"export{pass_number}").mkdir()
@@ -601,6 +681,7 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
 
     consumed = set()
     unresolved: set[tuple[str, str, str]] = set()
+    origin_findings = 0
 
     def check_gap(reason: str, oid: str, commits: set[str]) -> None:
         for commit in commits:
@@ -623,6 +704,17 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
             locations = history.introductions.blobs[oid] if kind == "blob" else []
             if reason:
                 check_gap(reason, oid, {commit for commit, _ in locations} or {"-"})
+                if reason == "oversize":
+                    lock_commits = {commit for commit, path in locations if path == NPM_LOCK
+                                    and (reason, oid, commit) in gaps}
+                    if lock_commits:
+                        approved_links = all(("local-link", oid, commit) in gaps
+                                             for commit in lock_commits)
+                        count, invalid = lockfile_origins(content, approved_links)
+                        coverage["local-links"] += count
+                        origin_findings += invalid
+                        if invalid:
+                            log.write(f"unresolved-lockfile-origins {oid} count {invalid}\n".encode())
             else:
                 write(1, f"{directory}/{oid}", kind, oid, content)
 
@@ -641,14 +733,16 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
                     write(2, f"p/{oid}-{scope}/{filename}", kind, oid, content, scope)
 
     coverage["gaps"] = len(consumed)
+    coverage["unresolved-gaps"] = len(unresolved)
     for reason, oid, commit in sorted(unresolved):
         log.write(f"unresolved-gap {reason} {oid} {commit}\n".encode())
-    if unresolved:
-        raise Refusal(sorted(unresolved)[0][0])
+    unsupported = sorted({reason for reason, _, _ in unresolved if reason != "gitlink"})
+    if unsupported:
+        raise Refusal(unsupported[0])
     for index, (_, name) in enumerate(history.names, 1):
         for pass_number in (1, 2):
             write(pass_number, f"n/{index}", "name", str(index), name.encode())
-    return manifests
+    return manifests, bool(unresolved), origin_findings
 
 
 @dataclass(frozen=True)
@@ -992,7 +1086,8 @@ def check_invariants(receipt: dict[str, str], reason: str) -> None:
     if status == ("clean", "none", "0"):
         require(not has_findings and count("canary_expected") == count("canary_found")
                 and count("exports") == count("canary_expected")
-                and count("refs") == count("snapshot_refs"), reason)
+                and count("refs") == count("snapshot_refs")
+                and count("unresolved_gaps") == 0, reason)
     elif status == ("finding", "none", "1"):
         require(has_findings, reason)
     else:
@@ -1151,7 +1246,11 @@ def collect(session: Session, checkout: Path, private: Path, receipt: Receipt,
     executable, receipt.archive_hash = access_scanner(session, archive, scanner, receipt.production)
     for number, data in enumerate((rules, project), 1):
         (session.work / f"config-{number}.toml").write_bytes(data)
-    manifests = exports_for_history(session.work, history, gaps, receipt.coverage, session.log)
+    manifests, pending_gitlink, origin_findings = exports_for_history(
+        session.work, history, gaps, receipt.coverage, session.log
+    )
+    receipt.secrets["unexcepted"] = origin_findings
+    receipt.secrets["findings"] = origin_findings
     receipt.coverage["exports"] = sum(map(len, manifests))
     if hooks.before_scan is not None:
         hooks.before_scan(session.work)
@@ -1165,6 +1264,8 @@ def collect(session: Session, checkout: Path, private: Path, receipt: Receipt,
     write_rows(private / "findings.tsv", rows)
     if terms:
         check_terms(session, private, history, terms, dispositions, receipt.terms)
+    # An unreviewed gitlink still refuses after checking every scannable input.
+    require(not pending_gitlink, "gitlink")
     return int(any(receipt.secrets[key] for key in ("unexcepted", "path-rule", "name-findings"))
                or receipt.terms["undispositioned"] > 0)
 
