@@ -1,6 +1,7 @@
 import hmac
 import re
 import sqlite3
+from base64 import b64decode, b64encode
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from secrets import token_hex, token_urlsafe
 from threading import BoundedSemaphore
 from typing import Annotated, Literal
 
-from argon2 import PasswordHasher
+from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
 from pydantic import StringConstraints, TypeAdapter
 
@@ -28,9 +29,13 @@ SESSION_SECONDS = 8 * 60 * 60
 WINDOW_SECONDS = 60
 ACCOUNT_LIMIT = 5
 DEVICE_SECONDS = 90 * 24 * 60 * 60
+# The mapping is persisted in login_attempts. Changes require a policy transition.
+_LOGIN_SHARDS = 32
 _TOKEN = re.compile(r"[0-9a-f]{64}")
 _DEVICE = re.compile(r"([1-9][0-9]{0,11})\.([0-9a-f]{64})")
-_HASHER = PasswordHasher(parallelism=1)
+_HASHER = PasswordHasher(
+    type=Type.ID, memory_cost=65_536, time_cost=3, parallelism=1, salt_len=16, hash_len=32,
+)
 _ANONYMOUS = audit.Actor("unauthenticated", None, "Unauthenticated")
 
 
@@ -296,6 +301,28 @@ def reserve_password_check(conn: sqlite3.Connection, account_id: str, now: datet
     return reserve_attempt(conn, f"password-change:{account_id}", now) == "admitted"
 
 
+def ordinary_login_bucket(username: str) -> str:
+    digest = sha256(username.encode("utf-8")).digest()
+    index = int.from_bytes(digest, "big") % _LOGIN_SHARDS
+    return f"name:{index}"
+
+
+def login_credential(account: sqlite3.Row | None) -> str | None:
+    if account is None or account["enabled"] != 1 or account["recovery_pending"] != 0:
+        return None
+    credential = account["credential_hash"]
+    return credential if isinstance(credential, str) else None
+
+
+def canonical_base64(field: str) -> bool:
+    # Argon2 uses unpadded standard Base64.
+    try:
+        decoded = b64decode(field + "=" * (-len(field) % 4), validate=True)
+    except ValueError:
+        return False
+    return b64encode(decoded).decode("ascii").rstrip("=") == field
+
+
 def restore_generation(conn: sqlite3.Connection) -> str:
     row = conn.execute("SELECT generation FROM auth_restore_state WHERE singleton = 1").fetchone()
     if row is None:
@@ -313,14 +340,19 @@ def issue_device(credential_hash: str, generation: str, now: datetime) -> str:
     return f"{expires}.{device_mac(credential_hash, generation, expires)}"
 
 
-def device_matches(cookie: str | None, credential_hash: str, generation: str, now: datetime) -> bool:
+def device_claim(cookie: str | None, now: datetime) -> tuple[int, str] | None:
     match = _DEVICE.fullmatch(cookie) if cookie is not None else None
     if match is None:
-        return False
+        return None
     second, expires = int(now.timestamp()), int(match[1])
     if not second < expires <= second + DEVICE_SECONDS:
-        return False
-    return hmac.compare_digest(device_mac(credential_hash, generation, expires), match[2])
+        return None
+    return expires, match[2]
+
+
+def device_matches(claim: tuple[int, str], credential_hash: str, generation: str) -> bool:
+    expires, mac = claim
+    return hmac.compare_digest(device_mac(credential_hash, generation, expires), mac)
 
 
 class Store:
@@ -334,18 +366,44 @@ class Store:
     def prepare(self) -> None:
         self.dummy_hash = hash_password(token_hex(32))
 
+    def eligible_verifier(self, account: sqlite3.Row | None) -> str | None:
+        credential = login_credential(account)
+        dummy_prefix, dummy_salt, dummy_tag = self.dummy_hash.rsplit("$", 2)
+        parts: list[str] = []
+        if credential is not None and len(credential) == len(self.dummy_hash):
+            parts = credential.rsplit("$", 2)
+        if [len(part) for part in parts] != [len(dummy_prefix), len(dummy_salt), len(dummy_tag)]:
+            credential = None
+            parts = [dummy_prefix, dummy_salt, dummy_tag]
+        prefix, salt, tag = parts
+        verifier = credential if credential is not None else self.dummy_hash
+        try:
+            profile_ok = not _HASHER.check_needs_rehash(verifier)
+        except InvalidHashError:
+            profile_ok = False
+        # The profile check only infers the decoded lengths. Check both fields independently.
+        salt_ok = canonical_base64(salt)
+        tag_ok = canonical_base64(tag)
+        if profile_ok and prefix == dummy_prefix and salt_ok and tag_ok:
+            return credential
+        return None
+
     def login(
         self, username: str, password: str, previous_token: str | None, device: str | None,
     ) -> LoginResult:
         with closing(connect(self.database)) as conn, transaction(conn, write=True):
             self.verify_site(conn)
+            generation = restore_generation(conn)
             candidate = lookup_account(conn, username)
             candidate_id = candidate["id"] if candidate is not None else None
             now = self.clock()
-            bucket = candidate_id or "unknown"
-            if candidate is not None and candidate["enabled"] and device is not None:
-                generation = restore_generation(conn)
-                if device_matches(device, candidate["credential_hash"], generation, now):
+            bucket = ordinary_login_bucket(username)
+            claim = device_claim(device, now)
+            verifier = None
+            if claim is not None:
+                verifier = self.eligible_verifier(candidate)
+                valid_device = device_matches(claim, verifier or self.dummy_hash, generation)
+                if verifier is not None and valid_device:
                     bucket = f"known:{candidate_id}"
             outcome = reserve_attempt(conn, bucket, now)
             if outcome != "admitted":
@@ -353,19 +411,21 @@ class Store:
                     audit.append(conn, _ANONYMOUS, now, audit.LoginEvent(candidate_id, "throttled"))
                 return LoginResult(throttled=True)
 
-        active = candidate is not None and bool(candidate["enabled"])
-        verifier = candidate["credential_hash"] if active and candidate is not None else self.dummy_hash
+        if claim is None:
+            verifier = self.eligible_verifier(candidate)
         with self.hash_slots:
-            matched = password_matches(verifier, password)
+            matched = password_matches(verifier or self.dummy_hash, password)
 
         with closing(connect(self.database)) as conn, transaction(conn, write=True):
             self.verify_site(conn)
             current = lookup_account(conn, username)
             now = self.clock()
             if (
-                not active or not matched or candidate is None or current is None
-                or not current["enabled"] or current["id"] != candidate["id"]
+                verifier is None or not matched or candidate is None or current is None
+                or current["id"] != candidate["id"]
                 or current["epoch"] != candidate["epoch"]
+                # The same credential retains its original profile classification.
+                or login_credential(current) != verifier
             ):
                 resolved_id = current["id"] if current is not None else candidate_id
                 audit.append(conn, _ANONYMOUS, now, audit.LoginEvent(resolved_id, "rejected"))
@@ -382,7 +442,7 @@ class Store:
                 ),
             )
             audit.append(conn, session.actor, now, audit.LoginEvent(session.account_id, "success"))
-            device = issue_device(current["credential_hash"], restore_generation(conn), now)
+            device = issue_device(verifier, restore_generation(conn), now)
             return LoginResult(session, token, device=device)
 
     def resolve(self, conn: sqlite3.Connection, token: str | None) -> Session | None:

@@ -31,8 +31,15 @@ from hub.tests.sim.nut import NutSimulator
 from hub.tests.sim.redfish import Certificate, Peer
 from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
 from hub.tests.sim.snmp import Simulator, load_walk
-from hub.tests.support import CAPTURED, cli
+from hub.tests.support import CAPTURED, cli, shard_name
 from hub.tests.support import seeded as seeded_fixture
+
+# Sign-in groups 0, 1 and 2 keep the fixture accounts apart from the sign-in spec's absent names.
+FIXTURE_ACCOUNTS: dict[str, tuple[str, Literal["viewer", "editor"], int]] = {
+    "viewer": (shard_name("viewer", 0), "viewer", 0),
+    "editor": (shard_name("editor", 1), "editor", 1),
+    "otherEditor": (shard_name("other-editor", 2), "editor", 2),
+}
 
 
 class BrowserServer(uvicorn.Server):
@@ -184,11 +191,9 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                 other_leaf = Certificate.make(run_dir / "bmc-other-leaf")
         async with running(listener, origin) as claims:
             accounts = {}
-            roles: list[tuple[str, Literal["viewer", "editor"]]] = [("viewer", "viewer")]
-            if profile != "seeded":
-                roles.extend((("editor", "editor"), ("otherEditor", "editor")))
-            for identity, role in roles:
-                username = role + "-" + secrets.token_hex(6)
+            identities = ["viewer"] if profile == "seeded" else list(FIXTURE_ACCOUNTS)
+            for identity in identities:
+                username, role, _ = FIXTURE_ACCOUNTS[identity]
                 password = secrets.token_urlsafe(24)
                 create_account(database, username, role, password, "browser-fixture", clock())
                 accounts[identity] = {"username": username, "password": password}
