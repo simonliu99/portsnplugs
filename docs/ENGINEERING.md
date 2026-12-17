@@ -29,6 +29,7 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 - Run the hub workspace's lint or type checks with `hub-lint` or `hub-types`.
 - Use `bash-statements` to check Bash source with the pinned parser and its fixture controls. The check discovers regular Git files with an absolute Bash shebang, `/usr/bin/env bash`, or `/usr/bin/env -S bash`, including nonignored untracked files in a working-tree run. Handle each `[[ ]]` or `(( ))` status explicitly in a condition, an AND or OR list that consumes it, or as the direct final statement of a function. The check excludes POSIX shell files, symlinks, gitlinks, comments, heredoc bodies, quoted scripts and runtime-generated code. POSIX `test` and `[ ]`, arithmetic expansions, and arithmetic `for` headers are outside its rule. It requires curl and HTTPS access to GitHub release assets.
 - Claim the Docker resource for `container-setup-firefox`, which installs the locked Firefox build and verifies first-account setup, sign-in, and session restoration after reloading the packaged HTTPS site.
+- Run `release-check` with a cached, pinned Gitleaks archive. It checks synthetic Git histories, both scan passes, owner term dispositions, receipts, and the documented push block.
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.
 - Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its steps against a synthetic registry, attestation store and verifier, from staging by digest through attestation, verification and promotion. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision, source, and license labels. Every sequence selection that builds the image checks those labels.
 - Claim Docker resources for `dependency-licenses`, which checks the installed notices and project license as the staged arm64 image's serving user and compares a locally exported amd64 audit with the committed evidence. The full sequence runs both checks. Run the offline policy tests with `dependency-license-policy`.
@@ -89,3 +90,144 @@ scripts/dependency-licenses render-audit --amd64 "$RUN/dependency-licenses/linux
 ```
 
 Set `RUN` to the absolute path of the completed report export. Run `dependency-licenses` and the full sequence on the pushed revision containing the updated audit.
+
+## Release check
+
+Use Python 3.13 and the platform's Gitleaks 8.30.1 tarball from the [Gitleaks release](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1). Save the archive in scratch before running the check. Set `GITLEAKS_ARCHIVE` to its absolute path for the owner commands and pass `PORTSNPLUGS_GITLEAKS_ARCHIVE` with the same value in the local sequence job's environment. Both entry points verify the platform's pinned SHA-256 before extraction, then verify the executable reports 8.30.1. An omitted archive argument selects the same platform archive under the `portsnplugs` directory in `$XDG_CACHE_HOME` or `$HOME/.cache`.
+
+Pause agent pushes to the public repository and close the release pull request and any other open pull requests before taking the snapshot. GitHub can update pull request refs as branches move. Keep the pause through postflight. The coordinator approves the digest of a clean owner-mode receipt for the release pull request's merge commit. This procedure precedes the tag push, which starts the publishing workflow. Refs can change between preflight and the push. Postflight detects drift after publishing has started. A user with tag ruleset bypass can publish outside this procedure.
+
+### Prepare the owner term file
+
+```sh
+set -eu
+checks="$HOME/portsnplugs-checks/62"
+umask 077
+mkdir -p "$checks"
+[ -f "$checks/owner-terms.txt" ] || { echo "create $checks/owner-terms.txt, one private literal per line" >&2; exit 2; }
+chmod 600 "$checks/owner-terms.txt"
+```
+
+The term file and dispositions stay outside Git worktrees and have mode `0600`. Write one literal per line with at least three characters and no blank lines. The checker strips spaces, tabs, and carriage returns at line ends. It folds ASCII letter case for matching and hashes the stripped terms in order with LF separators. A change to the terms or their order requires another review. The check matches raw bytes, including content covered by an approved scanner gap.
+
+### Check the release candidate
+
+Run from the checkout at the candidate commit. Set `VERSION` to the release tag name.
+
+```sh
+set -eu
+umask 077
+version="${VERSION:?set VERSION, for example v0.1.0}"
+checks="$HOME/portsnplugs-checks/62"
+checkout=$(git rev-parse --show-toplevel)
+git -C "$checkout" rev-parse -q --verify "refs/tags/$version" >/dev/null || git -C "$checkout" tag -a "$version" -m "$version"
+run=$(mktemp -d "$checks/$version.XXXXXX")
+rc=0
+perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1200 python3.13 "$checkout/scripts/release_check.py" check --tag "$version" --terms "$checks/owner-terms.txt" --dispositions "$checks/owner-dispositions.tsv" --run "$run" --scanner-archive "${GITLEAKS_ARCHIVE:?set GITLEAKS_ARCHIVE to the cached archive}" || rc=$?
+echo "run $run"
+if [ -f "$run/receipt.txt" ]; then shasum -a 256 "$run/receipt.txt"; fi
+exit "$rc"
+```
+
+The check exits 0 for clean, 1 for findings, and 2 for an incomplete or refused run. Share the validated receipt and its digest with the coordinator. Keep the run path and the `private` directory local. That directory can contain paths, ref names, raw Git output and scanner diagnostics. The transient `release-check-` directory is removed after child processes are reaped. A hard kill can leave it behind.
+
+Review `terms-private.tsv` when dispositions are missing or the term digest changes. Start `owner-dispositions.tsv` with the exact line from `terms-header.txt`. Add tab-separated rows with the kind and one-based term line, followed by the fields below and a class of `public-by-design`, `owner-accepted-exposure`, or `false-positive`.
+
+| Kind | Fields after the term line | Scope |
+| --- | --- | --- |
+| `content` | Blob ID, path, introducing commit ID | The exact introduction |
+| `content-reuse` | Blob ID, path | All introductions of those bytes at that path |
+| `path` | Full path | The tree path |
+| `ref` | Full ref name | The ref, including a candidate tag |
+| `commit` | Commit ID | The commit object |
+| `tag` | Tag object ID | The annotated tag object |
+| `identity` | No additional fields | The term inside a parsed Git identity |
+
+A name has object line zero. Other locations report their LF-delimited line in the raw object. The private location file gives the term line, kind, object, line, introducing commit, path or ref, and disposition status. Keep this file private even when it contains names that include the matched literal.
+
+### Publish the approved tag
+
+Run on macOS after the coordinator approves the receipt digest. Set `RUN` to the owner-local check directory and `RECEIPT_SHA256` to the approved digest. Git authenticates to the fixed HTTPS origin with the credential already stored in the macOS keychain.
+
+```sh
+set -eu
+umask 077
+run="${RUN:?set RUN to the check run directory}"
+approved="${RECEIPT_SHA256:?set RECEIPT_SHA256 to the digest the coordinator approved}"
+checkout=$(git rev-parse --show-toplevel)
+dest=https://github.com/simonliu99/portsnplugs.git
+perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 python3.13 "$checkout/scripts/release_check.py" confirm --stage pre --run "$run" --receipt-sha256 "$approved"
+[ "$(grep -c '' "$run/push-input.txt")" = 1 ] || { echo "push input has the wrong form" >&2; exit 2; }
+handoff=$(cat "$run/push-input.txt")
+printf '%s\n' "$handoff" | grep -Eqx 'tag v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4} object [0-9a-f]{40}' || { echo "push input has the wrong form" >&2; exit 2; }
+version=${handoff#tag }; version=${version%% *}
+tag_object=${handoff##* }
+push_dir=$(mktemp -d)
+trap 'rm -rf "$push_dir"' EXIT
+trap 'rm -rf "$push_dir"; exit 2' HUP INT TERM
+mkdir "$push_dir/home"
+isolated() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 env -i HOME="$push_dir/home" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"; }
+isolated init -q --bare --template= "$push_dir/push.git"
+isolated -C "$push_dir/push.git" fetch -q --no-tags "$checkout" "refs/tags/${version}:refs/tags/${version}"
+[ "$(isolated -C "$push_dir/push.git" rev-parse "refs/tags/$version")" = "$tag_object" ] || { echo "local tag differs from the receipt" >&2; exit 2; }
+isolated -C "$push_dir/push.git" remote add public "$dest"
+config=$(isolated -C "$push_dir/push.git" config --list --show-scope) || { echo "push config has a non-local scope" >&2; exit 2; }
+scopes=$(printf '%s\n' "$config" | cut -f1 | sort -u)
+[ "$scopes" = local ] || { echo "push config has a non-local scope" >&2; exit 2; }
+endpoint=$(isolated -C "$push_dir/push.git" remote get-url --push public)
+[ "$endpoint" = "$dest" ] || { echo "push endpoint differs from the public repository" >&2; exit 2; }
+isolated -c credential.helper= -c credential.https://github.com.helper=osxkeychain -c http.followRedirects=false -C "$push_dir/push.git" push --no-follow-tags public "${tag_object}:refs/tags/${version}"
+perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 python3.13 "$checkout/scripts/release_check.py" confirm --stage post --run "$run" --receipt-sha256 "$approved"
+cat "$run/confirm.txt"
+```
+
+The temporary bare repository uses an empty Git configuration environment, disables HTTP redirects, and checks the effective HTTPS push URL before transfer. It fetches only the candidate tag from the local checkout, verifies the approved object ID, and supplies exactly that ID in the push refspec. The push uses Git's default TLS verification and refuses to replace a conflicting remote tag. An SSH workflow would require a separate review of the pinned GitHub host keys, strict host-key checking, fixed host, disabled proxies and ambient client configuration, and an explicit identity.
+
+Retry a failed or interrupted push by rerunning the whole publish block. Preflight accepts its own existing line for the receipt and the same tag already at the destination. If postflight reports `readback-drift`, run a new check from the tagged commit. After the coordinator approves the new receipt, run both confirmation stages without pushing. A stale unpublished local tag can be recreated at current master after `tag-peel` or `head-not-master`. Stop for coordinator review if the same name is already published at another object or an endpoint guard refuses. If a snapshot drifts before publishing, take a new snapshot and obtain a new approval.
+
+### Records and coverage
+
+The receipt uses ten LF-terminated lines in order.
+
+| Line | Fields |
+| --- | --- |
+| `revision` | Commit and tree IDs, production or test mode |
+| `candidate` | Tag name and object ID, or `none` for both, and whether the tag was already published |
+| `remote` | Fixed HTTPS origin, snapshot ref count and canonical listing SHA-256 |
+| `scanner` | Gitleaks version, archive SHA-256 and the four policy file SHA-256 values |
+| `coverage` | Commits, annotated tags, trees, blobs, introductions, merge introductions, typed names, snapshot refs, exports and cleared gaps |
+| `canaries` | Expected and observed counts |
+| `secrets` | Total findings, excepted, unexcepted, path-rule, name findings, unused exceptions and identity emails |
+| `terms` | Owner or none, term lines, locations, dispositioned and undispositioned |
+| `time` | Pacific timestamp with PST or PDT |
+| `result` | Clean and exit 0, finding and exit 1, or incomplete with a reason code and exit 2 |
+
+Counts are decimal with up to nine digits. Object IDs use 40 lowercase hex characters and digests use 64. The tag has three numeric components of one to four digits, prefixed with `v`. A clean receipt has zero unexcepted, path-rule, name and undispositioned term findings. Its canary counts both equal the export count and its ref counts match. A finding receipt has at least one of those findings. The secret finding total equals the sum of the excepted, unexcepted, path-rule and name counts. The term location total equals the sum of dispositioned and undispositioned counts.
+
+Release acceptance requires the approved receipt SHA-256 and a `confirm.txt` with exactly two lines from that run. Both confirmation lines contain the stage, receipt SHA-256, tag object ID, `result ok exit 0` and a Pacific timestamp. The postflight line also records `case fresh` or `case published-before-check` and `drift 0`. The preflight writes the verified tag name and object as `tag <version> object <id>` in `push-input.txt`.
+
+| Input | Coverage and evidence |
+| --- | --- |
+| Blobs and commits | A typed reachable-object inventory reconciles with the NUL-delimited combined diff walk. Synthetic controls cover merge-only additions, identical restored blobs and pull refs. |
+| Trees and names | Visited trees reconcile with the inventory, with tests for empty subtrees, unsafe entries, and separate path and ref names. |
+| Annotated tags | The snapshot's annotated tags and the candidate object are scanned. Preflight and postflight bind the tag, peeled commit, tree and exact ref listing to the approved receipt. |
+| Whole-input scanning | Each wrapper at or below 99,000 bytes is one export. Each applicable pass must return its final-line canary. Synthetic long-span controls cover the pinned cross-line rules and long single-line findings. |
+| Path rules | Constructed basenames preserve the five path-rule classes. Path-only findings still apply when a content gap clears the bytes for scanning. |
+| Terms | Owner literals match raw bytes of in-scope blobs, commits and tags, plus every typed name. Blob matches are expanded to each introduction. |
+| Push isolation | The documented block is replayed against synthetic repositories to check endpoint and scope refusal, exact object transfer, cleanup and retry. |
+
+A scanner gap needs a reviewed row in `scripts/release-check-gaps.tsv` for the exact kind, object ID, introducing commit ID or `-` for a commit or tag object, and issue. The kinds are `binary`, `lfs`, `gitlink`, and `oversize`. For an oversize package lockfile, review the dependency versions and every resolved origin against the npm registry and check for URL userinfo before recording the disposition. Record any relative link for coordinator review. The historical gitlink requires the exact disposition from issue #63. A gap clears only the scanner content refusal. The owner term pass still scans in-scope object bytes covered by a gap.
+
+Exceptions in `scripts/release-check-exceptions.tsv` bind a rule, object ID, line and column to a reviewed class. Path, ref and path-rule findings cannot use that file. Author, committer and tagger email matches inside parsed identity addresses are counted separately. The check excludes image layers, the registry, hosted logs and artifacts, historical gitlink target contents and encoded owner literals. A Gitleaks MIME skip must still produce a canary to pass and cannot use a gap. A scanner pin change requires review of the default rule families, path rules, archive detection and all archive pins.
+
+### Refusal codes
+
+| Area | Codes |
+| --- | --- |
+| Invocation and inputs | `usage`, `run-dir`, `checkout-dirty`, `platform`, `scanner-digest`, `scanner-version`, `exceptions-format`, `gaps-format` |
+| Snapshot and objects | `endpoint`, `clone`, `snapshot-mismatch`, `shallow`, `grafts`, `replace-ref`, `ref-target`, `tag-target`, `missing-object`, `diff-framing`, `inventory-mismatch`, `tree-inventory-mismatch`, `unsafe-name`, `tree-mode` |
+| Candidate | `tag-missing`, `tag-lightweight`, `tag-name`, `tag-peel`, `head-not-master`, `head-not-in-snapshot`, `tag-published-mismatch` |
+| Scan | `binary`, `lfs`, `gitlink`, `oversize`, `scanner-exit`, `scanner-report`, `unknown-export`, `canary-missing`, `canary-count`, `ambiguous-coordinates` |
+| Owner data | `terms-format`, `terms-empty`, `terms-mode`, `terms-worktree`, `dispositions-missing`, `dispositions-format`, `terms-changed` |
+| Process and output | `unsafe-output`, `interrupted`, `internal` |
+| Confirm | `receipt-digest`, `receipt-format`, `receipt-invariant`, `receipt-not-release`, `remote`, `snapshot-hash`, `local-tag`, `confirm-exists`, `confirm-sequence`, `snapshot-drift`, `readback-tag`, `readback-drift` |

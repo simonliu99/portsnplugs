@@ -25,7 +25,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     portable-checks) steps=(checkout python-env python-deps web-deps "${portable_phases[@]}") ;;
     hub-lint|hub-types) steps=(checkout python-env python-deps "$focus") ;;
@@ -33,6 +33,7 @@ case "$focus" in
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
     api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
+    release-check) steps=(checkout python-env release-check) ;;
     bash-statements) steps=(checkout python-env bash-statements) ;;
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
     runtime-policy) steps=(checkout runtime-policy) ;;
@@ -188,6 +189,8 @@ for phase in "${steps[@]}"; do
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
         dependency-advisories)
             check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ;;
+        release-check)
+            check "$phase" 900 "$python" -m deploy.tests.release_check --run "$run/release-check" ;;
         python-env|python-deps|web-deps) run_portable_phase "$phase" step "$run" ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
         runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
