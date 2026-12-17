@@ -13,3 +13,5 @@ Copyright (C) 2026 Simon Liu
 SPDX-License-Identifier: AGPL-3.0-or-later
 
 Ports and Plugs is licensed under the [GNU Affero General Public License, version 3](LICENSE), or any later version. See the [dependency license audit](docs/DEPENDENCY-LICENSES.md) for third-party terms.
+
+For hosted builds, see [Offer the Corresponding Source](docs/DEPLOYMENT.md#offer-the-corresponding-source).

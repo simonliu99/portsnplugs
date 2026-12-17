@@ -146,5 +146,6 @@ run_browser_test() {
 }
 
 browser_test() {
-    run_browser_test deploy/tests/authenticated-browser.cjs "$PORTSNPLUGS_ORIGIN" "$artifact" "${compose[@]}"
+    run_browser_test deploy/tests/authenticated-browser.cjs "$PORTSNPLUGS_ORIGIN" "$artifact" \
+        "$(git rev-parse HEAD)" "${compose[@]}"
 }
