@@ -213,7 +213,9 @@ for phase in "${steps[@]}"; do
             case "$focus" in
                 machine-auth) tests=(hub/tests/test_machine_access.py::test_machine_authority) ;;
                 machine-cache) tests=(hub/tests/test_machine_access.py::test_machine_projection_connection_and_errors
-                                      hub/tests/test_machine_access.py::test_machine_projection_limit) ;;
+                                      hub/tests/test_machine_access.py::test_machine_projection_limit
+                                      hub/tests/test_machine_access.py::test_machine_cached_node_metrics
+                                      hub/tests/test_machine_access.py::test_machine_cached_node_bmc) ;;
                 machine-cache-disclosure) tests=(hub/tests/test_machine_access.py::test_machine_disclosure) ;;
                 machine-lifecycle) tests=(hub/tests/test_machine_access.py::test_machine_lifecycle
                                           hub/tests/test_backup.py::test_restore_revokes_machine_credentials) ;;
