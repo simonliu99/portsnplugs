@@ -16,7 +16,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 from unittest.mock import patch
 
 from scripts import release_check as rc
@@ -1490,12 +1490,12 @@ def git_input_failure(f: Fixture, label: str) -> None:
     run = f.new_run()
     original = subprocess.Popen
     temporary_file = tempfile.TemporaryFile
-    opened: list[BinaryIO] = []
+    opened: list[io.BufferedRandom] = []
     launched: list[subprocess.Popen[bytes]] = []
 
-    def open_input(*, mode: str, dir: Path) -> BinaryIO:
-        assert dir.parent == f.work_root
-        stream: BinaryIO = temporary_file(mode=mode, dir=dir)
+    def open_input(*, mode: str, dir: Path) -> io.BufferedRandom:
+        assert mode == "w+b" and dir.parent == f.work_root
+        stream = temporary_file(mode="w+b", dir=dir)
         opened.append(stream)
         return stream
 
