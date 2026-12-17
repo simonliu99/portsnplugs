@@ -234,7 +234,7 @@ for phase in "${steps[@]}"; do
             step "$phase" 720 docker buildx build --platform linux/amd64 --load \
                 --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$amd64_image" . ;;
         dependency-licenses-amd64)
-            check "$phase" 310 deploy/tests/dependency-licenses.sh "$license_mode" "$amd64_image" \
+            check "$phase" 310 deploy/tests/dependency-licenses.sh "$license_mode" "$image" \
                 linux/amd64 "$revision" "$tree" "$run/base-image-amd64" ;;
         dependency-license-report-arm64)
             step "$phase" 720 deploy/tests/dependency-licenses.sh report linux/arm64 "$run/dependency-licenses/linux-arm64" ;;
