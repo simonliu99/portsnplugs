@@ -1,4 +1,5 @@
 import fcntl
+import json
 import os
 import re
 import sqlite3
@@ -23,6 +24,7 @@ from hub.auth.http import SESSION_COOKIE
 from hub.auth.store import reenable_login, review_recovery
 from hub.db import (
     MIGRATIONS,
+    SIDECARS,
     connect,
     data_volume_lock,
     migrate,
@@ -344,11 +346,20 @@ def test_restore_revokes_machine_credentials(
     with client_for(original) as client:
         assert client.get(path, headers=bearer(credential)).status_code == 200
     artifact = recovery.backup(original, backup_dir, "demo-dual", "demo:dual")
-    result = cli(original, "machine-credentials", "revoke", credential.partition(".")[0], "--operator", "operator")
+    public_id = credential.partition(".")[0]
+    result = cli(original, "machine-credentials", "revoke", public_id, "--operator", "operator")
     assert result.returncode == 0
     with client_for(original) as client:
         assert client.get(path, headers=bearer(credential)).status_code == 401
     target = original if replace else directory(tmp_path, "restored") / "inventory.db"
+    if replace:
+        assert recovery.restore_target(target, "demo-dual", "demo:dual", replace=True)
+        listed = cli(target, "machine-credentials", "list")
+        assert listed.returncode == 0
+        assert [entry["id"] for entry in json.loads(listed.stdout)] == [public_id]
+        assert not [suffix for suffix in SIDECARS if Path(f"{target}{suffix}").exists()], (
+            "Offline machine credential list left SQLite sidecars"
+        )
     monkeypatch.setattr(sys, "argv", cli_argv(
         target, "restore", "--artifact", str(artifact), "--operator", "operator",
         *(("--replace",) if replace else ()),

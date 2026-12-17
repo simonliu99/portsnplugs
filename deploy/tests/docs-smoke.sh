@@ -144,8 +144,13 @@ for phrase in (
     "PORTSNPLUGS_MACHINE_API=1", "exact HTTPS origin", "verifies the configured hostname and certificate",
     "issue new credentials", "withholds stored binding identities and device keys",
     "omits all port and outlet labels",
+    "Rotating a revoked public ID reactivates it with a new secret. The previous secret stays invalid.",
+    "one sanitized access record per authorized machine request to the container log",
+    "public client ID, route template, and final HTTP status",
+    "suppresses ordinary HTTP access logging for both browser and machine requests",
 ):
     assert phrase in machine_text, f"Missing machine operator instruction: {phrase}"
+assert "hub_compose logs --no-log-prefix hub" in examples((machine_guide,)), "Missing machine log command"
 web_export = ["hub_compose", "exec", "-T", *helper[2:], "export", "--for-web", "--operator", "migration",
               "--file", "$WEB_EXPORT_STAGE/inventory.json"]
 web_section = section(guide, "Move inventory to an empty site")

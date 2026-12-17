@@ -440,6 +440,34 @@ SOURCE_KEYS = {
 NODE_KEYS = {"asset", "observation", "cpu", "memory", "bmc", "interfaces", "psus", "switches", "pdus"}
 
 
+def test_machine_lag_membership(tmp_path: Path) -> None:
+    database = seeded(tmp_path)
+    editor = provision(database, "editor")
+    token = issue(database, fixture_volume().verify, utc_now)
+    with client_for(database) as client:
+        security = login(client, editor)
+        relinked = client.patch(
+            INVENTORY + "/links/network-compute", headers=write_headers(client, security),
+            json={
+                "kind": "ethernet", "confirmed": True, "evidence_note": "Synthetic LAG member",
+                "a": {"asset_id": "fabric", "component_id": "p1"},
+                "b": {"asset_id": "compute", "component_id": "eth0"},
+            },
+        )
+        assert relinked.status_code == 200
+        client.cookies.clear()
+        networking = client.get(PREFIX + "/networking", headers=bearer(token))
+        linked_node = client.get(PREFIX + "/nodes/compute", headers=bearer(token))
+    assert networking.status_code == linked_node.status_code == 200
+    network_switch, = networking.json()["switches"]
+    linked_switch, = linked_node.json()["node"]["switches"]
+    assert network_switch["asset"]["id"] == linked_switch["asset"]["id"] == "fabric"
+    assert [port["id"] for port in linked_switch["ports"]] == ["p1"]
+    expected = [{"id": "lag1", "label": "lag1", "member_ids": ["p1", "p2"]}]
+    assert network_switch["lags"] == expected, "Networking lost the stored LAG membership"
+    assert linked_switch["lags"] == expected, "Linked node lost the stored LAG membership"
+
+
 def test_machine_cached_node_metrics(tmp_path: Path) -> None:
     database = seeded(tmp_path)
     provision(database)
