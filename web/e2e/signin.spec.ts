@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { test } from './fixtures';
+import { signIn, test } from './fixtures';
 
 test.use({ seeded: false });
 
@@ -9,7 +9,8 @@ const UNAVAILABLE = 'Sign-in is unavailable. Try again.';
 
 test('explains a refused sign-in', async ({ page }) => {
   await page.goto('/networking');
-  await page.getByLabel('Username').fill('absent-signin-name');
+  const username = page.getByLabel('Username');
+  await username.fill('absent-signin-name');
   await page.getByLabel('Password').fill('synthetic-wrong-password');
   const submit = page.getByRole('button', { name: 'Sign in' });
   const notice = page.getByText(/^(Could not sign in|Too many sign-in attempts|Sign-in is unavailable)/);
@@ -25,8 +26,16 @@ test('explains a refused sign-in', async ({ page }) => {
   for (let count = 0; count < 5; count += 1) await attempt(401, REJECTED);
   await attempt(429, THROTTLED);
 
+  // A name in another sign-in group keeps its own allowance.
+  await username.fill('absent-second-signin-name');
+  await attempt(401, REJECTED);
+
   await page.route('**/auth/login', (route) => route.fulfill({
     status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Sign-in is unavailable' }),
   }));
   await attempt(503, UNAVAILABLE);
+});
+
+test('signs in a fixture account', async ({ page, fixtureServer }) => {
+  await signIn(page, '/networking', fixtureServer.accounts.viewer);
 });

@@ -3,6 +3,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from secrets import token_hex
 
@@ -43,8 +44,29 @@ class Account:
     password: str
 
 
-def provision(database: Path, role: Role = "viewer") -> Account:
-    account = Account("test-" + token_hex(8), token_hex(24))
+NAME_GROUPS = 32
+
+
+def name_group(username: str) -> int:
+    """Test reference for a username's sign-in group, independent of the hub's own selector."""
+    return int.from_bytes(sha256(username.encode("utf-8")).digest(), "big") % NAME_GROUPS
+
+
+def name_bucket(username: str) -> str:
+    return f"name:{name_group(username)}"
+
+
+def shard_name(prefix: str, index: int) -> str:
+    """Return the first name `<prefix>-<n>` whose sign-in group is `index`."""
+    assert 0 <= index < NAME_GROUPS
+    suffix = 0
+    while name_group(f"{prefix}-{suffix}") != index:
+        suffix += 1
+    return f"{prefix}-{suffix}"
+
+
+def provision(database: Path, role: Role = "viewer", *, username: str | None = None) -> Account:
+    account = Account(username if username is not None else "test-" + token_hex(8), token_hex(24))
     create_account(database, account.username, role, account.password, "fixture-operator", utc_now())
     return account
 

@@ -34,8 +34,11 @@ from hub.tests.support import (
     cli_argv,
     login,
     mounted_api,
+    name_bucket,
+    name_group,
     provision,
     seeded,
+    shard_name,
 )
 from hub.tests.test_auth import cookie_lane, sign_in
 from hub.tests.test_backup import local_storage as local_storage
@@ -597,9 +600,11 @@ def expired_session_headers(response: httpx.Response) -> list[str]:
     ("own-revoke", False), ("revoke", False), ("revoke", True),
 ])
 def test_account_actions_revoke_all_target_sessions(site: Site, action: Action, admin_self: bool) -> None:
-    editor = provision(site.db, "editor")
-    target = provision(site.db, "editor" if admin_self else "viewer")
-    stranger = provision(site.db)
+    # Up to five sign-ins for the target in one window: the other two accounts use other groups.
+    editor = provision(site.db, "editor", username=shard_name("revoke-editor", 0))
+    target = provision(site.db, "editor" if admin_self else "viewer", username=shard_name("revoke-target", 1))
+    stranger = provision(site.db, username=shard_name("revoke-stranger", 2))
+    assert [name_group(account.username) for account in (editor, target, stranger)] == [0, 1, 2]
     admin = login(site.client, editor)
     with closing(site.browser()) as first, closing(site.browser()) as second, closing(site.browser()) as unrelated:
         security = login(first, target)
@@ -857,27 +862,27 @@ def test_password_change_keeps_this_browser_known(site: Site, monkeypatch: pytes
         monkeypatch.setattr(store, "reserve_attempt", record)
         for _ in range(4):
             assert sign_in(attempt, actor.username, "remembered wrong password", known_cookie).status_code == 401
-        known = f"known:{identifier}"
+        known, ordinary = f"known:{identifier}", name_bucket(actor.username)
         assert attempts == [(known, "admitted")] * 4
         exhaust_ordinary(attempt, actor)
-        assert attempts[-1] == (identifier, "refused")
+        assert attempts[-1] == (ordinary, "refused")
         window_start = int(site.clock().timestamp())
 
         def bucket(name: str) -> list[tuple[object, ...]]:
             return rows(site.db, "SELECT window_start, count FROM login_attempts WHERE bucket = ?", name)
 
-        assert bucket(known) == [(window_start, 4)] and bucket(identifier) == [(window_start, 6)]
+        assert bucket(known) == [(window_start, 4)] and bucket(ordinary) == [(window_start, 6)]
         changed = call(site.client, known_security, "password", current=actor.password)
         assert changed.status_code == 204 and site.client.get("/auth/session").status_code == 401
         new_device = changed.cookies.get(DEVICE_COOKIE)
         assert sign_in(site.client, actor.username, NEXT_PASSWORD, new_device).status_code == 200
         assert attempts[-1] == (known, "admitted") and bucket(known) == [(window_start, 5)]
         assert sign_in(second, actor.username, NEXT_PASSWORD, old_cookie).status_code == 429
-        assert attempts[-1] == (identifier, "repeated")
-        ordinary = bucket(identifier)
+        assert attempts[-1] == (ordinary, "repeated")
+        spent = bucket(ordinary)
         assert sign_in(site.client, actor.username, NEXT_PASSWORD, new_device).status_code == 429
         assert attempts[-1] == (known, "refused"), "The final refusal must come from the known-browser bucket"
-        assert bucket(known) == [(window_start, 6)] and bucket(identifier) == ordinary
+        assert bucket(known) == [(window_start, 6)] and bucket(ordinary) == spent
         assert new_device is not None
         cookies = changed.headers.get_list("set-cookie")
         device_header, = [header for header in cookies if header.startswith(DEVICE_COOKIE + "=")]
