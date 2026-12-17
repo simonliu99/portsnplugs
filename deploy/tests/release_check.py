@@ -1319,9 +1319,10 @@ def documented_push(f: Fixture, label: str) -> None:
         alternate_oid = f.tag("other", "competing tag")
         fixture_git = shutil.which("git")
         assert fixture_git
+        fixture_remote = shlex.quote(f.remote.as_uri())
         script = add_after(
             script, "tag_object=${handoff##* }",
-            f'{shlex.quote(fixture_git)} -C "$checkout" push -q remote '
+            f'{shlex.quote(fixture_git)} -C "$checkout" push -q {fixture_remote} '
             '"refs/tags/other:refs/tags/${version}"',
         )
         prior[TAG_REF] = alternate_oid
