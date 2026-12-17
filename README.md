@@ -5,3 +5,11 @@ Ports and Plugs is a network and power inventory dashboard. One HTTPS container 
 [Start the container](docs/DEPLOYMENT.md#start) from the published image with the generic Compose file, create the first account, and fill the inventory in the browser. The test suite runs three [packaged synthetic sites](docs/DEPLOYMENT.md#packaged-sites).
 
 See the [contributor guide](CONTRIBUTING.md) for source setup and [Engineering checks](docs/ENGINEERING.md) for validation.
+
+## License
+
+Copyright (C) 2026 Simon Liu
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+Ports and Plugs is licensed under the [GNU Affero General Public License, version 3](LICENSE), or any later version. See the [dependency license audit](docs/DEPENDENCY-LICENSES.md) for third-party terms.

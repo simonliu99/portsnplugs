@@ -25,9 +25,10 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     portable-checks) steps=(checkout python-env python-deps web-deps "${portable_phases[@]}") ;;
+    hub-lint|hub-types) steps=(checkout python-env python-deps "$focus") ;;
     dependency-advisories) steps=(checkout dependency-advisories) ;;
     dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
     web-checks) steps=(checkout web-deps web-lint web-types) ;;
@@ -36,6 +37,9 @@ case "$focus" in
     image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
     runtime-policy) steps=(checkout runtime-policy) ;;
     image-metadata) steps=(checkout image) ;;
+    dependency-licenses) steps=(checkout image dependency-licenses-image dependency-licenses-amd64) ;;
+    dependency-license-reports) steps=(checkout dependency-license-report-arm64 dependency-license-report-amd64) ;;
+    dependency-license-policy) steps=(checkout python-env python-deps hub-tests) ;;
     image-inputs) steps=(checkout image image-inputs) ;;
     image-promotion) steps=(checkout python-env python-deps image image-promotion) ;;
     # Focused only: re-derives every pin from Docker Hub, snapshot.debian.org and PyPI.
@@ -196,6 +200,14 @@ for phase in "${steps[@]}"; do
             step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
         image-metadata)
             check "$phase" 30 deploy/tests/image-labels.sh "$image" "$revision" ;;
+        dependency-licenses-image)
+            check "$phase" 55 deploy/tests/dependency-licenses.sh image "$image" ;;
+        dependency-licenses-amd64)
+            check "$phase" 720 deploy/tests/dependency-licenses.sh check-report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
+        dependency-license-report-arm64)
+            step "$phase" 720 deploy/tests/dependency-licenses.sh report linux/arm64 "$run/dependency-licenses/linux-arm64" ;;
+        dependency-license-report-amd64)
+            step "$phase" 720 deploy/tests/dependency-licenses.sh report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
         image-inputs) check "$phase" 900 deploy/tests/image-inputs.sh "$image" "$run" "$project" ;;
         image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" ;;
         image-inputs-reproduce)
@@ -242,6 +254,7 @@ for phase in "${steps[@]}"; do
                 bmc-generation)
                     tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
+                dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
                 inventory-validation)
