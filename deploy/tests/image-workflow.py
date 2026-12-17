@@ -25,6 +25,7 @@ BUILDKIT_IMAGE = re.compile(r"moby/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}")
 REPOSITORY = "https://github.com/simonliu99/portsnplugs.git"
 CANONICAL_REPOSITORY = "simonliu99/portsnplugs"
 WORKFLOW = Path(".github/workflows/release-image.yml")
+LEGACY_WORKFLOW = Path(".github/workflows/image.yml")
 MASTER = "refs/heads/master"
 HIGHER = "refs/tags/v10.20.30"
 LOWER = "refs/tags/v10.9.99"
@@ -138,7 +139,7 @@ elif args[:2] == ["buildx", "build"]:
     stage = knobs.get("stage", "ok")
     if stage == "fail":
         sys.exit("ERROR: failed to solve")
-    build_args = dict(value.split("=", 1) for value in args[1:] if "=" in value and value.startswith("VCS_REF"))
+    build_args = dict(value.split("=", 1) for flag, value in zip(args, args[1:]) if flag == "--build-arg")
     raw = os.environ["TEST_STAGED_RAW"]
     config = os.environ["TEST_CONFIG"]
     if "--provenance=false" not in args or stage == "index":
@@ -425,30 +426,41 @@ def replay(steps, scratch, ref, workflow_env, signer, knobs):
     return status, transcript, json.loads(state.read_text()), "".join(output)
 
 
-def main(run, workflow_path, case):
+def replay_checks(run, workflow_path, case):
     workflow = yaml.load(workflow_path.read_text(), Loader=yaml.BaseLoader)
     failures = []
     passed = 0
-    if case in (None, "workflow structure"):
+    signer = f"{CANONICAL_REPOSITORY}/{workflow_path.as_posix()}"
+    active = signer == SIGNER
+    if active and case in (None, "workflow structure"):
         try:
             check_structure(workflow)
             passed += 1
         except AssertionError as error:
             failures.append(f"workflow structure: {error}")
     workflow_env = workflow["env"]
-    signer = f"{CANONICAL_REPOSITORY}/{workflow_path.as_posix()}"
 
     staged_ref = f"{REGISTRY_IMAGE}@{STAGED}"
     checkout = ["checkout", CHECKOUT, {"persist-credentials": "false"}]
     builder = ["docker", "buildx", "create", "--name", "portsnplugs-publish", "--driver", "docker-container",
                "--driver-opt", f"image={workflow_env['BUILDKIT_IMAGE']}", "--bootstrap"]
     login = ["docker", "login", "ghcr.io", "--username", ACTOR, "--password-stdin", TOKEN + "\n"]
-    build_command = [
-        "docker", "buildx", "build", "--builder", "portsnplugs-publish", "--platform", "linux/amd64",
-        "--provenance=false", "--sbom=false", "--build-arg", f"VCS_REF={REVISION}", "--file", "deploy/Dockerfile",
-        "--output", f"type=image,name={REGISTRY_IMAGE},push-by-digest=true,name-canonical=true,push=true",
-        "--metadata-file", None, ".",
-    ]
+    stable_versions = {HIGHER: "v10.20.30", LOWER: "v10.9.99"}
+
+    def expected_build_args(ref, staging):
+        args = [f"VCS_REF={REVISION}"]
+        if staging and active:
+            args.insert(0, f"APP_VERSION={stable_versions[ref]}")
+        return args
+
+    def stage_command(ref):
+        args = [word for value in expected_build_args(ref, staging=True) for word in ("--build-arg", value)]
+        return [
+            "docker", "buildx", "build", "--builder", "portsnplugs-publish", "--platform", "linux/amd64",
+            "--provenance=false", "--sbom=false", *args, "--file", "deploy/Dockerfile",
+            "--output", f"type=image,name={REGISTRY_IMAGE},push-by-digest=true,name-canonical=true,push=true",
+            "--metadata-file", None, ".",
+        ]
     check_calls = [
         ["docker", "buildx", "imagetools", "inspect", "--raw", staged_ref],
         ["docker", "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", staged_ref],
@@ -460,7 +472,7 @@ def main(run, workflow_path, case):
     def verify_calls(ref):
         return [["git", "rev-parse", "HEAD"], [
             "gh", "attestation", "verify", f"oci://{staged_ref}", "--bundle-from-oci", "--repo",
-            "simonliu99/portsnplugs", "--signer-workflow", SIGNER, "--predicate-type", SLSA,
+            "simonliu99/portsnplugs", "--signer-workflow", signer, "--predicate-type", SLSA,
             "--source-digest", REVISION, "--source-ref", ref, "--deny-self-hosted-runners"]]
 
     def promote_calls(tag):
@@ -468,9 +480,11 @@ def main(run, workflow_path, case):
         return [["docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", target, staged_ref],
                 ["docker", "buildx", "imagetools", "inspect", "--raw", target]]
 
+    def through_stage(ref):
+        return [checkout, builder, login, ["git", "rev-parse", "HEAD"], stage_command(ref)]
+
     def through_verify(ref):
-        return [checkout, builder, login, ["git", "rev-parse", "HEAD"], build_command, *check_calls, attest_call,
-                *verify_calls(ref)]
+        return [*through_stage(ref), *check_calls, attest_call, *verify_calls(ref)]
 
     version_lookup = ["git", "ls-remote", "--exit-code", "--refs", "--tags", "--sort=-version:refname", REPOSITORY, "v*"]
     higher_calls = [*through_verify(HIGHER), *promote_calls("v10.20.30")]
@@ -479,21 +493,25 @@ def main(run, workflow_path, case):
     prerelease_row = f"{OTHER_OID}\trefs/tags/v11.0.0-rc.1\n"
     # ls-remote --refs omits peeled rows and Git returns version order, highest first.
     version_rows = prerelease_row + f"{OTHER_OID}\t{HIGHER}\n{REVISION}\t{LOWER}\n"
-    stopped_before_attest = [checkout, builder, login, ["git", "rev-parse", "HEAD"], build_command]
+    stopped_before_attest = through_stage(HIGHER)
+    historical_cases = {"same-repository PR", "fork PR", "highest stable version promotes version and latest",
+                        "lower version promotes only its version"}
 
     def verify(name, ref, expected_calls, *, event="push", repository=CANONICAL_REPOSITORY, deleted=False,
                fork=False, expected_jobs=("publish",), no_writes=False, promoted=(), expected_exit=0,
                message="", attested=None, **knobs):
         nonlocal passed
-        if case is not None and case != name:
+        if (case is not None and case != name) or (not active and case is None and name not in historical_cases):
             return
+        if not active:
+            name = f"historical workflow: {name}"
         try:
             selected = select_jobs(workflow, event, ref, repository, deleted, fork)
             steps = [step for job in selected for step in workflow["jobs"][job]["steps"]]
             with tempfile.TemporaryDirectory(dir=run, prefix="image-workflow-") as temp:
                 status, transcript, state, output = replay(
                     steps, Path(temp), ref, workflow_env, signer,
-                    {**knobs, "active_workflow": signer == SIGNER},
+                    {**knobs, "active_workflow": active},
                 )
             if no_writes:
                 staged = sorted(set(state["manifests"]) - {SECOND})
@@ -509,7 +527,7 @@ def main(run, workflow_path, case):
                 assert actual_permissions == permissions, f"{job} permissions {actual_permissions}, expected {permissions}"
             for call in transcript:
                 if call[:3] == ["gh", "attestation", "verify"]:
-                    assert call[call.index("--signer-workflow") + 1] == SIGNER, f"unexpected verifier signer: {call}"
+                    assert call[call.index("--signer-workflow") + 1] == signer, f"unexpected verifier signer: {call}"
             wanted = {f"{REGISTRY_IMAGE}:{tag}": STAGED for tag in promoted}
             actual = {tag: state["tags"][tag] for tag in state["promotions"]}
             if expected_exit == 0:
@@ -524,7 +542,8 @@ def main(run, workflow_path, case):
             for call in transcript:
                 if call[:2] == ["docker", "build"] or call[:3] == ["docker", "buildx", "build"]:
                     args = [value for flag, value in zip(call, call[1:]) if flag == "--build-arg"]
-                    assert args == [f"VCS_REF={REVISION}"], f"unexpected explicit build arguments: {args}"
+                    expected = expected_build_args(ref, staging=call[:3] == ["docker", "buildx", "build"])
+                    assert args == expected, f"{ref}: explicit build arguments {args}, expected {expected}"
                     unexpected = {"--secret", "--ssh", "--build-context"} & {word.split("=")[0] for word in call}
                     assert not unexpected, f"unexpected build inputs: {sorted(unexpected)}"
                 if call[:3] == ["docker", "buildx", "build"] and "--metadata-file" in call:
@@ -532,8 +551,9 @@ def main(run, workflow_path, case):
                     assert call[position].endswith("/runner-temp/stage-metadata.json"), call
                     call[position] = None
             if expected_calls is None:
-                before_inspect = len(stopped_before_attest)
-                assert transcript[:before_inspect] == stopped_before_attest and len(transcript) == before_inspect + 3
+                prefix = through_stage(ref)
+                before_inspect = len(prefix)
+                assert transcript[:before_inspect] == prefix and len(transcript) == before_inspect + 3
                 inspected = transcript[before_inspect][-1]
                 assert inspected != staged_ref and inspected.startswith(REGISTRY_IMAGE + "@")
             else:
@@ -575,7 +595,7 @@ def main(run, workflow_path, case):
            attested=[], message="Expected a manifest digest distinct from the config digest", stage="config")
     verify("different remote digest", HIGHER, [*stopped_before_attest, *check_calls], expected_exit=1, attested=[],
            message=f"The registry resolved {STAGED} to a manifest with digest", remote="different")
-    if signer == SIGNER:
+    if active:
         for value, observed in (("missing", "None"), ("MIT", "'MIT'")):
             verify(f"{value} license label stops before attestation", HIGHER, [*stopped_before_attest, *check_calls],
                    expected_exit=1, attested=[], license=value, rows=version_rows,
@@ -608,6 +628,15 @@ def main(run, workflow_path, case):
     verify("failed attestation action stops before promotion", HIGHER, [*stopped_before_attest, *check_calls, attest_call],
            expected_exit=1, message="attestation action failed", attest="fail", rows=version_rows)
 
+    return passed, failures
+
+
+def main(run, workflow_path, case):
+    passed, failures = replay_checks(run, workflow_path, case)
+    if workflow_path == WORKFLOW and case is None:
+        historical_passed, historical_failures = replay_checks(run, LEGACY_WORKFLOW, None)
+        passed += historical_passed
+        failures.extend(historical_failures)
     for failure in failures:
         print(f"FAILED {failure}", file=sys.stderr)
     if failures:
