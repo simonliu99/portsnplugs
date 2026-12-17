@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -23,15 +24,19 @@ from hub.api import read
 from hub.app import create_app
 from hub.auth import machine
 from hub.db import connect
-from hub.demo import FixtureVolume, fixture_initialize
+from hub.demo import FixtureVolume
 from hub.live import LiveVolume, load_site
 from hub.models import utc_now
 from hub.readers.fixture import settings_for
 from hub.readers.refresh import Clock
 from hub.readers.sentry import st4OutletID, st4OutletState, st4UnitProductSN
-from hub.tests.readers import READERS, ReaderCase, create, dump, enable, query
+from hub.tests.bmc import IDENTITY as BMC_IDENTITY
+from hub.tests.bmc import create as create_bmc
+from hub.tests.bmc import leaves, peer_at
+from hub.tests.readers import READERS, ReaderCase, create, dump, enable, query, reader_site
 from hub.tests.sentry import add_pdu, poll
 from hub.tests.sim import switch_table
+from hub.tests.sim.redfish import Peer
 from hub.tests.sim.snmp import FIXTURES, Simulator, load_walk
 from hub.tests.support import (
     INVENTORY,
@@ -43,7 +48,10 @@ from hub.tests.support import (
     seeded,
     write_headers,
 )
+from hub.tests.test_refresh import Driver
 from hub.tests.test_switch_reader import add_switch
+
+__all__ = ["leaves", "peer_at"]
 
 PREFIX = machine.MACHINE_PREFIX
 PATHS = ("/networking", "/power", "/nodes", "/nodes/{node_id}", "/sources")
@@ -77,17 +85,19 @@ def secure_response(response: httpx.Response) -> None:
     assert not any(name.startswith("access-control-") for name in response.headers)
 
 
-def test_machine_authority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    database = seeded(tmp_path)
-    foreign_db = tmp_path / "foreign" / "inventory.db"
-    fixture_initialize(foreign_db, "dual")
-    volume = fixture_volume()
-    token, second = (issue(database, volume.verify, utc_now) for _ in range(2))
-    foreign = issue(foreign_db, volume.verify, utc_now)
-    unscoped = issue(database, volume.verify, utc_now)
+def test_machine_authority(
+    readers: ReaderCase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    database = readers.database
+    foreign_db, foreign_site = reader_site(tmp_path / "foreign")
+    volume = LiveVolume(load_site(readers.site))
+    foreign_volume = LiveVolume(load_site(foreign_site))
+    token, second = (issue(database, volume.verify, readers.clock) for _ in range(2))
+    foreign = issue(foreign_db, foreign_volume.verify, readers.clock)
+    unscoped = issue(database, volume.verify, readers.clock)
     with closing(connect(database)) as conn:
         conn.execute("UPDATE machine_credentials SET scopes = '' WHERE id = ?", (unscoped.partition(".")[0],))
-    editor, viewer = provision(database, "editor"), provision(database)
+    editor, viewer = readers.editor, provision(database)
     lookup_calls, snapshots = [], []
     authorize = machine.authorize
     snapshot_init = read.Snapshot.__init__
@@ -100,10 +110,25 @@ def test_machine_authority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capl
         snapshots.append(1)
         snapshot_init(self, *args)
 
-    monkeypatch.setattr(machine, "authorize", lookup)
-    monkeypatch.setattr(read.Snapshot, "__init__", snapshot)
     caplog.set_level(logging.INFO, logger=machine.MACHINE_LOGGER)
-    with client_for(database) as client:
+    simulator = readers.nut()
+    with live_client(readers) as client:
+        security = readers.signed_in(client)
+        source = create(client, security, simulator)
+        enable(client, security, source["id"], 1)
+        node = client.post(
+            f"{INVENTORY}/assets", headers=write_headers(client, security),
+            json={"kind": "node", "name": "Synthetic machine auth node"},
+        )
+        assert node.status_code == 201
+        client.cookies.clear()
+        before_poll = simulator.peer_count()
+        poll(readers)
+        after_poll = simulator.peer_count()
+        assert after_poll == before_poll + 1, "The control poll did not reach the NUT reader"
+        assert simulator.finished(after_poll)[-1] == [f"LIST VAR {simulator.ups}", "LOGOUT"]
+        monkeypatch.setattr(machine, "authorize", lookup)
+        monkeypatch.setattr(read.Snapshot, "__init__", snapshot)
         assert isinstance(client.app, FastAPI)
         routes = {
             (method, route.path)
@@ -113,7 +138,7 @@ def test_machine_authority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capl
         }
         assert routes == {("GET", PREFIX + path) for path in PATHS}
         nodes = client.get(PREFIX + "/nodes", headers=bearer(token)).json()["nodes"]
-        assert nodes
+        assert [asset["id"] for asset in nodes] == [node.json()["id"]]
         for template in PATHS:
             path = PREFIX + template.replace("{node_id}", nodes[0]["id"])
             response = client.get(path, headers=bearer(token))
@@ -124,7 +149,10 @@ def test_machine_authority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capl
                 response = client.get(path, headers=headers)
                 assert response.status_code == 401, "Invalid bearer accepted"
                 assert response.headers["WWW-Authenticate"] == "Bearer"
+            reader_calls = simulator.peer_count()
             response = client.get(path, headers=bearer(unscoped))
+            assert simulator.peer_count() == reader_calls, "Unscoped machine GET invoked the NUT reader"
+            assert not snapshots, "An unscoped machine GET entered projection"
             assert response.status_code == 403, "Unscoped credential entered the machine API"
             assert response.json() == {"detail": "Machine access denied"}
             lookup_calls.clear()
@@ -396,6 +424,74 @@ SOURCE_KEYS = {
     "id", "asset_id", "kind", "capability", "mode", "identity", "quality", "sample_at",
     "collected_at", "last_attempt_at", "failure", "reason_code",
 }
+NODE_KEYS = {"asset", "observation", "cpu", "memory", "bmc", "interfaces", "psus", "switches", "pdus"}
+
+
+def test_machine_cached_node_metrics(tmp_path: Path) -> None:
+    database = seeded(tmp_path)
+    provision(database)
+    driver = Driver(database)
+    token = issue(database, fixture_volume().verify, driver.clock)
+    asyncio.run(driver.tick())
+    assert driver.calls["source-metrics"] == 1
+    with client_for(database, driver.clock) as client:
+        response = client.get(PREFIX + "/nodes/compute", headers=bearer(token))
+    assert response.status_code == 200
+    secure_response(response)
+    detail = response.json()
+    assert set(detail) == {"site", "node"}
+    assert set(detail["site"]) == {"id", "name", "revision"}
+    node = detail["node"]
+    assert set(node) == NODE_KEYS
+    assert set(node["asset"]) == ASSET_KEYS and node["asset"]["id"] == "compute"
+    assert node["cpu"] == {"value": 24, "unit": "%"}, "Verified cached node CPU was lost"
+    assert node["memory"] == {"value": 8589934592, "unit": "bytes"}, "Verified cached node memory was lost"
+    assert node["bmc"] is None
+    assert node["observation"] == {
+        "id": "source-metrics", "asset_id": "compute", "kind": "metrics", "capability": "fixture",
+        "mode": "synthetic", "identity": "verified", "quality": "fresh",
+        "sample_at": "2026-12-05T12:00:00Z", "collected_at": "2026-12-05T12:00:01Z",
+        "last_attempt_at": "2026-12-05T12:00:01Z", "failure": None, "reason_code": None,
+    }
+    check_switches(node["switches"])
+    check_pdus(node["pdus"])
+    for part in node["interfaces"] + node["psus"]:
+        assert set(part) == {"id", "label", "link"}
+        check_link(part["link"])
+
+
+def test_machine_cached_node_bmc(readers: ReaderCase, peer_at: Callable[..., Peer]) -> None:
+    peer = peer_at()
+    token = issue(readers.database, LiveVolume(load_site(readers.site)).verify, readers.clock)
+    with live_client(readers) as client:
+        security = readers.signed_in(client)
+        source = create_bmc(client, security, peer)
+        enable(client, security, source["id"], 1, BMC_IDENTITY)
+        client.cookies.clear()
+        before_poll = peer.connections
+        poll(readers)
+        after_poll = peer.connections
+        assert after_poll > before_poll, "The control poll did not reach the Redfish reader"
+        response = client.get(f"{PREFIX}/nodes/{source['asset_id']}", headers=bearer(token))
+        assert peer.connections == after_poll, "The cached BMC projection contacted the Redfish reader"
+    assert response.status_code == 200
+    secure_response(response)
+    detail = response.json()
+    assert set(detail) == {"site", "node"}
+    assert set(detail["site"]) == {"id", "name", "revision"}
+    node = detail["node"]
+    assert set(node) == NODE_KEYS
+    assert set(node["asset"]) == ASSET_KEYS and node["asset"]["id"] == source["asset_id"]
+    bmc = node["bmc"]
+    assert set(bmc) == {"observation", "power", "health"}
+    assert bmc["power"] == {"value": "on", "unit": None}, "Verified cached BMC power was lost"
+    assert bmc["health"] == {"value": "ok", "unit": None}, "Verified cached BMC health was lost"
+    assert bmc["observation"] == {
+        "id": source["id"], "asset_id": source["asset_id"], "kind": "bmc", "capability": "reader",
+        "mode": "live", "identity": "verified", "quality": "fresh",
+        "sample_at": None, "collected_at": "2026-12-05T12:00:01Z",
+        "last_attempt_at": "2026-12-05T12:00:01Z", "failure": None, "reason_code": None,
+    }
 
 
 def check_link(link: dict[str, Any] | None) -> None:
