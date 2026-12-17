@@ -14,6 +14,14 @@ test('explains a refused sign-in', async ({ page }) => {
   await page.getByLabel('Password').fill('synthetic-wrong-password');
   const submit = page.getByRole('button', { name: 'Sign in' });
   const notice = page.getByText(/^(Could not sign in|Too many sign-in attempts|Sign-in is unavailable)/);
+  const about = page.getByRole('region', { name: 'About', exact: true });
+  const revision = process.env.PORTSNPLUGS_BROWSER_REVISION;
+  const repository = 'https://github.com/simonliu99/portsnplugs';
+  const version = revision ? `Version dev (${revision.slice(0, 12)})` : 'Development build';
+  const source = about.getByRole('link', { name: revision ? 'Source code' : 'Upstream source', exact: true });
+  await expect(about.getByText(version, { exact: true })).toBeVisible();
+  await expect(source).toBeVisible();
+  await expect(source).toHaveAttribute('href', revision ? `${repository}/tree/${revision}` : repository);
 
   async function attempt(status: number, text: string) {
     const reply = page.waitForResponse((response) => response.url().endsWith('/auth/login'));
