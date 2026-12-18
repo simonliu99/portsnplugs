@@ -187,7 +187,7 @@ def test_cli_export_round_trip(tmp_path: Path, fixture: str) -> None:
         assert event["actor"] == {"kind": "host", "id": actor_id, "label": OPERATOR}
         assert event["subject"] == {"kind": "site", "id": site_id}
 
-    init_target(target, "minimal")
+    init_target(target, fixture)
     import_file(target, output, fixture)
     with closing(connect(target)) as conn:
         assert conn.execute("SELECT management_address FROM assets WHERE id = ?", (switch,)).fetchone()[0] == address
@@ -238,7 +238,7 @@ def test_export_preserves_empty_active_lag(tmp_path: Path) -> None:
     result = cli(source, "export", "--file", str(output), "--operator", OPERATOR)
     assert result.returncode == 0, result.stderr
     target = tmp_path / "target" / "inventory.db"
-    assert fixture_initialize(target, "minimal")
+    assert fixture_initialize(target, "dual")
     import_file(target, output, "dual")
     with closing(connect(target)) as conn:
         assert [tuple(row) for row in conn.execute(
@@ -250,7 +250,7 @@ def test_export_preserves_empty_active_lag(tmp_path: Path) -> None:
 def test_seed_accepts_empty_lag_members(tmp_path: Path) -> None:
     target = tmp_path / "target" / "inventory.db"
     output = tmp_path / "seed.yml"
-    assert fixture_initialize(target, "minimal")
+    assert fixture_initialize(target, "dual")
     document = yaml.safe_load(demo_seed("dual"))
     switch = next(asset for asset in document["assets"] if asset["id"] == "fabric")
     for invalid in (["missing-port"], ["lag1"]):
