@@ -251,12 +251,15 @@ def test_operator_one_handoff(
         def committed(receipt: Receipt) -> None:
             row = attempt(controls.database, receipt.operation)
             assert row["terminal"] is None and row["reservation"] < receipt.order
-            assert view(client, target)["observation"]["quality"] == "historical"
+            fence, = query(
+                controls.database, "SELECT boundary, blocked FROM test_control_observation WHERE scope = ?", target.scope,
+            )
+            assert tuple(fence) == (row["reservation"], 1)
             assert query(
                 controls.database, "SELECT action FROM audit_events WHERE id = ?", row["attempt_event"],
             )[0][0] == "test_control.attempt"
 
-        peer.before_response = committed
+        peer.before_handoff = committed
         response = confirm(client, security, proof)
         assert response.status_code == 200, response.text
         assert response.json() == {"outcome": "verified"}
@@ -379,7 +382,9 @@ def test_operator_stale_preview_after_stop_and_rearm(controls: Case) -> None:
     with controls.run() as (harness, client):
         security = controls.enroll(harness, client)
         barrier = Barrier()
-        controls.peer.after_read = lambda purpose, _reading: barrier.hold() if purpose == "preview" else None
+        controls.peer.after_read = (
+            lambda purpose, reading: barrier.hold() if purpose == "preview" and reading.target == PORT else None
+        )
         arm(harness, client, PORT, "disabled")
         with ThreadPoolExecutor(max_workers=1) as workers:
             late = workers.submit(client.post, f"{PREFIX}/preview", headers=security)
@@ -387,12 +392,21 @@ def test_operator_stale_preview_after_stop_and_rearm(controls: Case) -> None:
                 barrier.arrived()
                 harness.stop()
                 arm(harness, client, OUTLET, "off")
+                controls.peer.auto_effect = False
+                proof = preview(client, security)
+                assert confirm(client, security, proof).json() == {"outcome": "held"}
+                assert [receipt.target for receipt in controls.peer.handoffs] == [OUTLET]
+                controls.peer.settle(controls.peer.handoffs[0], apply=True)
+                harness.attest(cookie(client), OUTLET, "off")
+                assert reconcile(client, security, proof).json() == {"outcome": "reconciled"}
+                arm(harness, client, PORT, "disabled")
             finally:
                 barrier.release.set()
             assert late.result(WAIT).status_code == 409
-        no_handoff(controls.peer)
+        assert [receipt.target for receipt in controls.peer.handoffs] == [OUTLET]
+        controls.peer.auto_effect = True
         assert confirm(client, security, preview(client, security)).json() == {"outcome": "verified"}
-        assert [entry.target for entry in controls.peer.handoffs] == [OUTLET]
+        assert [entry.target for entry in controls.peer.handoffs] == [OUTLET, PORT]
 
 
 @pytest.mark.parametrize(
@@ -983,3 +997,23 @@ def test_operator_reader_writer_order(tmp_path: Path, mutation: str, before_admi
         else:
             assert finished.json() == {"outcome": "verified"}
             assert len(peer.handoffs) == len(peer.effects) == 1
+
+
+def test_operator_late_reconciliation_cannot_close_later_hold(controls: Case) -> None:
+    peer = controls.peer
+    peer.auto_effect = False
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        first = preview(client, security)
+        assert confirm(client, security, first).json() == {"outcome": "held"}
+        peer.settle(peer.handoffs[0], apply=True)
+        harness.attest(cookie(client), OUTLET, "off")
+        assert reconcile(client, security, first).json() == {"outcome": "reconciled"}
+        arm(harness, client, OUTLET, "on")
+        second = preview(client, security)
+        assert confirm(client, security, second).json() == {"outcome": "held"}
+        assert reconcile(client, security, first).status_code == 409
+        assert status(client, second).json()["outcome"] == "held"
+        assert attempt(controls.database, second["operation"])["terminal_event"] is None
+        assert len(peer.handoffs) == 2 and len(peer.effects) == 1

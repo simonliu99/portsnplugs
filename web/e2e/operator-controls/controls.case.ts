@@ -234,12 +234,13 @@ test('keeps the waiting tab pending after the copied journal loses the operation
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await delivered.reached;
   await expect(page.getByRole('status')).toHaveText('Outcome pending');
+  await page.goto('about:blank');
   const copy = await fixture.command('rollback');
   expect(copy.handoffs).toBe(1);
   expect(copy.effects).toBe(0);
   if (!copy.password) throw new Error('Missing synthetic re-enrollment');
   await replaceLogin(page, fixture, { username: fixture.operator.username, password: copy.password });
-  await page.reload();
+  await page.goto(fixture.origin + '/power');
   await expect(page.getByRole('status')).toHaveText('Outcome pending');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
   expect(await fixture.command('recover')).toEqual({ handoffs: 1, effects: 1 });

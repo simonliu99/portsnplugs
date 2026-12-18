@@ -22,7 +22,16 @@ from hub.tests.operator_controls import authority, journal
 from hub.tests.operator_controls.authority import Login
 from hub.tests.operator_controls.custody import Approval, Custody, LedgerEntry, aliases, mapping
 from hub.tests.operator_controls.observations import Observation, Observations, attributed, row_for
-from hub.tests.operator_controls.peer import OUTLET, PORT, STATES, TARGETS, Direction, Reading, Scope, Target
+from hub.tests.operator_controls.peer import (
+    OUTLET,
+    PORT,
+    STATES,
+    TARGETS,
+    Direction,
+    Reading,
+    Scope,
+    Target,
+)
 
 PREFIX = "/api/v1/test-operator-controls"
 HOST = host_actor("synthetic-custodian")
@@ -470,7 +479,10 @@ class Harness:
                     row = self.attempt(conn, slot.id)
                     if row is None or self.active != slot.id or row["terminal"] is not None:
                         raise ValueError("Synthetic hold lost")
-                    if not self.custody.recovery_available or self.custody.version != approval.version:
+                    if (
+                        not self.custody.current(self.owner, approval)
+                        or not self.proof_valid(verified, approval.target)
+                    ):
                         raise conflict("Synthetic custody changed during settlement")
                     self.terminal(conn, row, "verified", verified, current)
                 self.fault("after-terminal-commit")
@@ -619,17 +631,18 @@ class Harness:
                     if exc.status_code != 403:
                         raise
             observation: Observation = self.observations.view(conn, TARGETS[scope])
-            if self.inhibited and observation["quality"] == "current":
-                observation["quality"] = "historical"
+            sources = {target.scope: self.observations.view(conn, target) for target in (PORT, OUTLET)}
+            if self.inhibited:
+                for sample in (observation, *sources.values()):
+                    if sample["quality"] == "current":
+                        sample["quality"] = "historical"
             inventory = Snapshot(
                 conn, Catalog((), None), self.auth.store.clock(), self.auth.store.verify_site(conn),
             )
             return {
                 "observation": observation, "operation": visible, "recovery": current.context[1],
                 "switches": inventory.switches(node), "pdus": inventory.pdus(node),
-                "sources": {
-                    target.scope: self.observations.view(conn, target) for target in (PORT, OUTLET)
-                },
+                "sources": sources,
             }
 
     def router(self) -> APIRouter:
