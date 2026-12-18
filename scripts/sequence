@@ -50,6 +50,7 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     inventory-export|inventory-validation|site-settings|site-import|readiness-hub|browser-http-hub|accounts-hub)
         steps=(checkout python-env python-deps hub-tests) ;;
+    dashboard-control-reads) steps=(checkout python-env python-deps hub-tests) ;;
     origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
         steps=(checkout python-env python-deps hub-tests) ;;
     setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
@@ -76,6 +77,7 @@ case "$focus" in
     browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
     browser-navigation|browser-loss|browser-edit|browser-stale|browser-inventory-feedback|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc|browser-readability|browser-accounts)
         steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
+    browser-control-reads) steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
     demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
     container-start|container-setup|container-browser-http|container-browser-upgrade)
         steps=(checkout web-deps image browser-install container) ;;
@@ -225,6 +227,7 @@ for phase in "${steps[@]}"; do
             live_tests=hub/tests/test_live_readers.py
             nut_tests=hub/tests/test_nut_reader.py
             case "$focus" in
+                dashboard-control-reads) tests=(hub/tests/test_dashboard_control_reads.py) ;;
                 machine-auth) tests=(hub/tests/test_machine_access.py::test_machine_authority) ;;
                 machine-cache) tests=(hub/tests/test_machine_access.py::test_machine_projection_connection_and_errors
                                       hub/tests/test_machine_access.py::test_machine_projection_limit
@@ -452,6 +455,8 @@ for phase in "${steps[@]}"; do
         browser)
             mkdir "$run/browser"
             case "$focus" in
+                browser-control-reads)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" control-reads.spec.ts ;;
                 browser-navigation)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'follows an Ethernet port' ;;
                 browser-loss)

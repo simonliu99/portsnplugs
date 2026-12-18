@@ -12,12 +12,13 @@ from hub.inventory.write import component_order
 from hub.live import ReadSource, live_eligible
 from hub.models import AssetKind, Mode, SourceKind
 from hub.readers.fixture import (
+    AdminState,
     BmcSample,
     FilesystemSample,
     MetricsSample,
+    ObservedSwitchSample,
     PduSample,
     Sample,
-    SwitchSample,
     UpsSample,
 )
 from hub.readers.refresh import Clock
@@ -117,6 +118,7 @@ class Reading(BaseModel):
 class Port(BaseModel):
     id: str
     label: str
+    admin_state: Value[AdminState]
     speed: Value[int]
     vlans: Value[tuple[int, ...]]
     macs: Value[tuple[str, ...]]
@@ -337,7 +339,7 @@ class Snapshot:
             if asset.kind != "switch":
                 continue
             observation, sample = self.observation(asset)
-            samples = {port.id: port for port in sample.ports} if isinstance(sample, SwitchSample) else {}
+            samples = {port.id: port for port in sample.ports} if isinstance(sample, ObservedSwitchSample) else {}
             ports, lags = [], []
             for part in self.parts[asset.id].values():
                 identity = part["id"]
@@ -352,6 +354,7 @@ class Snapshot:
                 port = samples.get(identity)
                 ports.append(Port(
                     id=identity, label=part["label"], link=link,
+                    admin_state=value(port.admin_state if port else None),
                     speed=value(port.speed_mbps if port else None, "Mbps"),
                     vlans=value(port.vlans if port else None), macs=value(port.macs if port else None),
                 ))
