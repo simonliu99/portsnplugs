@@ -76,20 +76,23 @@ export function ObservedState({ text, observed, source, historical }: {
   source: Schema['SourceState'] | null;
   historical: boolean;
 }) {
-  const instant = observed ? source?.sample_at ?? source?.collected_at : null;
+  const instant = source?.sample_at ?? source?.collected_at;
   return (
     <div className="space-y-1">
       <span className="block font-medium">{text}</span>
-      {source && (observed || source.quality !== 'fresh') && (
+      {source && (instant || observed || source.quality !== 'fresh') && (
         <div className="text-sm text-muted-foreground">
           {historical && <span className="block font-semibold">Historical</span>}
           {source.quality !== 'fresh' ? <ObservationQuality quality={source.quality} />
-            : !historical && <span>Fresh at last successful load</span>}
+            : !historical && <span>{observed ? 'Fresh at last successful load' : 'Source fresh at last successful load'}</span>}
           {source.identity === 'mismatch' && source.quality !== 'mismatch' && (
             <strong className="block">Identity mismatch</strong>
           )}
           {instant && Number.isFinite(Date.parse(instant)) && (
-            <time className="block" dateTime={instant}>{timestamp(instant)}</time>
+            <div>
+              {!observed && <span>{source.sample_at ? 'Source sample' : 'Source collection'} · </span>}
+              <time dateTime={instant}>{timestamp(instant)}</time>
+            </div>
           )}
           {source.reason && <span className="block">{source.reason}</span>}
         </div>
