@@ -912,7 +912,9 @@ def production_lockfile_dispositions(f: Fixture, label: str) -> None:
     assert {row: issue for row, issue in gaps.items() if row[0] == "local-link"} == {
         ("local-link", earlier, introduced[earlier]): "#62"
     }
-    assert next(issue for row, issue in gaps.items() if row[0] == "gitlink") == "#63"
+    assert {row: issue for row, issue in gaps.items() if row[0] == "gitlink"} == {
+        ("gitlink", "92a6ae5ea37cf71ca4566729957319725d25f042", introduced[earlier]): "#63"
+    }
     for oid, commit in introduced.items():
         assert f.git("ls-tree", commit, "--", rc.NPM_LOCK, cwd=ROOT) == (
             f"100644 blob {oid}\t{rc.NPM_LOCK}".encode()
@@ -941,7 +943,7 @@ def production_lockfile_dispositions(f: Fixture, label: str) -> None:
                 assert "name" not in child and "_resolved" not in child
 
 
-@case("L-small-clean", "L-small-link", "L-small-origin", "L-other-ref", "L-root-origin",
+@case("L-small-clean", "L-small-link", "L-small-origin", "L-other-ref", "L-root-origin", "L-root-link-flag",
       "L-false", "L-true", "L-true-missing", "L-string")
 def ordinary_lockfile(f: Fixture, label: str) -> None:
     root = f.rev()
@@ -949,6 +951,8 @@ def ordinary_lockfile(f: Fixture, label: str) -> None:
     packages: dict[str, object] = {"": {"name": "root"}, LINK_KEY: entry}
     if label == "L-root-origin":
         packages[""] = {"resolved": OUTSIDE_TARGET}
+    if label == "L-root-link-flag":
+        packages[""] = {"resolved": REGISTRY_TARGET, "link": True}
     if label in ("L-small-origin", "L-other-ref"):
         entry["resolved"] = OUTSIDE_TARGET
     if label == "L-small-link":
@@ -970,7 +974,7 @@ def ordinary_lockfile(f: Fixture, label: str) -> None:
     assert f.rev("HEAD:" + rc.NPM_LOCK) != oid
     if label == "L-other-ref":
         assert f.git("merge-base", "HEAD", "other").decode() == root
-    if label in ("L-small-clean", "L-false"):
+    if label in ("L-small-clean", "L-false", "L-root-link-flag"):
         check_lockfile(f, 0)
     elif label == "L-string":
         check_lockfile(f, 2, "lockfile-content")
