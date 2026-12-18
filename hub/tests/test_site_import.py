@@ -185,7 +185,7 @@ def test_web_format_rejects_invalid_input(tmp_path: Path, monkeypatch: pytest.Mo
                 switch["ports"][0]["credential"] = "synthetic-rejected-marker"
             case "embedded password":
                 pdu["management_address"] = "https://user:synthetic-rejected-marker@pdu-1.example.test"
-        bad_files[case] = encode(data)
+        bad_files[case] = import_fixture() if case == "duplicate asset" else encode(data)
 
     with fixture_client(database) as client:
         headers = write_headers(client, login(client, editor))
