@@ -423,7 +423,11 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                       {options && <> · {protocolNames[options.protocol]}</>}
                       {'ups_name' in source.options && <> · {source.options.ups_name}</>}
                     </div>
-                    {snmp && <Notice tone="warn">{snmpWarning}</Notice>}
+                    {snmp && (
+                      <div className="mt-1 whitespace-normal">
+                        <Notice tone="warn">{snmpWarning}</Notice>
+                      </div>
+                    )}
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {source.enabled ? 'Enabled' : 'Disabled'}
