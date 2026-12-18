@@ -25,7 +25,7 @@ printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{t
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
 case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
+    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser control-browser-build control-browser control-containment demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
     source-check) steps=(checkout) ;;
     portable-checks) steps=(checkout python-env python-deps web-deps "${portable_phases[@]}") ;;
     hub-lint|hub-types) steps=(checkout python-env python-deps "$focus") ;;
@@ -54,6 +54,12 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
         steps=(checkout python-env python-deps hub-tests) ;;
+    control-authority|control-handoff|control-recovery|control-observations)
+        steps=(checkout python-env python-deps hub-lint hub-types hub-tests) ;;
+    control-browser)
+        steps=(checkout python-env python-deps web-deps web-lint web-types browser-install control-browser-build control-browser) ;;
+    control-containment)
+        steps=(checkout python-env python-deps web-deps hub-tests api-types image assets browser-install control-containment) ;;
     machine-auth|machine-cache|machine-cache-disclosure)
         steps=(checkout python-env python-deps hub-tests) ;;
     machine-lifecycle|machine-serving)
@@ -285,6 +291,14 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_serve.py::test_launcher_passes_existing_database
                            hub/tests/test_serve.py::test_launcher_refuses_marker_only) ;;
                 generic-site) tests=(hub/tests/test_generic_site.py) ;;
+                control-authority)
+                    tests=(hub/tests/test_operator_controls.py -k 'authority or stale_grant or grant_audit or two_sessions or stale_preview') ;;
+                control-handoff)
+                    tests=(hub/tests/test_operator_controls.py -k 'one_handoff or second_state or final_refusals or second_identity or writer_order') ;;
+                control-recovery)
+                    tests=(hub/tests/test_operator_controls.py -k 'commit_evidence or unsettled_result or readback or arrival or reopen or reconciliation or journal') ;;
+                control-observations) tests=(hub/tests/test_operator_controls.py -k 'poll_boundaries or reopen_snapshot') ;;
+                control-containment) tests=(hub/tests/test_operator_controls_containment.py) ;;
                 setup-first) tests=(hub/tests/test_setup.py::test_setup_creates_first_editor_once) ;;
                 setup-code) tests=(hub/tests/test_setup.py::test_wrong_code_refused_before_hashing hub/tests/test_setup.py::test_valid_code_with_invalid_account_keeps_setup_armed) ;;
                 setup-closed) tests=(hub/tests/test_setup.py::test_setup_closed_when_any_account_exists) ;;
@@ -485,6 +499,14 @@ for phase in "${steps[@]}"; do
                 *)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" ;;
             esac ;;
+        control-browser-build)
+            step "$phase" 120 npm --prefix web run build -- --config e2e/operator-controls/vite.config.ts \
+                --outDir "$run/control-static" ;;
+        control-browser)
+            mkdir "$run/control-browser"
+            check "$phase" 140 "$python" -m hub.tests.operator_controls.browser "$run/control-browser" "$run/control-static" ;;
+        control-containment)
+            check "$phase" 360 deploy/tests/operator-controls.sh "$image" "$run" "$project" "$python" ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;
         deploy)
             check "$phase" 240 deploy/tests/deploy.sh "$image" "$run" "$project"
