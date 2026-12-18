@@ -1,8 +1,9 @@
+import asyncio
 import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -26,8 +27,8 @@ from hub.tests.operator_controls.peer import (
     PORT,
     Direction,
     Peer,
-    ReadPurpose,
     Reading,
+    ReadPurpose,
     Receipt,
     State,
     Target,
@@ -61,8 +62,8 @@ class Case:
     ticks: list[int]
     peer: Peer
     custody: Custody
-    editor: Account
-    other: Account
+    editor: Account = field(repr=False)
+    other: Account = field(repr=False)
 
     @contextmanager
     def run(
@@ -91,7 +92,7 @@ def controls(tmp_path: Path) -> Case:
 def cookie(client: TestClient) -> str:
     token = client.cookies.get(SESSION_COOKIE)
     assert token is not None
-    return token
+    return str(token)
 
 
 def arm(harness: Harness, client: TestClient, target: Target, desired: Direction) -> None:
@@ -108,11 +109,15 @@ def preview(client: TestClient, security: dict[str, str]) -> dict[str, Any]:
 
 
 def confirm(client: TestClient, security: dict[str, str], proof: dict[str, Any]) -> httpx.Response:
-    return client.post(f"{PREFIX}/confirm", headers=security, json={key: proof[key] for key in ("token", "operation")})
+    reply: httpx.Response = client.post(
+        f"{PREFIX}/confirm", headers=security, json={key: proof[key] for key in ("token", "operation")},
+    )
+    return reply
 
 
 def status(client: TestClient, proof: dict[str, Any]) -> httpx.Response:
-    return client.get(f"{PREFIX}/status/{proof['operation']}")
+    reply: httpx.Response = client.get(f"{PREFIX}/status/{proof['operation']}")
+    return reply
 
 
 def view(client: TestClient, target: Target, operation: str = "") -> dict[str, Any]:
@@ -123,7 +128,10 @@ def view(client: TestClient, target: Target, operation: str = "") -> dict[str, A
 
 
 def reconcile(client: TestClient, security: dict[str, str], proof: dict[str, Any]) -> httpx.Response:
-    return client.post(f"{PREFIX}/reconcile", headers=security, json={"operation": proof["operation"]})
+    reply: httpx.Response = client.post(
+        f"{PREFIX}/reconcile", headers=security, json={"operation": proof["operation"]},
+    )
+    return reply
 
 
 def attempt(db: Path, operation: str) -> sqlite3.Row:
@@ -146,6 +154,7 @@ def test_operator_authority(controls: Case) -> None:
             bootstrap = anon.get("/auth/bootstrap")
             assert bootstrap.status_code == 200
             assert anon.post(f"{PREFIX}/preview", headers=security).status_code == 401
+            anon.cookies.clear()
             assert anon.get("/api/machine/v1/sources", headers=machine).status_code == 200
             assert anon.get(f"{PREFIX}/view/port", headers=machine).status_code == 403
             for method, path, kwargs in (
@@ -430,17 +439,16 @@ def test_operator_final_refusals(controls: Case, fault: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("field", "value"), [("peer", "wrong"), ("profile", "wrong"), ("configuration", 2), ("authenticated", False)],
+    ("target", "authenticated"),
+    [(replace(PORT, peer="wrong"), True), (replace(PORT, profile="wrong"), True),
+     (replace(PORT, configuration=2), True), (PORT, False)],
 )
-def test_operator_second_identity(controls: Case, field: str, value: str | int | bool) -> None:
-    from dataclasses import replace
-
+def test_operator_second_identity(controls: Case, target: Target, authenticated: bool) -> None:
     with controls.run() as (harness, client):
         security = controls.enroll(harness, client)
         arm(harness, client, PORT, "disabled")
         proof = preview(client, security)
-        target = PORT if field == "authenticated" else replace(PORT, **{field: value})
-        controls.peer.answers["preflight"] = (target, "enabled", field != "authenticated")
+        controls.peer.answers["preflight"] = (target, "enabled", authenticated)
         assert confirm(client, security, proof).json() == {"outcome": "no-send"}
         no_handoff(controls.peer)
 
@@ -758,3 +766,195 @@ def test_operator_contradictory_journal(controls: Case) -> None:
         with pytest.raises(Exception, match="Synthetic.*"):
             harness.authorize_arm(cookie(client), approval)
         assert len(controls.peer.handoffs) == len(controls.peer.effects) == 1
+
+
+def test_operator_canceled_waiter_keeps_writer_owner(controls: Case) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        barrier = Barrier()
+        controls.peer.before_response = lambda _receipt: barrier.hold()
+
+        async def cancel_request() -> None:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=client.app), base_url=ORIGIN, cookies=client.cookies,
+            ) as transport:
+                waiter = asyncio.create_task(transport.post(
+                    PREFIX + "/confirm", headers=security,
+                    json={"token": proof["token"], "operation": proof["operation"]},
+                ))
+                try:
+                    await asyncio.to_thread(barrier.arrived)
+                    waiter.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await waiter
+                    assert harness.active == proof["operation"]
+                    response = await transport.post(
+                        PREFIX + "/reconcile", headers=security, json={"operation": proof["operation"]},
+                    )
+                    assert response.status_code == 409
+                    replay = await transport.post(
+                        PREFIX + "/confirm", headers=security,
+                        json={"token": proof["token"], "operation": proof["operation"]},
+                    )
+                    assert replay.status_code == 409
+                finally:
+                    barrier.release.set()
+
+        assert client.portal is not None
+        client.portal.call(cancel_request)
+    assert harness.active is None
+    assert attempt(controls.database, proof["operation"])["terminal"] == "verified"
+    assert len(controls.peer.handoffs) == len(controls.peer.effects) == 1
+
+
+@pytest.mark.parametrize("settlement", ("before-read", "after-read", "none"))
+def test_operator_verification_is_post_settlement(controls: Case, settlement: str) -> None:
+    peer = controls.peer
+    peer.auto_effect = False
+    peer.answers["verify"] = (OUTLET, "off", True)
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        if settlement == "before-read":
+            peer.before_response = lambda receipt: peer.settle(receipt, apply=True)
+        elif settlement == "after-read":
+            def settle_after_sample(purpose: ReadPurpose, _reading: Reading) -> None:
+                if purpose == "verify":
+                    peer.settle(peer.handoffs[0], apply=True)
+
+            peer.after_read = settle_after_sample
+        restored = confirm(client, security, proof)
+        assert restored.status_code == 200, restored.text
+        row = attempt(controls.database, proof["operation"])
+        observed = view(client, OUTLET)["observation"]
+        if settlement == "before-read":
+            assert row["terminal"] == restored.json()["outcome"] == "verified"
+            assert row["boundary"] == observed["boundary"]
+            assert row["terminal_event"] is not None
+        else:
+            assert restored.json()["outcome"] == "held"
+            assert row["terminal_event"] is None
+            assert row["reservation"] == observed["boundary"]
+        assert len(peer.handoffs) == 1
+
+
+@pytest.mark.parametrize("mutation", ("change", "disable", "delete", "recreate", "enable", "remap", "create-unrelated"))
+@pytest.mark.parametrize("before_admission", (True, False))
+def test_operator_reader_writer_order(tmp_path: Path, mutation: str, before_admission: bool) -> None:
+    from hub.inventory.seed import import_seed
+    from hub.inventory.write import DiscoveredComponent
+    from hub.readers.device import Found
+    from hub.readers.device import Target as ReaderTarget
+    from hub.tests.readers import READERS, SITE_ID, reader_site
+    from hub.tests.support import INVENTORY, write_headers
+
+    database, site = reader_site(tmp_path / "live")
+    clock = TestClock()
+    raw = Path("fixtures/seeds/dual.yaml").read_bytes().replace(b"site_id: demo-dual", f"site_id: {SITE_ID}".encode())
+    import_seed(database, raw, "synthetic seed", clock(), expected_profile=f"live:{SITE_ID}")
+    account, operator = provision(database, "editor"), provision(database, "editor")
+    peer = Peer(Timeline(), lambda: 0, lambda: stamp(clock()))
+    custody = Custody(peer, frozenset((PORT, OUTLET)))
+    reader_calls: list[str | None] = []
+
+    async def read_switch(target: ReaderTarget, identity: str | None) -> Found:
+        assert target.host == "127.0.0.1"
+        reader_calls.append(identity)
+        return Found(
+            ("synthetic-test-switch",), "synthetic-read",
+            components=tuple(DiscoveredComponent("port", key) for key in ("p1", "p2", "p3")),
+        )
+
+    app = create_app(
+        database=database, site=site, origin=ORIGIN, clock=clock, schedule=False,
+        egress=lambda address: str(address) == "127.0.0.1", readers={"snmp-switch": read_switch},
+        announce=lambda _line: None,
+    )
+    harness = Harness(app, ORIGIN, custody, fresh=True)
+    with TestClient(app, base_url=ORIGIN) as client, closing(TestClient(app, base_url=ORIGIN)) as other:
+        security = login(client, Account(account.username, harness.enroll(account.username)))
+        admin = login(other, operator)
+        draft = {
+            "asset_id": "fabric", "adapter": "snmp-switch", "host": "127.0.0.1",
+            "credential": {"community": "only-synthetic-reader"},
+        }
+
+        def create_source() -> str:
+            reply = other.post(READERS, headers=admin, json=draft)
+            assert reply.status_code == 201, reply.text
+            return str(reply.json()["id"])
+
+        def enable_source(source: str) -> None:
+            reply = other.post(
+                f"{READERS}/{source}/enable", headers={**admin, "If-Match": '"reader-1"'},
+                json={"identity": "synthetic-test-switch"},
+            )
+            assert reply.status_code == 200, reply.text
+
+        source_id = create_source()
+        source = f"{READERS}/{source_id}"
+        enable_source(source_id)
+        assert reader_calls == ["synthetic-test-switch"]
+        arm(harness, client, PORT, "disabled")
+        proof = preview(client, security)
+        barrier = Barrier()
+        location = "before-writer" if before_admission else "after-handoff"
+        harness.fault = lambda stage: barrier.hold() if stage == location else None
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            result = workers.submit(confirm, client, security, proof)
+            try:
+                barrier.arrived()
+                match mutation:
+                    case "change":
+                        reply = other.patch(
+                            source, headers={**admin, "If-Match": '"reader-1"'}, json={"interval_seconds": 90},
+                        )
+                        assert reply.status_code == 200, reply.text
+                    case "disable":
+                        assert other.post(source + "/disable", headers=admin).status_code == 200
+                    case "delete":
+                        assert other.delete(source, headers=admin).status_code == 204
+                    case "recreate":
+                        assert other.delete(source, headers=admin).status_code == 204
+                        replacement = create_source()
+                        assert replacement != source_id
+                        enable_source(replacement)
+                    case "enable":
+                        assert other.post(source + "/disable", headers=admin).status_code == 200
+                        enable_source(source_id)
+                        assert len(reader_calls) == 2
+                    case "remap":
+                        ended = other.patch(
+                            INVENTORY + "/links/network-compute", headers=write_headers(other, admin), json={"end": True},
+                        )
+                        assert ended.status_code == 200, ended.text
+                        remapped = other.post(INVENTORY + "/links", headers=write_headers(other, admin), json={
+                            "kind": "ethernet", "a": {"asset_id": "fabric", "component_id": "p2"},
+                            "b": {"asset_id": "compute", "component_id": "eth0"},
+                            "confirmed": True, "evidence_note": "Synthetic verified link",
+                        })
+                        assert remapped.status_code == 201, remapped.text
+                    case "create-unrelated":
+                        added = other.post(
+                            READERS, headers=admin, json={
+                                "adapter": "nut", "host": "127.0.0.1", "name": "Unrelated synthetic UPS",
+                                "options": {"ups_name": "synthetic"},
+                            },
+                        )
+                        assert added.status_code == 201, added.text
+                    case _:
+                        raise AssertionError(mutation)
+                assert other.get("/api/v1/networking").status_code == 200
+            finally:
+                barrier.release.set()
+            finished = result.result(WAIT)
+        assert peer.reads[1][0] == "preflight" and peer.reads[1][1].state == "enabled"
+        if before_admission and mutation != "create-unrelated":
+            assert finished.json() == {"outcome": "no-send"}
+            no_handoff(peer)
+        else:
+            assert finished.json() == {"outcome": "verified"}
+            assert len(peer.handoffs) == len(peer.effects) == 1

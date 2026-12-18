@@ -56,6 +56,9 @@ case "$focus" in
         steps=(checkout python-env python-deps hub-tests) ;;
     control-authority|control-handoff|control-recovery|control-observations)
         steps=(checkout python-env python-deps hub-lint hub-types hub-tests) ;;
+    control-tests)
+        steps=(checkout python-env python-deps web-deps hub-lint hub-types web-lint web-types hub-tests
+            browser-install control-browser-build control-browser) ;;
     control-browser)
         steps=(checkout python-env python-deps web-deps web-lint web-types browser-install control-browser-build control-browser) ;;
     control-containment)
@@ -291,12 +294,14 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_serve.py::test_launcher_passes_existing_database
                            hub/tests/test_serve.py::test_launcher_refuses_marker_only) ;;
                 generic-site) tests=(hub/tests/test_generic_site.py) ;;
+                control-tests)
+                    tests=(hub/tests/test_operator_controls.py hub/tests/test_operator_controls_containment.py) ;;
                 control-authority)
                     tests=(hub/tests/test_operator_controls.py -k 'authority or stale_grant or grant_audit or two_sessions or stale_preview') ;;
                 control-handoff)
-                    tests=(hub/tests/test_operator_controls.py -k 'one_handoff or second_state or final_refusals or second_identity or writer_order') ;;
+                    tests=(hub/tests/test_operator_controls.py -k 'one_handoff or second_state or final_refusals or second_identity or writer_order or canceled_waiter') ;;
                 control-recovery)
-                    tests=(hub/tests/test_operator_controls.py -k 'commit_evidence or unsettled_result or readback or arrival or reopen or reconciliation or journal') ;;
+                    tests=(hub/tests/test_operator_controls.py -k 'commit_evidence or unsettled_result or readback or arrival or reopen or reconciliation or journal or verification_is_post_settlement') ;;
                 control-observations) tests=(hub/tests/test_operator_controls.py -k 'poll_boundaries or reopen_snapshot') ;;
                 control-containment) tests=(hub/tests/test_operator_controls_containment.py) ;;
                 setup-first) tests=(hub/tests/test_setup.py::test_setup_creates_first_editor_once) ;;

@@ -20,7 +20,7 @@ class Observation(TypedDict):
 
 
 def row_for(conn: sqlite3.Connection, scope: Scope) -> sqlite3.Row:
-    row = conn.execute("SELECT * FROM test_control_observation WHERE scope = ?", (scope,)).fetchone()
+    row: sqlite3.Row | None = conn.execute("SELECT * FROM test_control_observation WHERE scope = ?", (scope,)).fetchone()
     if row is None:
         raise ValueError("Missing synthetic observation boundary")
     return row

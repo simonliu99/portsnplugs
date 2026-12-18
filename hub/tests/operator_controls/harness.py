@@ -88,6 +88,7 @@ class Harness:
         self.active: str | None = None
         self.closing = False
         self.inhibited = False
+        self.stopped: str | None = None
         self.reconciling = False
         self.fault: Hook = no_fault
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-control-writer")
@@ -195,6 +196,15 @@ class Harness:
                 ).fetchone() is not None
             ):
                 raise conflict("Synthetic action unavailable")
+            for operation, entry in self.custody.ledger.items():
+                if entry.attempted and operation not in self.custody.gaps:
+                    try:
+                        outcome, _boundary = self.read_result(conn, operation)
+                    except ValueError:
+                        outcome = "unknown"
+                    if outcome not in ("verified", "no-send", "reconciled"):
+                        self.inhibited = True
+                        raise conflict("Synthetic journal continuity unavailable")
             self.arm = Arm(token_hex(16), approval, self.peer.monotonic() + ARM_SECONDS)
 
     def check_approval(
@@ -255,7 +265,7 @@ class Harness:
         with self.custody.lock:
             slot = self.slot
             self.arm = self.slot = None
-            self.custody.invalidate()
+            self.stopped = self.active
         if slot is not None:
             self.record_no_attempt(slot)
 
@@ -328,7 +338,9 @@ class Harness:
         self.fault("after-reservation-commit")
 
     def attempt(self, conn: sqlite3.Connection, operation: str) -> sqlite3.Row | None:
-        row = conn.execute("SELECT * FROM test_control_attempt WHERE operation = ?", (operation,)).fetchone()
+        row: sqlite3.Row | None = conn.execute(
+            "SELECT * FROM test_control_attempt WHERE operation = ?", (operation,),
+        ).fetchone()
         if row is not None and not journal.matches(
             conn, row["attempt_event"], "attempt", site=self.site, subject=operation, scope=row["scope"],
             state=row["desired"], boundary=row["reservation"], account=row["account"],
@@ -438,6 +450,7 @@ class Harness:
                         preview is None or proof.started <= preview.started or proof.state != preview.state
                         or not self.proof_valid(proof, approval.target) or self.peer.monotonic() >= slot.expires
                         or stamp(self.auth.store.clock()) >= current.expires_at or self.active != slot.id
+                        or self.stopped == slot.id
                         or row is None or row["terminal"] is not None or row["arm"] != slot.arm.id
                         or row["recovery"] != self.context[1] or not row_for(conn, approval.target.scope)["blocked"]
                     ):
@@ -476,7 +489,7 @@ class Harness:
             return self.perform(slot, request)
         finally:
             with self.custody.lock:
-                self.active = None
+                self.active = self.stopped = None
 
     async def confirm(self, request: Request, body: Confirmation) -> Outcome:
         slot = self.consume(request, body)
@@ -585,6 +598,9 @@ class Harness:
             with self.custody.lock:
                 self.inhibited = True
             outcome, boundary = "unknown", None
+        if outcome == "unknown" and entry.attempted and operation not in self.custody.gaps:
+            with self.custody.lock:
+                self.inhibited = True
         return {"outcome": outcome, "boundary": boundary}
 
     def view(
@@ -601,6 +617,8 @@ class Harness:
                     if exc.status_code != 403:
                         raise
             observation: Observation = self.observations.view(conn, TARGETS[scope])
+            if self.inhibited and observation["quality"] == "current":
+                observation["quality"] = "historical"
             inventory = Snapshot(
                 conn, Catalog((), None), self.auth.store.clock(), self.auth.store.verify_site(conn),
             )
