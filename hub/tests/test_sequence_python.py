@@ -177,6 +177,12 @@ def dispatch(root: Path, args: list[str]) -> int:
     with (root / "phase.calls").open("a") as output:
         print(phase, file=output)
     with Path(log).open("w") as output:
+        if os.environ.get("SEQUENCE_TEST_BROWSER_ALARM") == "1":
+            if phase in {"python-env", "python-deps", "web-deps", "web-build", "browser-install"}:
+                return 0
+            if phase == "browser":
+                (root / "browser-command.json").write_text(json.dumps(command))
+                return 0
         if phase in {"checkout", "host-python", "docs-smoke"}:
             rc = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=20).returncode
             if rc == 0 and phase == "docs-smoke":
