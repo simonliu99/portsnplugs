@@ -213,17 +213,36 @@ Release acceptance requires the approved receipt SHA-256 and a `confirm.txt` wit
 | Trees and names | Visited trees reconcile with the inventory, with tests for empty subtrees, unsafe entries, and separate path and ref names. |
 | Annotated tags | The snapshot's annotated tags and the candidate object are scanned. Preflight and postflight bind the tag, peeled commit, tree and exact ref listing to the approved receipt. |
 | Whole-input scanning | Each wrapper at or below 99,000 bytes is one export. Each applicable pass must return its final-line canary. Synthetic long-span controls cover the pinned cross-line rules and long single-line findings. |
+| Historical npm origins | The tree walk selects every version at `web/package-lock.json` across the checked ref snapshot, regardless of size. The checker classifies each distinct regular blob once and uses the combined-diff introductions for finding locations. |
 | Path rules | Constructed basenames preserve the five path-rule classes. Path-only findings still apply when a content gap clears the bytes for scanning. |
 | Terms | Owner literals match raw bytes of in-scope blobs, commits and tags, plus every typed name. Blob matches are expanded to each introduction. |
 | Push isolation | The documented block is replayed in zsh against synthetic repositories to check endpoint and scope refusal, exact object transfer, cleanup and retry. |
 
 A scanner gap needs a hand-reviewed row in `scripts/release-check-gaps.tsv` for the exact kind, object ID, introducing commit ID or `-` for a commit or tag object, and issue. The scanner gap kinds are `binary`, `lfs`, `gitlink`, and `oversize`. For an oversized npm lockfile, review the dependency versions, resolved origins and any URL userinfo before approving its `oversize` row.
 
-A `local-link` disposition requires every introduction of the blob to be at `web/package-lock.json` and have its own exact row. A qualifying value is the relative target of a `link: true` entry. Its normalized location, measured from the lockfile directory, must identify a concrete package descriptor in the same `packages` map. The literal, URL-decoded and normalized paths must have no scheme, host, userinfo, query, or fragment. Normalizing the literal and URL-decoded forms must stay within the repository root at every step. The receipt counts approved links separately. A resolved value outside the public npm registry and the exact local-link disposition is a finding. The local-link row provides no scanner size clearance.
+A lockfile must be a regular blob containing strict UTF-8 JSON, an integer `lockfileVersion` of `3`, and a `packages` object with object values. Duplicate decoded keys, non-JSON numeric constants and non-Boolean package `link` flags make an input unsupported. Explicit `resolved` values require a string beginning with `https://registry.npmjs.org/` and no URL userinfo. Each package with `link: true` counts as one finding unless it qualifies under the reviewed historical exception. Other `resolved` fields remain independently subject to the registry check.
+
+D62-3 approves one `local-link` entry in blob `5aa3494b2387fa4563382ee2e5b5dfa800ed73af`, introduced only at `web/package-lock.json` in `e77d56e4c3cc13ee919493df1f15250f08c6a754`. The exact `#62` disposition covers `node_modules/@simonliu99/core` with Boolean `link: true` and literal target `vendor/core`. An inherited merge preserves that introduction set. A copy, restoration or merge that selects the same bytes with a mode different from both parents adds an introduction and invalidates the exception. The receipt counts the approved link separately. Approve scanner size gaps independently for every introduction that needs one.
+
+The empty package key may omit `resolved` as root metadata. D62-4 approves the seven exact omissions below. The local descriptor supplies the target for the reviewed link. The six bundled children belong to the explicitly resolved public-registry `@tailwindcss/oxide-wasm32-wasi` archive. Each child's exact fallback name and version also parse as a named registry version. The checker uses the reviewed blob and key pairs directly.
+
+| Blob | Exact package key | Reviewed source |
+| --- | --- | --- |
+| `5aa3494b2387fa4563382ee2e5b5dfa800ed73af` | `vendor/core` | Concrete local descriptor |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core` | `@emnapi/core@1.11.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/runtime` | `@emnapi/runtime@1.11.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/wasi-threads` | `@emnapi/wasi-threads@1.2.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@napi-rs/wasm-runtime` | `@napi-rs/wasm-runtime@1.2.2` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@tybys/wasm-util` | `@tybys/wasm-util@0.10.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/tslib` | `tslib@2.8.1` |
+
+For every other nonroot non-link entry, omitting `resolved` makes the version unsupported. Changing the bytes, including formatting, requires explicit supported resolutions or a new owner-approved disposition and checker review for each retained omission in that blob. The receipt binds the checker to the reviewed revision and tree and binds the TSV to `gaps-sha256`.
 
 The receipt counts each unresolved lockfile origin once per blob as an unexcepted finding. The owner's `private/findings.tsv` expands each origin to every introduction of that blob. Each `lockfile-origin` row carries the blob ID, introducing commit and path, with the usual owner-term path redaction. These rows use pass, line and column zero and a dash for the scanner rule. They omit the raw resolution value. Several origins at the same introduction can produce identical location rows.
 
-An unresolved historical gitlink requires the exact disposition from issue #63. The checker continues scanning the remaining in-scope inputs, records unresolved gap and finding counts, and still exits 2. A gap clears only the scanner content refusal. The owner term pass still scans in-scope object bytes covered by a gap.
+An unreadable or unsupported lockfile version causes exit 2 with `lockfile-content`, including binary and LFS content and a symlink, directory or gitlink at the lockfile path. A scanner gap clears only the applicable export requirement. The owner term pass still scans raw in-scope object bytes covered by a gap. Missing Git objects retain their `missing-object` refusal.
+
+The checker records gap counts before an unresolved binary, LFS or size gap blocks export preparation. Within that branch, `lockfile-content` takes precedence when pending, and the receipt records zero exports and canaries. When export can proceed, failures in either scanner pass or the owner term pass retain their own refusal reasons and the counts reached so far. After those passes finish, a pending `lockfile-content` takes precedence over a pending `gitlink`. Either takes precedence over findings. The historical gitlink at the path reviewed in issue #63 retains its exact scanner gap disposition.
 
 Exceptions in `scripts/release-check-exceptions.tsv` bind a rule, object ID, line and column to a reviewed class. Path, ref and path-rule findings cannot use that file. Author, committer and tagger email matches inside parsed identity addresses are counted separately. The check excludes image layers, the registry, hosted logs and artifacts, historical gitlink target contents and encoded owner literals. A Gitleaks MIME skip refuses the release with `canary-missing`. That refusal has no gap row form. A scanner pin change requires review of the default rule families, path rules, archive detection and all archive pins.
 
@@ -244,7 +263,7 @@ The commit and tag identity check accounts for Gitleaks anchoring columns at the
 | Invocation and inputs | `usage`, `run-dir`, `checkout-dirty`, `platform`, `scanner-digest`, `scanner-version`, `exceptions-format`, `gaps-format` |
 | Snapshot and objects | `endpoint`, `clone`, `snapshot-mismatch`, `shallow`, `grafts`, `replace-ref`, `ref-target`, `tag-target`, `missing-object`, `diff-framing`, `inventory-mismatch`, `tree-inventory-mismatch`, `unsafe-name`, `tree-mode` |
 | Candidate | `tag-missing`, `tag-lightweight`, `tag-name`, `tag-peel`, `head-not-master`, `head-not-in-snapshot`, `tag-published-mismatch` |
-| Scan | `binary`, `lfs`, `gitlink`, `oversize`, `scanner-exit`, `scanner-report`, `unknown-export`, `canary-missing`, `canary-count`, `ambiguous-coordinates` |
+| Scan | `binary`, `lfs`, `gitlink`, `oversize`, `lockfile-content`, `scanner-exit`, `scanner-report`, `unknown-export`, `canary-missing`, `canary-count`, `ambiguous-coordinates` |
 | Owner data | `terms-format`, `terms-empty`, `terms-mode`, `terms-worktree`, `dispositions-missing`, `dispositions-format`, `terms-changed` |
 | Process and output | `unsafe-output`, `interrupted`, `internal` |
 | Confirm | `receipt-digest`, `receipt-format`, `receipt-invariant`, `receipt-not-release`, `remote`, `snapshot-hash`, `local-tag`, `confirm-exists`, `confirm-sequence`, `snapshot-drift`, `readback-tag`, `readback-drift` |

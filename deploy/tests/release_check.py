@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from unittest.mock import patch
 
 from scripts import release_check as rc
@@ -116,9 +117,10 @@ class Fixture:
         self.git("tag", "-a", name, "-m", message, target)
         return self.rev(f"refs/tags/{name}")
 
-    def gaps(self, *rows: tuple[str, str, str]) -> None:
+    def gaps(self, *rows: tuple[str, str, str] | tuple[str, str, str, str]) -> None:
         rc.write_rows(self.policy / "release-check-gaps.tsv",
-                      [("kind", "object", "commit", "issue"), *[(*row, "#62") for row in rows]])
+                      [("kind", "object", "commit", "issue"),
+                       *[(*row, "#62") if len(row) == 3 else row for row in rows]])
 
     def exceptions(self, *rows: tuple[object, ...]) -> None:
         rc.write_rows(self.policy / "release-check-exceptions.tsv",
@@ -308,7 +310,7 @@ def restored_content(f: Fixture, label: str) -> None:
         assert result["dispositioned"] == ("2" if label == "T8" else "1")
 
 
-@case("W9", "W10", "W11", "W12", "W13", "W14", "W15a", "W15b")
+@case("W9", "W10", "W11", "W12", "W13", "W14", "W15a", "W15b", "L-missing")
 def unsupported_history(f: Fixture, label: str) -> None:
     f.prepare_remote()
     hooks = rc.Hooks()
@@ -339,9 +341,13 @@ def unsupported_history(f: Fixture, label: str) -> None:
 
         hooks.after_clone = mark_shallow
         reason = "shallow"
-    elif label == "W14":
-        old = f.rev("HEAD:seed.txt")
-        f.write("seed.txt", b"replacement\n")
+    elif label in ("W14", "L-missing"):
+        path = "seed.txt" if label == "W14" else rc.NPM_LOCK
+        if label == "L-missing":
+            f.write(path, lockfile_payload())
+            f.commit()
+        old = f.rev("HEAD:" + path)
+        f.write(path, b"replacement\n" if label == "W14" else lockfile_payload(padding="new"))
         f.commit()
         f.push("master")
 
@@ -407,7 +413,8 @@ def object_classification(f: Fixture, label: str) -> None:
         if label == "W21c":
             f.write("ordinary.txt", PRIVATE_IP)
             f.commit()
-        result = f.check(0 if label == "W21a" else 2, "none" if label == "W21a" else "gitlink")
+        result = (check_lockfile(f, 2, "gitlink", expected_findings=1) if label == "W21c"
+                  else f.check(0 if label == "W21a" else 2, "none" if label == "W21a" else "gitlink"))
         assert result["gaps"] == ("1" if label == "W21a" else "0")
         assert result["unresolved_gaps"] == ("0" if label == "W21a" else "1")
         assert_canaries(result)
@@ -701,62 +708,414 @@ def content_bounds(f: Fixture, label: str) -> None:
                     "names 403 refs 2 exports 0 gaps 0 local-links 0 unresolved-gaps 0\n") in f.output, receipt
 
 
-@case("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9")
+REGISTRY_TARGET = rc.NPM_REGISTRY + "synthetic/-/synthetic-1.0.0.tgz"
+LOCAL_TARGET = "vendor/synthetic"
+LINK_KEY = "node_modules/synthetic"
+OUTSIDE_TARGET = "https://origin.example.invalid/synthetic.tgz"
+
+
+def lockfile_payload(packages: dict[str, object] | None = None, **metadata: object) -> bytes:
+    if packages is None:
+        packages = {"": {"name": "root"}, LINK_KEY: {"resolved": REGISTRY_TARGET}}
+    return json.dumps({"lockfileVersion": 3, "packages": packages, **metadata}).encode()
+
+
+def check_lockfile(f: Fixture, status: int, reason: str = "none", *,
+                   locations: Sequence[tuple[str, str, str]] = (), approvals: int = 0,
+                   gaps: int = 0, unresolved: int = 0, passes: int = 2,
+                   expected_findings: int = 0, owner: bool = False, hooks: rc.Hooks | None = None,
+                   classified_origins: Sequence[str] = (), pending: bool = False,
+                   private_values: Sequence[str] = ()) -> dict[str, str]:
+    diagnostics: list[bytes] = []
+    saw_passes: list[tuple[int, int]] = []
+    classify = rc.classify_lockfiles
+    scan = rc.scan_pass
+
+    def observe_classifier(history: rc.History, rows: rc.Gaps, counts: dict[str, int],
+                          log: BinaryIO) -> tuple[bool, dict[str, int]]:
+        write = log.write
+
+        def record(data: bytes) -> int:
+            diagnostics.append(data)
+            return write(data)
+
+        with patch.object(log, "write", record):
+            return classify(history, rows, counts, log)
+
+    def observe_scan(session: rc.Session, scanner: Path, number: int, config: Path,
+                     manifest: dict[str, rc.Export]) -> tuple[list[rc.Hit], int]:
+        hits, count = scan(session, scanner, number, config, manifest)
+        assert count == len(manifest) > 0
+        saw_passes.append((number, count))
+        return hits, count
+
+    with (patch.object(rc, "classify_lockfiles", observe_classifier),
+          patch.object(rc, "scan_pass", observe_scan)):
+        receipt = f.check(status, reason, owner=owner, hooks=hooks)
+    assert [number for number, _ in saw_passes] == list(range(1, passes + 1))
+    assert int(receipt["canary_found"]) == sum(count for _, count in saw_passes)
+    if passes == 2:
+        assert_canaries(receipt)
+    elif passes == 0:
+        assert receipt["exports"] == receipt["canary_expected"] == "0"
+    origins = {oid for oid, _, _ in locations}
+    assert int(receipt["findings"]) == int(receipt["unexcepted"]) == len(origins) + expected_findings
+    assert int(receipt["local_links"]) == approvals, f"expected {approvals} approved local links"
+    assert int(receipt["gaps"]) == gaps and int(receipt["unresolved_gaps"]) == unresolved
+
+    findings_path = f.last_run / "private/findings.tsv"
+    if passes == 2:
+        assert findings_path.is_file()
+    findings = f.findings() if findings_path.is_file() else []
+    origin_rows = [row for row in findings if row[2] == "lockfile-origin"]
+    expected_rows = [["0", "-", "lockfile-origin", oid, "0", "0", commit, name]
+                     for oid, commit, name in locations]
+    assert sorted(origin_rows) == sorted(expected_rows), "lockfile origin locations differ"
+    writes = [f"unresolved-lockfile-origins {oid} count 1\n".encode()
+              for oid in sorted(origins.union(classified_origins))]
+    if pending or reason == "lockfile-content":
+        writes.append(b"pending lockfile-content\n")
+    assert diagnostics == writes, "lockfile classifier writes differ"
+
+    public_and_classified = [f.output.encode(), f.receipt().read_bytes(), *diagnostics]
+    if findings_path.exists():
+        public_and_classified.append(findings_path.read_bytes())
+    assert all(value.encode() not in item for item in public_and_classified for value in private_values)
+    return receipt
+
+
+def merge_lockfile(f: Fixture, introduction: str, parent_without: str, mode: bytes) -> str:
+    oid = f.rev(f"{introduction}:{rc.NPM_LOCK}")
+    web = f.object("tree", blob_entry(mode, b"package-lock.json", oid))
+    tree = f.object("tree", blob_entry(b"100644", b"seed.txt", f.rev("HEAD:seed.txt"))
+                    + blob_entry(b"40000", b"web", web))
+    merged = f.git("commit-tree", tree, "-p", introduction, "-p", parent_without,
+                   data=b"synthetic merge\n").decode()
+    f.git("reset", "--hard", "-q", merged)
+    assert f.git("ls-tree", merged + "^1", "--", rc.NPM_LOCK).startswith(b"100644 blob " + oid.encode())
+    assert not f.git("ls-tree", merged + "^2", "--", rc.NPM_LOCK)
+    assert f.git("ls-tree", merged, "--", rc.NPM_LOCK).startswith(mode + b" blob " + oid.encode())
+    raw = f.git("diff-tree", "-c", "-r", "--raw", "--no-abbrev", "-z", merged)
+    if mode == b"100755":
+        assert (b"::100644 000000 100755 " + oid.encode() + b" "
+                + rc.ZERO_OID.encode() + b" " + oid.encode() + b" MA\0web/package-lock.json\0") in raw
+    else:
+        assert not raw
+    return merged
+
+
+@case("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9",
+      "L-row-issue", "L-exec-merge", "L-chmod", "L-restore", "L-new-blob",
+      "L-reentry-normalized", "L-reentry-literal", "L-repeated-target", "L-other-link")
 def lockfile_link(f: Fixture, label: str) -> None:
-    relative = "../package-source"
-    target = {"L2": rc.NPM_REGISTRY + "synthetic", "L3": "../" + relative,
-              "L7": relative, "L9": "./synthetic%3Apackage"}.get(label, ".././package-source")
-    record = {"resolved": target, "link": label != "L5"}
-    packages = {"node_modules/synthetic": record}
+    root = f.rev()
+    target = {
+        "L2": REGISTRY_TARGET, "L3": "../../outside", "L9": "./synthetic%3Apackage",
+        "L-reentry-normalized": "../web/" + LOCAL_TARGET,
+        "L-reentry-literal": "../web/" + LOCAL_TARGET,
+    }.get(label, LOCAL_TARGET)
+    key = "node_modules/other" if label == "L-other-link" else LINK_KEY
+    entry = {"link": label != "L5", "resolved": target}
+    packages: dict[str, object] = {key: entry}
+    descriptor = target if label == "L-reentry-literal" else LOCAL_TARGET
+    omissions = set()
     if label != "L8":
-        location = {"L2": target, "L3": target, "L9": "synthetic%3Apackage"}.get(label, relative)
-        packages[location] = {"name": "synthetic", "version": "1.0.0"}
-    lockfile = {"lockfileVersion": 3, "packages": packages, "padding": "q" * 100_000}
-    payload = json.dumps(lockfile).encode()
-    assert len(rc.export_bytes(payload)) > 99_000
+        if label in {"L1", "L4", "L6", "L7", "L-row-issue", "L-exec-merge", "L-chmod", "L-restore",
+                     "L-repeated-target", "L-other-link"}:
+            packages[descriptor] = {"name": "synthetic", "version": "1.0.0"}
+            omissions.add(descriptor)
+        else:
+            packages[descriptor] = {"name": "synthetic", "version": "1.0.0", "resolved": REGISTRY_TARGET}
+    if label == "L-repeated-target":
+        packages["node_modules/other"] = {"resolved": target}
+    payload = lockfile_payload(packages, padding="q" * 100_000)
+    assert len(rc.export_bytes(payload)) > rc.MAX_EXPORT
     f.write(rc.NPM_LOCK, payload)
     introduction = f.commit()
     oid = f.rev("HEAD:" + rc.NPM_LOCK)
-    rows = []
+    rows: list[tuple[str, str, str] | tuple[str, str, str, str]] = []
     if label != "L6":
         rows.append(("oversize", oid, introduction))
     if label != "L4":
-        rows.append(("local-link", oid, introduction))
-    if label == "L7":
-        copied_path = "copied-lock.json"
-        f.write(copied_path, payload)
-        copy_commit = f.commit()
-        assert f.rev("HEAD:" + copied_path) == oid
-        rows.append(("oversize", oid, copy_commit))
-        f.owner(copied_path.encode(), ("path", 1, copied_path))
+        rows.append(("local-link", oid, introduction, "#63" if label == "L-row-issue" else "#62"))
+    locations = [(oid, introduction, rc.NPM_LOCK)]
+    owner = label == "L7"
+    hidden = [target]
+    if label in ("L1", "L-exec-merge"):
+        f.git("checkout", "-q", "-b", "side", root)
+        f.write("seed.txt", b"side history\n")
+        side = f.commit()
+        f.git("checkout", "-q", "master")
+        merged = merge_lockfile(f, introduction, side, b"100755" if label == "L-exec-merge" else b"100644")
+        if label == "L-exec-merge":
+            rows.extend([("oversize", oid, merged), ("local-link", oid, merged)])
+            locations.append((oid, merged, rc.NPM_LOCK))
+    elif label == "L-chmod":
+        (f.repo / rc.NPM_LOCK).chmod(0o755)
+        f.commit()
+        assert f.git("ls-tree", "HEAD", "--", rc.NPM_LOCK).startswith(b"100755 blob " + oid.encode())
+    elif label in ("L7", "L-restore"):
+        pathname = "copied-lock.json" if owner else rc.NPM_LOCK
+        if not owner:
+            (f.repo / rc.NPM_LOCK).unlink()
+            f.commit()
+        f.write(pathname, payload)
+        introduced_again = f.commit()
+        assert f.rev("HEAD:" + pathname) == oid
+        rows.extend([("oversize", oid, introduced_again), ("local-link", oid, introduced_again)])
+        display = pathname
+        if owner:
+            f.owner(pathname.encode(), ("path", 1, pathname))
+            hidden.append(pathname)
+            display = "[redacted path 1]"
+        locations.append((oid, introduced_again, display))
     f.gaps(*rows)
-    if label == "L6":
-        result = f.check(2, "oversize")
-        assert result["gaps"] == "0" and result["unresolved_gaps"] == "1"
-        return
-    qualifies = label == "L1"
-    result = f.check(0 if qualifies else 1, owner=label == "L7")
-    assert_canaries(result)
-    assert result["gaps"] == ("2" if label == "L7" else "1") and result["unresolved_gaps"] == "0"
-    assert result["local_links"] == ("1" if qualifies else "0")
-    assert result["findings"] == result["unexcepted"] == ("0" if qualifies else "1")
-    findings = f.findings()
-    expected = [] if qualifies else [
-        ["0", "-", "lockfile-origin", oid, "0", "0", introduction, rc.NPM_LOCK]
-    ]
-    if label == "L7":
+    pinned_oid = rc.ZERO_OID if label in {
+        "L8", "L-new-blob", "L-reentry-normalized", "L-reentry-literal"
+    } else oid
+    pin = (pinned_oid, introduction, LINK_KEY, LOCAL_TARGET)
+    with (patch.object(rc, "NPM_LOCAL_LINK", pin),
+          patch.object(rc, "NPM_RESOLUTION_OMISSIONS", {(oid, key) for key in omissions})):
+        if label == "L6":
+            result = check_lockfile(f, 2, "oversize", approvals=1, unresolved=1, passes=0)
+            assert not (f.last_run / "private/findings.tsv").exists()
+            assert result["exports"] == "0"
+            return
+        clean = label in ("L1", "L-chmod")
+        approved = clean or label == "L-repeated-target"
+        result = check_lockfile(f, 0 if clean else 1, locations=[] if clean else locations,
+                                approvals=int(approved), gaps=len(locations), owner=owner,
+                                private_values=hidden)
+    if owner:
         assert result["locations"] == result["dispositioned"] == "1"
-        assert copied_path not in f.output
-        redacted = ["0", "-", "lockfile-origin", oid, "0", "0", copy_commit]
-        [copy_row] = [row for row in findings if row[:7] == redacted]
-        assert re.fullmatch(r"\[redacted path [1-9][0-9]*\]", copy_row[7])
-        expected.append(copy_row)
-    assert sorted(findings) == sorted(expected), f"lockfile locations {findings}, expected {expected}"
-    assert target not in f.output
-    assert target not in (f.last_run / "private/findings.tsv").read_text()
-    diagnostics = (f.last_run / "private/error.log").read_bytes().splitlines()
-    origin_logs = [line for line in diagnostics if line.startswith(b"unresolved-lockfile-origins ")]
-    assert origin_logs == ([] if qualifies else [f"unresolved-lockfile-origins {oid} count 1".encode()])
+
+
+@case("L-production-policy")
+def production_lockfile_dispositions(f: Fixture, label: str) -> None:
+    earlier = "5aa3494b2387fa4563382ee2e5b5dfa800ed73af"
+    later = "3ae81260316ddc549e4c878afd05a2128969bd86"
+    introduced = {
+        earlier: "e77d56e4c3cc13ee919493df1f15250f08c6a754",
+        later: "9e386ed3c08da68c8f7c1e3a18be07a858b8d94e",
+    }
+    child_versions = {
+        "@emnapi/core": "1.11.3", "@emnapi/runtime": "1.11.3", "@emnapi/wasi-threads": "1.2.3",
+        "@napi-rs/wasm-runtime": "1.2.2", "@tybys/wasm-util": "0.10.3", "tslib": "2.8.1",
+    }
+    parent = "node_modules/@tailwindcss/oxide-wasm32-wasi"
+    pinned_key = "node_modules/@simonliu99/core"
+    descriptor = "vendor/core"
+    expected = {(earlier, descriptor)} | {(later, f"{parent}/node_modules/{key}") for key in child_versions}
+    assert len(expected) == 7 and rc.NPM_RESOLUTION_OMISSIONS == expected
+    assert rc.NPM_LOCAL_LINK == (earlier, introduced[earlier], pinned_key, descriptor)
+    gaps = rc.read_gaps((rc.POLICY / "release-check-gaps.tsv").read_bytes())
+    assert {row: issue for row, issue in gaps.items() if row[0] == "local-link"} == {
+        ("local-link", earlier, introduced[earlier]): "#62"
+    }
+    assert next(issue for row, issue in gaps.items() if row[0] == "gitlink") == "#63"
+    for oid, commit in introduced.items():
+        assert f.git("ls-tree", commit, "--", rc.NPM_LOCK, cwd=ROOT) == (
+            f"100644 blob {oid}\t{rc.NPM_LOCK}".encode()
+        )
+        data = f.git("cat-file", "blob", oid, cwd=ROOT)
+        lock = json.loads(data)
+        packages = lock["packages"]
+        assert lock["lockfileVersion"] == 3
+        assert {(oid, key) for key, value in packages.items()
+                if key and value.get("link") is not True and "resolved" not in value} == {
+                    pair for pair in expected if pair[0] == oid
+                }
+        assert rc.lockfile_origins(data, oid, oid == earlier) == (int(oid == earlier), 0)
+        if oid == earlier:
+            assert [key for key, value in packages.items() if value.get("link") is True] == [pinned_key]
+            assert packages[pinned_key]["resolved"] == descriptor
+            assert packages[descriptor]["name"] == "@simonliu99/core"
+        else:
+            bundle = packages[parent]
+            assert set(child_versions) <= set(bundle["bundleDependencies"])
+            assert bundle["resolved"] == (rc.NPM_REGISTRY + "@tailwindcss/oxide-wasm32-wasi/"
+                                          "-/oxide-wasm32-wasi-4.3.5.tgz")
+            for name, version in child_versions.items():
+                child = packages[f"{parent}/node_modules/{name}"]
+                assert child["version"] == version and child["inBundle"] is True
+                assert "name" not in child and "_resolved" not in child
+
+
+@case("L-small-clean", "L-small-link", "L-small-origin", "L-other-ref", "L-root-origin",
+      "L-false", "L-true", "L-true-missing", "L-string")
+def ordinary_lockfile(f: Fixture, label: str) -> None:
+    root = f.rev()
+    entry: dict[str, object] = {"resolved": REGISTRY_TARGET}
+    packages: dict[str, object] = {"": {"name": "root"}, LINK_KEY: entry}
+    if label == "L-root-origin":
+        packages[""] = {"resolved": OUTSIDE_TARGET}
+    if label in ("L-small-origin", "L-other-ref"):
+        entry["resolved"] = OUTSIDE_TARGET
+    if label == "L-small-link":
+        entry.update(link=True, resolved=LOCAL_TARGET)
+    if label in ("L-false", "L-true", "L-true-missing", "L-string"):
+        entry["link"] = {"L-false": False, "L-true": True, "L-true-missing": True, "L-string": "true"}[label]
+        if label == "L-true-missing":
+            del entry["resolved"]
+    data = lockfile_payload(packages)
+    assert len(rc.export_bytes(data)) < rc.MAX_EXPORT
+    f.write(rc.NPM_LOCK, data)
+    old = f.commit()
+    oid = f.rev("HEAD:" + rc.NPM_LOCK)
+    if label == "L-other-ref":
+        f.git("branch", "other", old)
+        f.git("reset", "--hard", "-q", root)
+    f.write(rc.NPM_LOCK, lockfile_payload(padding="new"))
+    f.commit()
+    assert f.rev("HEAD:" + rc.NPM_LOCK) != oid
+    if label == "L-other-ref":
+        assert f.git("merge-base", "HEAD", "other").decode() == root
+    if label in ("L-small-clean", "L-false"):
+        check_lockfile(f, 0)
+    elif label == "L-string":
+        check_lockfile(f, 2, "lockfile-content")
+    else:
+        receipt = check_lockfile(f, 1, locations=[(oid, old, rc.NPM_LOCK)],
+                                 private_values=(LOCAL_TARGET, OUTSIDE_TARGET))
+        if label == "L-other-ref":
+            assert receipt["snapshot_refs"] == "2"
+
+
+@case("L-malformed", "L-version", "L-float-version", "L-shape", "L-entry-shape", "L-duplicate",
+      "L-constant", "L-null-link", "L-omission", "L-archive-omission", "L-local-omission",
+      "L-bundle-approved", "L-bundle-changed", "L-bundle-sibling", "L-bundle-present-null")
+def lockfile_shape(f: Fixture, label: str) -> None:
+    key = "node_modules/bundle/node_modules/synthetic"
+    child = {"name": "synthetic", "version": "1.2.3", "inBundle": True}
+    packages: dict[str, object] = {
+        "": {"name": "root"},
+        "node_modules/bundle": {"resolved": REGISTRY_TARGET, "bundleDependencies": ["synthetic"]},
+        key: child,
+    }
+    approved_data = lockfile_payload(packages)
+    approved_oid = f.object("blob", approved_data)
+    entries = {
+        "L-malformed": b'{"packages":{',
+        "L-version": b'{"lockfileVersion":2,"packages":{}}',
+        "L-float-version": b'{"lockfileVersion":3.0,"packages":{}}',
+        "L-shape": b'{"lockfileVersion":3,"packages":[]}',
+        "L-entry-shape": b'{"lockfileVersion":3,"packages":{"node_modules/item":null}}',
+        "L-duplicate": (b'{"lockfileVersion":3,"packages":{"example":{"resolved":"'
+                        + OUTSIDE_TARGET.encode() + br'","resol\u0076ed":"' + REGISTRY_TARGET.encode() + b'"}}}'),
+        "L-constant": lockfile_payload().replace(b'"lockfileVersion"', b'"metadata": NaN, "lockfileVersion"'),
+        "L-null-link": lockfile_payload({LINK_KEY: {"resolved": REGISTRY_TARGET, "link": None}}),
+        "L-omission": lockfile_payload({LINK_KEY: {"version": "1.2.3"}, "": {"resolved": OUTSIDE_TARGET}}),
+        "L-archive-omission": lockfile_payload({"node_modules/example.tgz": {"version": "1.2.3"}}),
+        "L-local-omission": lockfile_payload({LINK_KEY: {"version": "file:vendor/synthetic"}}),
+        "L-bundle-approved": approved_data,
+        "L-bundle-changed": lockfile_payload(packages, padding="changed"),
+        "L-bundle-sibling": lockfile_payload({**packages, "node_modules/sibling": child}),
+        "L-bundle-present-null": lockfile_payload({**packages, key: {**child, "resolved": None}}),
+    }
+    payload = entries[label]
+    assert len(rc.export_bytes(payload)) < rc.MAX_EXPORT
+    f.write(rc.NPM_LOCK, payload)
+    old = f.commit()
+    oid = f.rev("HEAD:" + rc.NPM_LOCK)
+    admitted_oid = oid if label in ("L-bundle-sibling", "L-bundle-present-null") else approved_oid
+    f.write(rc.NPM_LOCK, lockfile_payload(padding="new"))
+    f.commit()
+    assert f.rev("HEAD:" + rc.NPM_LOCK) != oid
+    with patch.object(rc, "NPM_RESOLUTION_OMISSIONS", {(admitted_oid, key)}):
+        if label == "L-bundle-approved":
+            assert oid == approved_oid
+            check_lockfile(f, 0)
+        elif label == "L-bundle-present-null":
+            check_lockfile(f, 1, locations=[(oid, old, rc.NPM_LOCK)])
+        else:
+            if label == "L-bundle-changed":
+                assert oid != approved_oid and json.loads(payload)["packages"] == packages
+            check_lockfile(f, 2, "lockfile-content", private_values=(OUTSIDE_TARGET, LOCAL_TARGET))
+
+
+@case("L-symlink", "L-directory", "L-gitlink", "L-gitlink-gap", "L-lfs")
+def lockfile_path_type(f: Fixture, label: str) -> None:
+    if label in ("L-gitlink", "L-gitlink-gap"):
+        oid = "7" * 40
+        web = f.object("tree", blob_entry(b"160000", b"package-lock.json", oid))
+        introduction = f.tree_commit(blob_entry(b"40000", b"web", web))
+        assert f.git("ls-tree", "HEAD", "--", rc.NPM_LOCK).startswith(b"160000 commit " + oid.encode())
+        if label == "L-gitlink-gap":
+            f.gaps(("gitlink", oid, introduction))
+        else:
+            f.gaps()
+    elif label == "L-directory":
+        f.write(rc.NPM_LOCK + "/content", b"directory rather than lockfile\n")
+        f.commit()
+        assert f.git("ls-tree", "HEAD", "--", rc.NPM_LOCK).startswith(b"040000 tree ")
+    elif label == "L-lfs":
+        f.write(rc.NPM_LOCK, b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"1" * 64
+                + b"\nsize 15\n")
+        introduction = f.commit()
+        oid = f.rev("HEAD:" + rc.NPM_LOCK)
+        f.gaps(("lfs", oid, introduction))
+    else:
+        f.write(rc.NPM_LOCK, lockfile_payload())
+        regular = f.commit()
+        oid = f.rev(f"{regular}:{rc.NPM_LOCK}")
+        web = f.object("tree", blob_entry(b"120000", b"package-lock.json", oid))
+        f.tree_commit(blob_entry(b"40000", b"web", web))
+        assert f.git("ls-tree", "HEAD", "--", rc.NPM_LOCK).startswith(b"120000 blob " + oid.encode())
+    f.write("seed.txt", b"ordinary content\n")
+    f.commit()
+    check_lockfile(f, 2, "lockfile-content", gaps=int(label in ("L-gitlink-gap", "L-lfs")),
+                   unresolved=int(label == "L-gitlink"))
+
+
+@case("L-binary-gap", "L-binary-uncovered", "L-scanner-refusal", "L-owner-refusal", "L-raw-clean")
+def lockfile_refusal_order(f: Fixture, label: str) -> None:
+    marker = b"pending lockfile-content\n"
+    f.write("seed.txt", marker)
+    f.commit()
+    if label == "L-raw-clean":
+        f.write(rc.NPM_LOCK, lockfile_payload())
+        f.commit()
+        check_lockfile(f, 0)
+    else:
+        f.write(rc.NPM_LOCK, lockfile_payload({LINK_KEY: {"resolved": OUTSIDE_TARGET}}))
+        old = f.commit()
+        oid = f.rev("HEAD:" + rc.NPM_LOCK)
+        f.write(rc.NPM_LOCK, b"\0" + TERM)
+        binary = f.commit()
+        binary_oid = f.rev("HEAD:" + rc.NPM_LOCK)
+        covered = label != "L-binary-uncovered"
+        if covered:
+            f.gaps(("binary", binary_oid, binary))
+        f.owner()
+        locations = [(oid, old, rc.NPM_LOCK)]
+        if label == "L-scanner-refusal":
+            def drop_export(work: Path) -> None:
+                (work / f"export2/p/{oid}-none/x.txt").unlink()
+
+            receipt = check_lockfile(f, 2, "canary-missing", expected_findings=1,
+                                     gaps=1, passes=1, owner=True,
+                                     classified_origins=(oid,), pending=True,
+                                     hooks=rc.Hooks(before_scan=drop_export))
+            assert receipt["locations"] == "0"
+        elif label == "L-owner-refusal":
+            f.dispositions.unlink()
+            receipt = check_lockfile(f, 2, "dispositions-missing", gaps=1,
+                                     owner=True, locations=locations, pending=True)
+            assert receipt["locations"] == receipt["undispositioned"] == "1"
+        elif not covered:
+            receipt = check_lockfile(f, 2, "lockfile-content", owner=True, unresolved=1, passes=0,
+                                     classified_origins=(oid,))
+            assert receipt["locations"] == "0"
+            assert not (f.last_run / "private/findings.tsv").exists()
+        else:
+            receipt = check_lockfile(f, 2, "lockfile-content", locations=locations, gaps=1, owner=True,
+                                     private_values=(OUTSIDE_TARGET, TERM.decode()))
+            assert receipt["locations"] == receipt["undispositioned"] == "1"
+            assert f.term_locations() == [["1", "content", binary_oid, "1", binary,
+                                           rc.NPM_LOCK, "undispositioned"]]
+    assert marker in (f.last_run / "private/error.log").read_bytes()
+    assert stat.S_IMODE((f.last_run / "private").stat().st_mode) == 0o700
+    assert stat.S_IMODE((f.last_run / "private/error.log").stat().st_mode) == 0o600
 
 
 @case("S8", "S10", "S21", "S22")

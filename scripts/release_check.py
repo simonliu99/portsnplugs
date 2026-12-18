@@ -6,7 +6,6 @@ import io
 import json
 import os
 import platform
-import posixpath
 import re
 import shutil
 import signal
@@ -19,9 +18,9 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import BinaryIO, Never
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 PUBLIC_URL = "https://github.com/simonliu99/portsnplugs.git"
@@ -46,7 +45,7 @@ usage run-dir checkout-dirty platform scanner-digest scanner-version exceptions-
 endpoint clone snapshot-mismatch shallow grafts replace-ref ref-target tag-target missing-object
 diff-framing inventory-mismatch tree-inventory-mismatch unsafe-name tree-mode
 tag-missing tag-lightweight tag-name tag-peel head-not-master head-not-in-snapshot tag-published-mismatch
-binary lfs gitlink oversize scanner-exit scanner-report unknown-export canary-missing canary-count
+binary lfs gitlink oversize lockfile-content scanner-exit scanner-report unknown-export canary-missing canary-count
 ambiguous-coordinates terms-format terms-empty terms-mode terms-worktree dispositions-missing
 dispositions-format terms-changed unsafe-output interrupted internal receipt-digest receipt-format
 receipt-invariant receipt-not-release remote snapshot-hash local-tag confirm-exists confirm-sequence
@@ -67,6 +66,28 @@ DISPOSITION_CLASSES = {"public-by-design", "owner-accepted-exposure", "false-pos
 GAP_KINDS = {"binary", "lfs", "gitlink", "oversize", "local-link"}
 NPM_LOCK = "web/package-lock.json"
 NPM_REGISTRY = "https://registry.npmjs.org/"
+NPM_LOCAL_LINK = (
+    "5aa3494b2387fa4563382ee2e5b5dfa800ed73af",
+    "e77d56e4c3cc13ee919493df1f15250f08c6a754",
+    "node_modules/@simonliu99/core",
+    "vendor/core",
+)
+NPM_RESOLUTION_OMISSIONS = frozenset({
+    ("5aa3494b2387fa4563382ee2e5b5dfa800ed73af", "vendor/core"),
+    ("3ae81260316ddc549e4c878afd05a2128969bd86",
+     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core"),
+    ("3ae81260316ddc549e4c878afd05a2128969bd86",
+     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/runtime"),
+    ("3ae81260316ddc549e4c878afd05a2128969bd86",
+     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/wasi-threads"),
+    ("3ae81260316ddc549e4c878afd05a2128969bd86",
+     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@napi-rs/wasm-runtime"),
+    ("3ae81260316ddc549e4c878afd05a2128969bd86",
+     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@tybys/wasm-util"),
+    ("3ae81260316ddc549e4c878afd05a2128969bd86",
+     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/tslib"),
+})
+REGULAR_MODES = {b"100644", b"100755"}
 MAX_EXPORT = 99_000
 PREFIX = b"release-check object\n"
 CANARY_PREFIX = b"release-check-canary-"
@@ -86,6 +107,8 @@ type Names = list[tuple[str, str]]
 type Coordinate = tuple[str, str, int, int]
 type IntroMap = dict[str, list[tuple[str, str]]]
 type RefListing = dict[str, str]
+type Gaps = dict[tuple[str, str, str], str]
+type TreeSelection = set[tuple[bytes, str]]
 
 
 class Refusal(Exception):
@@ -401,10 +424,11 @@ def tree_entries(data: bytes) -> list[tuple[bytes, str, str]]:
     return entries
 
 
-def tree_names(trees: ObjectMap, commits: ObjectMap) -> set[str]:
+def tree_names(trees: ObjectMap, commits: ObjectMap) -> tuple[set[str], TreeSelection]:
     seen_trees: set[str] = set()
     seen_paths: set[tuple[str, str]] = set()
     names: set[str] = set()
+    lockfiles: TreeSelection = set()
     decoded: dict[str, list[tuple[bytes, str, str]]] = {}
     pending = [(tree, "") for tree in {root_tree(raw) for raw in commits.values()}]
     while pending:
@@ -419,10 +443,12 @@ def tree_names(trees: ObjectMap, commits: ObjectMap) -> set[str]:
         for mode, component, child in decoded[tree]:
             path = f"{prefix}/{component}" if prefix else component
             names.add(path)
+            if path == NPM_LOCK:
+                lockfiles.add((mode, child))
             if mode == b"40000":
                 pending.append((child, path))
     require(seen_trees == set(trees), "tree-inventory-mismatch")
-    return names
+    return names, lockfiles
 
 
 @dataclass
@@ -432,6 +458,7 @@ class History:
     tag_targets: dict[str, str]
     names: Names
     commit_order: dict[str, int]
+    lockfiles: TreeSelection
 
 
 def read_history(session: Session, mirror: Path, refs: RefListing, tag: str,
@@ -448,7 +475,8 @@ def read_history(session: Session, mirror: Path, refs: RefListing, tag: str,
         objects["tag"][candidate_oid] = candidate_raw
     tags = {oid: tag_target(data) for oid, data in objects["tag"].items()}
     require(set(tags.values()) <= typed["commit"], "tag-target")
-    names = {("path", name) for name in tree_names(objects["tree"], objects["commit"])}
+    paths, lockfiles = tree_names(objects["tree"], objects["commit"])
+    names = {("path", name) for name in paths}
     names.update(("ref", ref) for ref in refs)
     if tag != "none":
         names.add(("ref", f"refs/tags/{tag}"))
@@ -458,10 +486,14 @@ def read_history(session: Session, mirror: Path, refs: RefListing, tag: str,
                               cwd=mirror, data=commits, reason="diff-framing"))
     require(intro.commits == typed["commit"] and set(intro.blobs) == typed["blob"],
             "inventory-mismatch")
+    for mode, oid in lockfiles:
+        if mode in REGULAR_MODES:
+            require(oid in typed["blob"], "missing-object")
+            require(any(path == NPM_LOCK for _, path in intro.blobs[oid]), "inventory-mismatch")
     order = {oid_value(line, "inventory-mismatch"): index
              for index, line in enumerate(commits.splitlines())}
     require(set(order) == typed["commit"], "inventory-mismatch")
-    return History(objects, intro, tags, sorted(names), order)
+    return History(objects, intro, tags, sorted(names), order, lockfiles)
 
 
 def tsv_rows(data: bytes, header: str, reason: str) -> list[tuple[str, ...]]:
@@ -489,9 +521,9 @@ def read_exceptions(data: bytes) -> set[Coordinate]:
     return exceptions
 
 
-def read_gaps(data: bytes) -> set[tuple[str, str, str]]:
+def read_gaps(data: bytes) -> Gaps:
     reason = "gaps-format"
-    gaps = set()
+    gaps: Gaps = {}
     for row in tsv_rows(data, "kind\tobject\tcommit\tissue", reason):
         require(len(row) == 4, reason)
         kind, oid, commit, issue = row
@@ -501,7 +533,7 @@ def read_gaps(data: bytes) -> set[tuple[str, str, str]]:
                 and re.fullmatch(r"#[1-9][0-9]{0,8}", issue), reason)
         key = (kind, oid, commit)
         require(key not in gaps, reason)
-        gaps.add(key)
+        gaps[key] = issue
     return gaps
 
 
@@ -590,31 +622,6 @@ def path_class(path: str) -> str:
                 "none")
 
 
-def lock_link_location(value: str) -> str | None:
-    decoded = unquote(value)
-    location = posixpath.normpath(value)
-    for path in (value, decoded, location, posixpath.normpath(decoded)):
-        if (not path or path.startswith("/") or "\\" in path or "?" in path or "#" in path
-                or any(ord(char) < 32 or ord(char) == 127 for char in path)):
-            return None
-        try:
-            parts = urlsplit(path)
-        except ValueError:
-            return None
-        if (parts.path != path or parts.scheme or parts.netloc
-                or parts.username is not None or parts.password is not None):
-            return None
-        depth = len(PurePosixPath(NPM_LOCK).parent.parts)
-        for component in path.split("/"):
-            if component == "..":
-                depth -= 1
-                if depth < 0:
-                    return None
-            elif component not in ("", "."):
-                depth += 1
-    return "" if location == "." else location
-
-
 def registry_resolution(value: str) -> bool:
     if not value.startswith(NPM_REGISTRY):
         return False
@@ -625,19 +632,38 @@ def registry_resolution(value: str) -> bool:
     return url.username is None and url.password is None
 
 
-def lockfile_origins(data: bytes, approved_link: bool) -> tuple[int, int]:
+def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def reject_json_constant(_: str) -> Never:
+    raise ValueError
+
+
+def lockfile_origins(data: bytes, oid: str, approved_link: bool) -> tuple[int, int] | None:
     try:
-        parsed = json.loads(data)
+        parsed = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_object,
+                            parse_constant=reject_json_constant)
     except (ValueError, RecursionError):
-        return 0, 1
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("packages"), dict):
-        return 0, 1
+        return None
+    if (not isinstance(parsed, dict) or type(parsed.get("lockfileVersion")) is not int
+            or parsed["lockfileVersion"] != 3 or not isinstance(parsed.get("packages"), dict)):
+        return None
     packages = parsed["packages"]
-    package_entries = {id(entry) for entry in packages.values()
-                       if isinstance(entry, dict)}
-    qualified: set[str] = set()
+    links = {}
+    for key, entry in packages.items():
+        if not isinstance(entry, dict) or ("link" in entry and type(entry["link"]) is not bool):
+            return None
+        if entry.get("link") is True:
+            links[id(entry)] = key
+        elif key and "resolved" not in entry and (oid, key) not in NPM_RESOLUTION_OMISSIONS:
+            return None
+
+    _, _, approved_key, approved_target = NPM_LOCAL_LINK
     approved = 0
-    resolutions: list[str] = []
     invalid = 0
     pending = [parsed]
     while pending:
@@ -648,31 +674,46 @@ def lockfile_origins(data: bytes, approved_link: bool) -> tuple[int, int]:
         if not isinstance(value, dict):
             continue
         pending.extend(value.values())
-        if id(value) in package_entries and value.get("link") is True:
-            target = value.get("resolved")
-            if not approved_link or not isinstance(target, str):
-                invalid += 1
-                continue
-            location = lock_link_location(target)
-            descriptor = packages.get(location) if location is not None else None
-            if not isinstance(descriptor, dict) or descriptor.get("link", False) is not False:
-                invalid += 1
-                continue
-            qualified.add(target)
-            approved += 1
-        elif "resolved" in value:
-            target = value["resolved"]
-            if isinstance(target, str):
-                resolutions.append(target)
+        if id(value) in links:
+            if (approved_link and links[id(value)] == approved_key
+                    and value.get("resolved") == approved_target):
+                approved += 1
             else:
                 invalid += 1
-    invalid += sum(value not in qualified and not registry_resolution(value) for value in resolutions)
+        elif "resolved" in value:
+            target = value["resolved"]
+            if not isinstance(target, str) or not registry_resolution(target):
+                invalid += 1
     return approved, invalid
 
 
-def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, str]],
+def classify_lockfiles(history: History, gaps: Gaps, coverage: dict[str, int],
+                       log: BinaryIO) -> tuple[bool, dict[str, int]]:
+    pending = any(mode not in REGULAR_MODES for mode, _ in history.lockfiles)
+    origin_findings = {}
+    approved_oid, introduction, _, _ = NPM_LOCAL_LINK
+    for oid in sorted({oid for mode, oid in history.lockfiles if mode in REGULAR_MODES}):
+        approved_link = (oid == approved_oid
+                         and set(history.introductions.blobs[oid]) == {(introduction, NPM_LOCK)}
+                         and gaps.get(("local-link", oid, introduction)) == "#62")
+        counts = lockfile_origins(history.objects["blob"][oid], oid, approved_link)
+        if counts is None:
+            pending = True
+            continue
+        approved, invalid = counts
+        coverage["local-links"] += approved
+        if invalid:
+            origin_findings[oid] = invalid
+            log.write(f"unresolved-lockfile-origins {oid} count {invalid}\n".encode())
+    if pending:
+        log.write(b"pending lockfile-content\n")
+    return pending, origin_findings
+
+
+def exports_for_history(work: Path, history: History, gaps: Gaps,
                         coverage: dict[str, int], log: BinaryIO
-                        ) -> tuple[list[dict[str, Export]], bool, dict[str, int]]:
+                        ) -> tuple[list[dict[str, Export]], bool, bool, dict[str, int]]:
+    pending_lockfile, origin_findings = classify_lockfiles(history, gaps, coverage, log)
     manifests: list[dict[str, Export]] = [{}, {}]
     for pass_number in (1, 2):
         (work / f"export{pass_number}").mkdir()
@@ -689,7 +730,6 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
 
     consumed = set()
     unresolved: set[tuple[str, str, str]] = set()
-    origin_findings: dict[str, int] = {}
 
     def check_gap(reason: str, oid: str, commits: set[str]) -> None:
         for commit in commits:
@@ -712,16 +752,6 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
             locations = history.introductions.blobs[oid] if kind == "blob" else []
             if reason:
                 check_gap(reason, oid, {commit for commit, _ in locations} or {"-"})
-                if reason == "oversize":
-                    if any(path == NPM_LOCK and (reason, oid, commit) in gaps
-                           for commit, path in locations):
-                        approved_links = all(path == NPM_LOCK and ("local-link", oid, commit) in gaps
-                                             for commit, path in locations)
-                        count, invalid = lockfile_origins(content, approved_links)
-                        coverage["local-links"] += count
-                        if invalid:
-                            origin_findings[oid] = invalid
-                            log.write(f"unresolved-lockfile-origins {oid} count {invalid}\n".encode())
             else:
                 write(1, f"{directory}/{oid}", kind, oid, content)
 
@@ -745,11 +775,12 @@ def exports_for_history(work: Path, history: History, gaps: set[tuple[str, str, 
         log.write(f"unresolved-gap {reason} {oid} {commit}\n".encode())
     unsupported = sorted({reason for reason, _, _ in unresolved if reason != "gitlink"})
     if unsupported:
+        require(not pending_lockfile, "lockfile-content")
         raise Refusal(unsupported[0])
     for index, (_, name) in enumerate(history.names, 1):
         for pass_number in (1, 2):
             write(pass_number, f"n/{index}", "name", str(index), name.encode())
-    return manifests, bool(unresolved), origin_findings
+    return manifests, pending_lockfile, bool(unresolved), origin_findings
 
 
 @dataclass(frozen=True)
@@ -1257,7 +1288,7 @@ def collect(session: Session, checkout: Path, private: Path, receipt: Receipt,
     executable, receipt.archive_hash = access_scanner(session, archive, scanner, receipt.production)
     for number, data in enumerate((rules, project), 1):
         (session.work / f"config-{number}.toml").write_bytes(data)
-    manifests, pending_gitlink, origin_findings = exports_for_history(
+    manifests, pending_lockfile, pending_gitlink, origin_findings = exports_for_history(
         session.work, history, gaps, receipt.coverage, session.log
     )
     receipt.secrets["unexcepted"] = receipt.secrets["findings"] = sum(origin_findings.values())
@@ -1274,6 +1305,7 @@ def collect(session: Session, checkout: Path, private: Path, receipt: Receipt,
     write_rows(private / "findings.tsv", rows)
     if terms:
         check_terms(session, private, history, terms, dispositions, receipt.terms)
+    require(not pending_lockfile, "lockfile-content")
     require(not pending_gitlink, "gitlink")
     return int(any(receipt.secrets[key] for key in ("unexcepted", "path-rule", "name-findings"))
                or receipt.terms["undispositioned"] > 0)
