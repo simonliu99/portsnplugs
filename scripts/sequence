@@ -40,7 +40,7 @@ case "$focus" in
     dependency-licenses) steps=(checkout image dependency-licenses-image dependency-licenses-amd64) ;;
     dependency-license-reports) steps=(checkout dependency-license-report-arm64 dependency-license-report-amd64) ;;
     dependency-license-policy) steps=(checkout python-env python-deps hub-tests) ;;
-    sequence-python) steps=(checkout python-env python-deps hub-tests) ;;
+    sequence-python|browser-supervision) steps=(checkout python-env python-deps hub-tests) ;;
     image-inputs) steps=(checkout image image-inputs) ;;
     image-promotion) steps=(checkout python-env python-deps image image-promotion) ;;
     # Focused only: re-derives every pin from Docker Hub, snapshot.debian.org and PyPI.
@@ -166,16 +166,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-step() {
+record_step() {
     local name=$1
-    local bound=$2
-    shift 2
+    shift
     local rc=0
     local start=$SECONDS
     local timings="$run/$name.time"
     local log="$run/$name.log"
-    { time -p "$rq" step "$name" --log "$log" -- perl -e 'alarm shift; exec @ARGV or die "exec: $!"' \
-        "$bound" "$@"; } 2> "$timings" || rc=$?
+    { time -p "$rq" step "$name" --log "$log" -- "$@"; } 2> "$timings" || rc=$?
     local last=
     if [[ -f "$log" ]]; then last=$(tail -n 1 "$log"); fi
     printf '%s exit=%s wall=%ss last=%s\n' "$name" "$rc" "$((SECONDS - start))" "$last" | tee -a "$summary"
@@ -184,6 +182,12 @@ step() {
         awk '/slowest .* durations/{if (getline && getline) print "slowest " $0}' "$log" >> "$summary"
     fi
     return "$rc"
+}
+
+step() {
+    local name=$1 bound=$2
+    shift 2
+    record_step "$name" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$bound" "$@"
 }
 
 failures=0
@@ -271,6 +275,7 @@ for phase in "${steps[@]}"; do
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py) ;;
                 sequence-python) tests=(hub/tests/test_sequence_python.py) ;;
+                browser-supervision) tests=(hub/tests/test_browser_supervision.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
                 inventory-validation)
@@ -464,40 +469,41 @@ for phase in "${steps[@]}"; do
         firefox-install) step "$phase" 300 web/node_modules/.bin/playwright install firefox ;;
         browser)
             mkdir "$run/browser"
+            browser_args=()
             case "$focus" in
                 browser-navigation)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'follows an Ethernet port' ;;
+                    browser_args=(--grep 'follows an Ethernet port') ;;
                 browser-loss)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'shows loss for each power source' ;;
+                    browser_args=(--grep 'shows loss for each power source') ;;
                 browser-edit)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'edits unseeded inventory' ;;
+                    browser_args=(--grep 'edits unseeded inventory') ;;
                 browser-stale)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'keeps a stale draft open' ;;
+                    browser_args=(--grep 'keeps a stale draft open') ;;
                 browser-inventory-feedback)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" edit.spec.ts --grep 'opens editor drafts from inventory rows|keeps inventory row actions editor-only|restores focus when the edited row moves|announces each committed inventory save|shows only allowlisted field errors and keeps edits|ends the session on a rejected inventory request|ignores a late unauthorized reply to an abandoned draft read' ;;
+                    browser_args=(edit.spec.ts --grep 'opens editor drafts from inventory rows|keeps inventory row actions editor-only|restores focus when the edited row moves|announces each committed inventory save|shows only allowlisted field errors and keeps edits|ends the session on a rejected inventory request|ignores a late unauthorized reply to an abandoned draft read') ;;
                 browser-audit)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" audit.spec.ts ;;
+                    browser_args=(audit.spec.ts) ;;
                 browser-signin)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" signin.spec.ts ;;
+                    browser_args=(signin.spec.ts) ;;
                 browser-readers)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" readers.spec.ts ;;
+                    browser_args=(readers.spec.ts) ;;
                 browser-bmc)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" bmc.spec.ts ;;
+                    browser_args=(bmc.spec.ts) ;;
                 browser-readability)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" readability.spec.ts ;;
+                    browser_args=(readability.spec.ts) ;;
                 browser-accounts)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" accounts.spec.ts ;;
+                    browser_args=(accounts.spec.ts) ;;
                 browser-settings)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" settings.spec.ts ;;
+                    browser_args=(settings.spec.ts) ;;
                 browser-theme-image)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'applies the theme' ;;
+                    browser_args=(--grep 'applies the theme') ;;
                 browser-focus)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'restores focus and holds a busy dialog' ;;
+                    browser_args=(--grep 'restores focus and holds a busy dialog') ;;
                 browser-narrow)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'opens More on a narrow screen|keeps mobile navigation editor-only' ;;
-                *)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" ;;
-            esac ;;
+                    browser_args=(--grep 'opens More on a narrow screen|keeps mobile navigation editor-only') ;;
+            esac
+            record_step "$phase" "$python" -m hub.tests.browser "$run/browser" \
+                ${browser_args[@]+"${browser_args[@]}"} || failures=1 ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;
         deploy)
             deploy_entered=1

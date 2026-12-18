@@ -87,7 +87,10 @@ def test_selected_python_reaches_docs_and_child_commands(sequence: Path, version
         assert "python3:child" not in calls(sequence, "python")
     assert result.returncode == 0, result.stdout + result.stderr
     assert calls(sequence, "phase") == ["checkout", "host-python", "docs-smoke"]
-    assert (run / "host-python.log").read_text().strip() == f"Selected host Python {selected} ({version})"
+    diagnostics = [] if versioned else ["python3.13: missing from PATH"]
+    assert (run / "host-python.log").read_text().splitlines() == [
+        *diagnostics, f"Selected host Python {selected} ({version})",
+    ]
     assert "env shebang reached selected Python" in (run / "docs-smoke.log").read_text()
     assert (run / "checked-venv/bin/python").is_file()
     assert (run / "summary.txt").read_text().endswith("steps: 3/3 completed\nresult: ok\n")
@@ -174,6 +177,12 @@ def dispatch(root: Path, args: list[str]) -> int:
     with (root / "phase.calls").open("a") as output:
         print(phase, file=output)
     with Path(log).open("w") as output:
+        if os.environ.get("SEQUENCE_TEST_BROWSER_ALARM") == "1":
+            if phase in {"python-env", "python-deps", "web-deps", "web-build", "browser-install"}:
+                return 0
+            if phase == "browser":
+                (root / "browser-command.json").write_text(json.dumps(command))
+                return 0
         if phase in {"checkout", "host-python", "docs-smoke"}:
             rc = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=20).returncode
             if rc == 0 and phase == "docs-smoke":
