@@ -1150,26 +1150,15 @@ def test_operator_recovery_requires_same_ownership_interval(controls: Case, tmp_
         original_candidate = original.context[0]
         assert original.observations.poll(OUTLET)
         journal.snapshot(controls.database, copy)
-        arm(original, operator, OUTLET, "off")
-        proof = preview(operator, security)
         with controls.run(database=copy, candidate=original_candidate) as (replacement, browser):
             witnessed: list[str] = []
             replacement.fault = witnessed.append
             with pytest.raises(HTTPException, match="Exclusive synthetic ownership"):
                 replacement.recover(controls.custody.commissioned)
             assert "before-recovery-settlement" not in witnessed
-            assert confirm(operator, security, proof).json() == {"outcome": "held"}
-            assert len(peer.handoffs) == 1 and not peer.effects
             controls.custody.retire(original.owner)
             assert controls.custody.claim(replacement.owner, fresh=False)
             controls.enroll(replacement, browser)
-            with pytest.raises(HTTPException, match="Independent settlement"):
-                replacement.recover(controls.custody.commissioned)
-            token = cookie(browser)
-            approval = replacement.attest(token, OUTLET, "off")
-            with pytest.raises(HTTPException, match="Synthetic custody"):
-                replacement.authorize_arm(token, approval)
-            peer.settle(peer.handoffs[0], apply=True)
             barrier = Barrier()
             replacement.fault = lambda stage: barrier.hold() if stage == "after-recovery-settlement" else None
             with ThreadPoolExecutor(max_workers=1) as workers:
@@ -1177,6 +1166,13 @@ def test_operator_recovery_requires_same_ownership_interval(controls: Case, tmp_
                 try:
                     barrier.arrived()
                     controls.custody.retire(replacement.owner)
+                    assert controls.custody.claim(original.owner, fresh=False)
+                    original.recover(controls.custody.commissioned)
+                    arm(original, operator, OUTLET, "off")
+                    proof = preview(operator, security)
+                    assert confirm(operator, security, proof).json() == {"outcome": "held"}
+                    assert len(peer.handoffs) == 1 and not peer.effects
+                    controls.custody.retire(original.owner)
                     assert controls.custody.claim(replacement.owner, fresh=False)
                 finally:
                     barrier.release.set()
@@ -1185,6 +1181,13 @@ def test_operator_recovery_requires_same_ownership_interval(controls: Case, tmp_
             assert status(browser, proof).json()["outcome"] == "unknown"
             assert view(browser, OUTLET)["observation"]["quality"] == "historical"
             replacement.fault = no_fault
+            with pytest.raises(HTTPException, match="Independent settlement"):
+                replacement.recover(controls.custody.commissioned)
+            token = cookie(browser)
+            approval = replacement.attest(token, OUTLET, "off")
+            with pytest.raises(HTTPException, match="Synthetic custody"):
+                replacement.authorize_arm(token, approval)
+            peer.settle(peer.handoffs[0], apply=True)
             replacement.recover(controls.custody.commissioned)
             assert replacement.observations.poll(OUTLET)
             assert view(browser, OUTLET)["observation"]["quality"] == "current"
