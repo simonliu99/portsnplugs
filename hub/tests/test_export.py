@@ -266,7 +266,7 @@ def test_export_preserves_empty_active_lag(tmp_path: Path) -> None:
     target = tmp_path / "target" / "inventory.db"
     assert not target.exists()
     with _measure("init"):
-        init_target(target, "dual")
+        assert fixture_initialize(target, "dual")
     assert target.is_file()
     _event(kind="fresh",target=str(target))
     while _launches:
@@ -284,7 +284,7 @@ def test_seed_accepts_empty_lag_members(tmp_path: Path) -> None:
     output = tmp_path / "seed.yml"
     assert not target.exists()
     with _measure("init"):
-        init_target(target, "dual")
+        assert fixture_initialize(target, "dual")
     assert target.is_file()
     _event(kind="fresh",target=str(target))
     while _launches:
