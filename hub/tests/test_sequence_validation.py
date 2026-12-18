@@ -32,7 +32,9 @@ def sequence(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     legacy = tmp_path / "Code/agent-workflow/scripts/run-queue"
     legacy.parent.mkdir(parents=True)
     shim = tmp_path / "worker shim"
-    executable(shim, f"""#!{sys.executable}
+    shim_program = tmp_path / "sequence-shim.py"
+    executable(shim, '#!/bin/sh\nexec "$SEQUENCE_TEST_PYTHON" "$SEQUENCE_TEST_SHIM" "$@"\n')
+    shim_program.write_text("""
 import json
 import sys
 from pathlib import Path
@@ -46,7 +48,8 @@ if sys.argv[1] == "step":
 
     env = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "RUN_QUEUE_"))}
     env.update(HOME=str(tmp_path), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-               RUN_QUEUE_BIN=str(shim), RUN_QUEUE_OUT=str(tmp_path / "out"))
+               RUN_QUEUE_BIN=str(shim), RUN_QUEUE_OUT=str(tmp_path / "out"), SEQUENCE_TEST_PYTHON=sys.executable,
+               SEQUENCE_TEST_SHIM=str(shim_program))
     (tmp_path / "out").mkdir()
     for args in (
         ("init", "--quiet", "--template="),
@@ -62,27 +65,52 @@ if sys.argv[1] == "step":
     return checkout, env
 
 
-def test_registered_selector(sequence: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
+def test_worker_shim_wins(sequence: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
     checkout, env = sequence
     legacy = tmp_path / "Code/agent-workflow/scripts/run-queue"
-    executable(legacy, "#!/bin/sh\nexit 90\n")
+    executable(
+        legacy, '#!/bin/sh\nprintf "%s\\n" "$1" >> "$HOME/legacy-calls"\nexec "$RUN_QUEUE_BIN" "$@"\n',
+    )
+    if base := os.getenv("PORTSNPLUGS_SEQUENCE_BASELINE"):
+        baseline = subprocess.check_output(["git", "show", f"{base}:scripts/sequence"], cwd=ROOT, timeout=10)
+        (checkout / "scripts/sequence").write_bytes(baseline)
+        for args in (
+            ("add", "scripts/sequence"),
+            ("-c", "user.email=sequence@example.invalid", "-c", "user.name=Sequence tests",
+             "commit", "--quiet", "--no-gpg-sign", "-m", "Use baseline sequence"),
+        ):
+            result = run("git", *args, cwd=checkout, env=env)
+            assert result.returncode == 0, result.stderr
+        env["RUN_QUEUE_TREE"] = run("git", "rev-parse", "HEAD^{tree}", cwd=checkout, env=env).stdout.strip()
+    result = run("scripts/sequence", "--run", str(tmp_path / "test-run"), "--case", "source-check", cwd=checkout, env=env)
+    assert (tmp_path / "test-run/checkout.log").read_text() == "Source gitlinks 0\n"
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (tmp_path / "legacy-calls").exists(), "the worker shim was bypassed in favor of the Mac wrapper"
+
+
+@pytest.mark.parametrize("assertion", ["plan", "platform"])
+def test_registered_selector(sequence: tuple[Path, dict[str, str]], tmp_path: Path, assertion: str) -> None:
+    checkout, env = sequence
     result = run("scripts/sequence", "--case", "image-metadata", cwd=checkout, env=env)
     calls_file = tmp_path / "calls"
     assert calls_file.is_file(), "the worker shim was bypassed"
     calls = [json.loads(line) for line in calls_file.read_text().splitlines()]
     assert calls[0] == ["inside"]
-    assert calls[1] == ["plan", "checkout", "image", "image-metadata"]
-    assert [call[:3] for call in calls[2:]] == [
-        ["step", "checkout", "--log"], ["step", "image", "--log"], ["step", "image-metadata", "--log"],
-    ]
-    build = calls[3]
-    flag = build.index("--platform")
-    assert build[flag - 2:flag + 2] == ["docker", "build", "--platform", "linux/arm64"]
     assert result.returncode == 0, result.stderr
     revision = run("git", "rev-parse", "HEAD", cwd=checkout, env=env).stdout.strip()
     summary = (tmp_path / "out/sequence/summary.txt").read_text().splitlines()
     assert summary[0] == f"revision {revision} tree {env['RUN_QUEUE_TREE']}"
-    assert summary[-2:] == ["steps: 3/3 completed", "result: ok"]
+    if assertion == "plan":
+        assert calls[1] == ["plan", "checkout", "image", "image-metadata"]
+        assert [call[:3] for call in calls[2:]] == [
+            ["step", "checkout", "--log"], ["step", "image", "--log"], ["step", "image-metadata", "--log"],
+        ]
+        assert summary[-2:] == ["steps: 3/3 completed", "result: ok"]
+    else:
+        build = calls[3]
+        assert "--platform" in build, "staged image used the default build platform"
+        flag = build.index("--platform")
+        assert build[flag - 2:flag + 2] == ["docker", "build", "--platform", "linux/arm64"]
 
 
 @pytest.mark.parametrize("condition", ["invalid-binary", "wrong-tree", "dirty", "invalid-case"])
@@ -137,7 +165,7 @@ def test_registered_promotion_failure_keeps_phase_evidence_outside_archive(
     )
     assert result.returncode == 0, result.stderr
     env["RUN_QUEUE_TREE"] = run("git", "rev-parse", "HEAD^{tree}", cwd=checkout, env=env).stdout.strip()
-    shim = Path(env["RUN_QUEUE_BIN"])
+    shim = Path(env["SEQUENCE_TEST_SHIM"])
     with shim.open("a") as script:
         script.write(
             '\nif sys.argv[1:3] == ["step", "image-promotion"]:\n'
@@ -267,7 +295,7 @@ def test_readback_refuses_incomplete_or_mismatched_evidence(tmp_path: Path, brea
         evidence.check_run(run_dir, SHA, TREE, phases)
 
 
-def test_archive_limits_independent(tmp_path: Path) -> None:
+def test_raw_archive_cap(tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
     payload = out / "payload"
@@ -275,8 +303,12 @@ def test_archive_limits_independent(tmp_path: Path) -> None:
         file.truncate(evidence.RAW_LIMIT + 1)
     with pytest.raises(ValueError, match="regular files exceed"):
         evidence.artifact_sizes(out)
-    payload.unlink()
 
+
+def test_compressed_archive_cap(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    payload = out / "payload"
     (out / "symlink").symlink_to(tmp_path)
     payload.write_bytes(b"supporting evidence\n")
     raw, compressed = evidence.artifact_sizes(out)
@@ -291,3 +323,87 @@ def test_archive_limits_independent(tmp_path: Path) -> None:
     assert evidence.COMPRESSED_LIMIT < payload.stat().st_size < evidence.RAW_LIMIT
     with pytest.raises(ValueError, match="compressed archive exceeds"):
         evidence.artifact_sizes(out)
+
+
+def test_full_license_phases_include_both_architectures() -> None:
+    phases = evidence.sequence_phases("full")
+    assert phases.index("dependency-licenses-image") < phases.index("dependency-licenses-arm64")
+    assert phases.index("dependency-licenses-arm64") < phases.index("dependency-licenses-amd64")
+
+
+def test_merge_receipt_checks_inputs() -> None:
+    base = "3" * 40
+    head = "4" * 40
+    job = {
+        "state": "passed", "last_attempt": {"result": {"rc": 0, "code": SHA}},
+        "spec": {"code": {"mode": "git", "repo": "simonliu99/portsnplugs", "commit": SHA,
+                          "tree": TREE, "base": base, "merges": [head]},
+                 "head": head, "task": "gate", "argv": ["scripts/sequence"]},
+    }
+    evidence.check_job(job, SHA, TREE, "full", base, [head])
+    with pytest.raises(ValueError, match="merge inputs differ"):
+        evidence.check_job(job, SHA, TREE, "full", head, [base])
+
+
+@pytest.mark.parametrize(("subject", "path", "diagnostic"), [
+    ("control", "", ""),
+    ("hub-mode", "hub/live.py", "hub/live.py has mode 0600, expected 0644"),
+    ("fixture-mode", "fixtures/generic/site.json", "fixtures/generic/site.json has mode 0644, expected 0600"),
+])
+def test_container_context_guard_reads_exact_modes(tmp_path: Path, subject: str, path: str, diagnostic: str) -> None:
+    checkout = tmp_path / "checkout"
+    deploy = checkout / "deploy/tests"
+    deploy.mkdir(parents=True)
+    shutil.copy(ROOT / "deploy/tests/container.sh", deploy / "container.sh")
+    (deploy / "support.sh").write_text("""
+configure_test() { artifact=$3; mkdir "$artifact"; }
+cleanup_test() { :; }
+""")
+    for name in ("hub/live.py", "fixtures/generic/site.json"):
+        source = checkout / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("synthetic fixture\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    executable(bin_dir / "tar", """#!/bin/bash
+set -eu
+/usr/bin/tar "$@"
+if [[ "$MODE_SUBJECT" == hub-mode ]]; then
+    chmod 0600 "$4/$MODE_FILE"
+fi
+""")
+    executable(bin_dir / "chmod", """#!/bin/bash
+set -eu
+if [[ "$MODE_SUBJECT" == fixture-mode && "$1" == 0600 && "$2" == */"$MODE_FILE" ]]; then
+    exec /bin/chmod 0644 "$2"
+fi
+exec /bin/chmod "$@"
+""")
+    executable(bin_dir / "docker", """#!/bin/sh
+case "$1 $2" in
+    'build --quiet') echo 'reached image build' >&2; exit 81 ;;
+    'image inspect') exit 1 ;;
+    'image ls') exit 0 ;;
+    *) exit 80 ;;
+esac
+""")
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "RUN_QUEUE_"))}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, PATH=f"{bin_dir}:{env['PATH']}",
+               MODE_SUBJECT=subject, MODE_FILE=path)
+    modes = [("init", "--quiet", "--template="), ("add", ".")]
+    modes.append(("-c", "user.email=sequence@example.invalid", "-c", "user.name=Sequence tests",
+                  "commit", "--quiet", "--no-gpg-sign", "-m", "Snapshot modes"))
+    for args in modes:
+        result = run("git", *args, cwd=checkout, env=env)
+        assert result.returncode == 0, result.stderr
+    work = tmp_path / "run"
+    work.mkdir()
+    result = run("deploy/tests/container.sh", "fixture-image", str(work), "fixture-project", "mode",
+                 cwd=checkout, env=env)
+    if diagnostic:
+        assert result.returncode == 1, result.stderr
+        assert diagnostic in result.stderr
+        assert "reached image build" not in result.stderr
+    else:
+        assert result.returncode == 81, result.stderr
+        assert "reached image build" in result.stderr

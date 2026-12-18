@@ -35,6 +35,10 @@ def read_regular(file: Path) -> str:
     return file.read_bytes().decode("utf-8", errors="replace")
 
 
+def check_directory(directory: Path) -> None:
+    require(stat.S_ISDIR(directory.lstat().st_mode), f"expected regular directory: {directory}")
+
+
 def sequence_phases(case: str) -> list[str]:
     rows = subprocess.check_output(
         ["scripts/sequence", "--list-cases"], cwd=ROOT, text=True, timeout=15,
@@ -45,6 +49,7 @@ def sequence_phases(case: str) -> list[str]:
 
 
 def check_run(run: Path, revision: str, tree: str, phases: list[str]) -> None:
+    check_directory(run)
     lines = read_regular(run / "summary.txt").split("\n")
     header = f"revision {revision} tree {tree}"
     require(lines[0] == header, "summary revision or tree differs from the expected pin")
@@ -64,23 +69,28 @@ def check_run(run: Path, revision: str, tree: str, phases: list[str]) -> None:
         if phase == "checkout":
             require(last == "Source gitlinks 0", "checkout did not confirm zero source gitlinks")
         if phase == "dependency-advisories":
+            check_directory(run / "osv")
             for name in ("report.json", "scanner.stderr", "scanner.exit"):
                 read_regular(run / "osv" / name)
 
     for platform in ("arm64", "amd64"):
         if {f"dependency-licenses-{platform}", f"dependency-license-report-{platform}"}.intersection(phases):
             report = run / "dependency-licenses" / f"linux-{platform}"
+            check_directory(report.parent)
+            check_directory(report)
             require(read_regular(report / "platform") == f"linux/{platform}\n", f"{report}: incorrect platform")
             for name in REPORT_FILES[1:]:
                 require(read_regular(report / name).strip(), f"{report}: empty {name}")
 
 
 def check_job(job: dict[str, Any], revision: str, tree: str, case: str, base: str | None, merges: list[str]) -> None:
-    require(job["state"] == "passed" and job["last_attempt"]["result"]["rc"] == 0, "Switchboard job did not pass")
+    result = job["last_attempt"]["result"]
+    require(job["state"] == "passed" and result["rc"] == 0, "Switchboard job did not pass")
     spec = job["spec"]
     code = spec["code"]
     require(code["mode"] == "git" and code["repo"] == "simonliu99/portsnplugs", "job repository differs")
     require((code["commit"], code["tree"]) == (revision, tree), "Switchboard revision or tree differs")
+    require(result["code"] == revision, "worker result revision differs")
     require((code.get("base"), code.get("merges", [])) == (base, merges), "job merge inputs differ")
     require(spec["head"] == (merges[-1] if merges else revision), "job head differs")
     task = ("gate" if base else "sequence") if case == "full" else "sequence-step"
@@ -88,11 +98,15 @@ def check_job(job: dict[str, Any], revision: str, tree: str, case: str, base: st
     require((spec["task"], spec["argv"]) == (task, argv), "job task or case differs")
 
 
+def walk_failed(error: OSError) -> None:
+    raise error
+
+
 def artifact_sizes(out: Path) -> tuple[int, int]:
-    require(stat.S_ISDIR(out.lstat().st_mode), "expected a regular artifact directory")
+    check_directory(out)
     files = []
     raw_bytes = 0
-    for parent, directories, names in os.walk(out):
+    for parent, directories, names in os.walk(out, onerror=walk_failed):
         directories.sort()
         for name in sorted(names):
             file = Path(parent) / name
@@ -130,6 +144,9 @@ def main() -> int:
     try:
         if args.job:
             check_job(json.loads(read_regular(args.job)), args.revision, args.tree, args.case, args.base, args.merge)
+            retrieved = args.job.parent / "out"
+            check_directory(retrieved)
+            require(args.run.absolute() == (retrieved / "sequence").absolute(), "run must be from the retrieved job")
         else:
             result = json.loads(read_regular(args.local_result))
             require((result["reason"], result["rc"]) == ("exit", 0), "Mac local job did not exit successfully")

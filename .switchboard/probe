@@ -11,7 +11,7 @@ report="$out/capabilities.tsv"
 printf 'capability\tstatus\tobservation\n' > "$report"
 
 report() {
-    printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" | tee -a "$report"
+    printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$report"
 }
 
 bounded() {
@@ -101,14 +101,15 @@ else
     report browser-lock unverified
 fi
 if [[ "$host_os" == Linux ]] && command -v ldconfig >/dev/null && libraries=$(bounded ldconfig -p 2>/dev/null); then
-    missing=()
-    for library in libnss3.so libatk-1.0.so.0 libX11.so.6 libgbm.so.1 libasound.so.2 libgtk-3.so.0; do
-        if ! awk -v name="$library" '$1 == name {found=1} END {exit !found}' <<< "$libraries"; then
-            missing+=("$library")
-        fi
-    done
-    if [[ -n ${missing[0]:-} ]]; then
-        report browser-shared-libraries missing "${missing[*]}"
+    missing=$(awk '
+        {found[$1] = 1}
+        END {
+            count = split("libnss3.so libatk-1.0.so.0 libX11.so.6 libgbm.so.1 libasound.so.2 libgtk-3.so.0", names)
+            for (i = 1; i <= count; i++) if (!found[names[i]]) printf "%s ", names[i]
+        }
+    ' <<< "$libraries")
+    if [[ -n "$missing" ]]; then
+        report browser-shared-libraries missing "${missing% }"
     else
         report browser-shared-libraries available 'common loader prerequisites'
     fi
@@ -160,3 +161,4 @@ else
     report port-8443 unverified
 fi
 report port-8443-isolation unverified
+printf '%s\n' 'Wrote probe/capabilities.tsv'
