@@ -397,7 +397,7 @@ def test_operator_stale_preview_after_stop_and_rearm(controls: Case) -> None:
 
 @pytest.mark.parametrize(
     "fault", ("proof-expiry", "arm-expiry",
-              "clock", "stop", "custody", "session-expiry", "writer-busy"),
+              "clock", "stop", "shutdown", "custody", "session-expiry", "writer-busy"),
 )
 def test_operator_final_refusals(controls: Case, fault: str) -> None:
     with controls.run() as (harness, client):
@@ -420,6 +420,8 @@ def test_operator_final_refusals(controls: Case, fault: str) -> None:
                         controls.custody.clock_trusted = False
                     case "stop":
                         harness.stop()
+                    case "shutdown":
+                        harness.close_admission()
                     case "custody":
                         controls.custody.recovery_available = False
                     case "session-expiry":
@@ -639,8 +641,26 @@ def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: st
             with pytest.raises(Exception, match="Independent settlement"):
                 replacement.recover(coverage)
             assert len(peer.handoffs) == 1 and not peer.effects
-            peer.settle(peer.handoffs[0], apply=True)
-        replacement.recover(coverage)
+        if copy_phase == "same-generation-loss":
+            old = Barrier()
+            peer.after_read = lambda purpose, _reading: old.hold() if purpose == "poll" else None
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                poll = workers.submit(replacement.observations.poll, OUTLET)
+                try:
+                    old.arrived()
+                    peer.settle(peer.handoffs[0], apply=True)
+                    replacement.recover(coverage)
+                finally:
+                    old.release.set()
+                assert not poll.result(WAIT)
+            peer.after_read = lambda _purpose, _reading: None
+            peer.answers["poll"] = (OUTLET, None, True)
+            assert not replacement.observations.poll(OUTLET)
+            peer.answers.clear()
+        else:
+            if copy_phase != "terminal":
+                peer.settle(peer.handoffs[0], apply=True)
+            replacement.recover(coverage)
         if copy_phase == "pending":
             assert status(client, proof).json()["outcome"] == "held"
             assert not replacement.observations.poll(OUTLET)
@@ -703,6 +723,11 @@ def test_operator_poll_boundaries(controls: Case) -> None:
         assert not harness.observations.poll(OUTLET)
         stale = view(client, OUTLET)["observation"]
         assert (stale["state"], stale["sampled_at"], stale["quality"]) == ("on", cached["sampled_at"], "historical")
+        node = client.get(f"{PREFIX}/view/outlet", params={"node": "compute"})
+        assert node.status_code == 200
+        assert node.json()["observation"] == stale
+        assert node.json()["sources"]["outlet"] == stale
+        assert node.json()["sources"]["port"]["quality"] == "current"
         peer.answers.clear()
         controls.clock.advance(1)
         assert harness.observations.poll(OUTLET)

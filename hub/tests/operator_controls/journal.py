@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime
@@ -11,7 +12,7 @@ from hub.auth.store import restore_generation
 from hub.backup import copy_online, integrity, prepare_staged, private_file
 from hub.db import MIGRATIONS, connect, migrate, transaction
 from hub.models import stamp
-from hub.tests.operator_controls.peer import Direction, Scope, State
+from hub.tests.operator_controls.peer import TARGETS, Direction, Scope, State
 
 Event = Literal["grant", "revoke", "attempt", "verified", "no-send", "reconciled", "no-attempt", "recovery", "gap"]
 Terminal = Literal["verified", "no-send", "reconciled"]
@@ -127,7 +128,10 @@ def record(
     conn: sqlite3.Connection, actor: Actor, now: datetime, event: Event, *,
     site: str, subject: str, scope: Scope | None = None, state: State | None = None, boundary: int | None = None,
 ) -> int:
-    if not conn.in_transaction or event not in EVENTS:
+    if (
+        not conn.in_transaction or event not in EVENTS or re.fullmatch(r"[0-9a-f]{32}", subject) is None
+        or (scope is not None and scope not in TARGETS)
+    ):
         raise ValueError("Invalid test event")
     if state is not None and state not in ("enabled", "disabled", "on", "off"):
         raise ValueError("Invalid test state")
