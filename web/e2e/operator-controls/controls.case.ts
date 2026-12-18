@@ -9,19 +9,19 @@ type Fixture = {
   origin: string;
   operator: Credentials;
   other: Credentials;
-  command: (action: string, token?: string) => Promise<{ handoffs: number; effects: number }>;
+  command: (action: string, token?: string) => Promise<{ handoffs: number; effects: number; password?: string }>;
 };
 
 const api = '/api/v1/test-operator-controls';
 const fenceKey = 'synthetic-control-fence';
 
 const test = base.extend<{ fixture: Fixture }>({
-  fixture: async ({}, use) => {
+  fixture: async ({ context }, use, info) => {
     const run = process.env.PORTSNPLUGS_CONTROLS_RUN;
     const staticDir = process.env.PORTSNPLUGS_CONTROLS_STATIC;
     const python = process.env.PORTSNPLUGS_BROWSER_PYTHON;
     if (!run || !staticDir || !python) throw new Error('Run through the synthetic controls sequence');
-    const directory = await mkdtemp(join(run, 'case-'));
+    const directory = await mkdtemp(join(run, 'case-' + info.workerIndex + '-'));
     const caseHome = join(directory, 'home');
     await mkdir(caseHome);
     const server = spawn(python, ['-m', 'hub.tests.operator_controls.browser', '--serve', directory, staticDir], {
@@ -46,10 +46,11 @@ const test = base.extend<{ fixture: Fixture }>({
         ...info,
         command: async (action, token) => {
           server.stdin.write(JSON.stringify({ action, token }) + '\n');
-          return JSON.parse(await receive()) as { handoffs: number; effects: number };
+          return JSON.parse(await receive()) as { handoffs: number; effects: number; password?: string };
         },
       });
     } finally {
+      await context.close();
       server.stdin.end();
       expect(await ended).toBe(0);
       output.close();
@@ -71,6 +72,9 @@ async function login(page: Page, fixture: Fixture) {
   await expect(page.getByRole('heading', { name: 'Power' })).toBeVisible();
   await expect(page.getByLabel('Synthetic observation')).toContainText('Current · on');
   await fixture.command('arm', await operatorCookie(page));
+}
+
+async function showPreview(page: Page) {
   await page.getByRole('button', { name: 'Preview synthetic action' }).click();
   await expect(page.getByRole('dialog')).toContainText('load-1 · on → off');
 }
@@ -115,7 +119,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   const oldCaptured = barrier();
   const releaseOld = barrier();
   let delayOld = true;
-  await page.route('**' + api + '/view/outlet?*', async (route) => {
+  await page.route(/\/api\/v1\/test-operator-controls\/view\/outlet(?:\?|$)/, async (route) => {
     if (!delayOld) return route.continue();
     delayOld = false;
     const response = await route.fetch();
@@ -126,6 +130,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
   try {
     await oldCaptured.reached;
+    await showPreview(page);
     await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     await requestHeld.reached;
     await expect(page.getByRole('status')).toHaveText('Outcome pending');
@@ -145,6 +150,12 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   await expect(page).toHaveURL(/\/nodes\/compute$/);
   await expect(page.getByRole('status')).toHaveText('Outcome pending');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+  await page.route(/\/api\/v1\/test-operator-controls\/view\/outlet/, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Synthetic observation unavailable');
+  await expect(page.getByRole('status')).toHaveText('Outcome pending');
+  await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 
   await replaceLogin(page, fixture, fixture.other);
   const status = await page.request.get(fixture.origin + api + '/status/' + correlation.operation);
@@ -183,6 +194,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
 
 test('keeps an unreceived confirmation pending until the host stops it', async ({ page, fixture }) => {
   await login(page, fixture);
+  await showPreview(page);
   let submits = 0;
   await page.route('**' + api + '/confirm', async (route) => {
     submits++;
@@ -199,5 +211,46 @@ test('keeps an unreceived confirmation pending until the host stops it', async (
   expect(await fixture.command('poll')).toEqual({ handoffs: 0, effects: 0 });
   await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
   await expect(page.getByLabel('Synthetic observation')).toContainText('Current · on');
+  expect(submits).toBe(1);
+});
+
+test('keeps the waiting tab pending after the copied journal loses the operation', async ({ page, fixture }) => {
+  await login(page, fixture);
+  await fixture.command('snapshot');
+  await fixture.command('defer');
+  await showPreview(page);
+  let submits = 0;
+  const delivered = barrier();
+  await page.route('**' + api + '/confirm', async (route) => {
+    submits++;
+    try {
+      const response = await route.fetch({ maxRetries: 0 });
+      expect(await response.json()).toEqual({ outcome: 'held' });
+      await route.abort();
+    } finally {
+      delivered.release();
+    }
+  });
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await delivered.reached;
+  await expect(page.getByRole('status')).toHaveText('Outcome pending');
+  const copy = await fixture.command('rollback');
+  expect(copy.handoffs).toBe(1);
+  expect(copy.effects).toBe(0);
+  if (!copy.password) throw new Error('Missing synthetic re-enrollment');
+  await replaceLogin(page, fixture, { username: fixture.operator.username, password: copy.password });
+  await page.reload();
+  await expect(page.getByRole('status')).toHaveText('Outcome pending');
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+  expect(await fixture.command('recover')).toEqual({ handoffs: 1, effects: 1 });
+  expect(await fixture.command('poll')).toEqual({ handoffs: 1, effects: 1 });
+  const { operation } = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? '{}'), fenceKey);
+  const response = await page.request.get(fixture.origin + api + '/view/outlet?operation=' + operation);
+  const combined = await response.json();
+  expect(combined.operation.outcome).toBe('unknown');
+  expect(combined.observation).toMatchObject({ state: 'off', quality: 'current' });
+  await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · off');
+  await expect(page.getByRole('status')).toHaveText('Outcome pending');
   expect(submits).toBe(1);
 });

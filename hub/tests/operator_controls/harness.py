@@ -22,7 +22,7 @@ from hub.tests.operator_controls import authority, journal
 from hub.tests.operator_controls.authority import Login
 from hub.tests.operator_controls.custody import Approval, Custody, LedgerEntry, aliases, mapping
 from hub.tests.operator_controls.observations import Observation, Observations, attributed, row_for
-from hub.tests.operator_controls.peer import STATES, TARGETS, Direction, Reading, Scope, Target
+from hub.tests.operator_controls.peer import OUTLET, PORT, STATES, TARGETS, Direction, Reading, Scope, Target
 
 PREFIX = "/api/v1/test-operator-controls"
 HOST = host_actor("synthetic-custodian")
@@ -107,13 +107,15 @@ class Harness:
                     self.open()
                     yield
             finally:
-                with self.custody.lock:
-                    self.closing = True
-                    self.arm = None
-                    self.slot = None
+                self.close_admission()
                 await asyncio.to_thread(self._worker.shutdown, cancel_futures=False)
 
         app.router.lifespan_context = mounted
+
+    def close_admission(self) -> None:
+        with self.custody.lock:
+            self.closing = True
+            self.arm = self.slot = None
 
     def open(self) -> None:
         with closing(connect(self.database)) as conn, transaction(conn, write=True):
@@ -625,6 +627,9 @@ class Harness:
             return {
                 "observation": observation, "operation": visible, "recovery": current.context[1],
                 "switches": inventory.switches(node), "pdus": inventory.pdus(node),
+                "sources": {
+                    target.scope: self.observations.view(conn, target) for target in (PORT, OUTLET)
+                },
             }
 
     def router(self) -> APIRouter:

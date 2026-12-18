@@ -18,24 +18,24 @@ profile=$5
 source deploy/tests/support.sh
 configure_test "$profile" "$image" "$run/control-stock-$profile" "$base_project-control-$profile"
 
-cat > "$artifact/stray.yaml" <<'YAML'
+cat > "$artifact/stray.yaml" <<YAML
 services:
   hub:
     environment:
-      PORTSNPLUGS_TEST_OPERATOR_CONTROLS: /tmp/operator-controls.json
+      PORTSNPLUGS_TEST_OPERATOR_CONTROLS: /run/operator-controls.json
       PORTSNPLUGS_MACHINE_API: "1"
+    volumes:
+      - "$artifact/stray.json:/run/operator-controls.json:ro"
 YAML
+printf '%s\n' '{"test":"synthetic"}' > "$artifact/stray.json"
+chmod 0644 "$artifact/stray.json"
 compose+=(-f "$artifact/stray.yaml")
 if [[ "$profile" == demo ]]; then
     run_cli init
     run_cli seed --operator synthetic-stock
     cli_args=(--fixture dual)
-    site_id=demo-dual
-    profile_id=demo:dual
 else
     cli_args=(--site /app/fixtures/generic/site.json)
-    site_id=$("$python" -c 'import json; print(json.load(open("fixtures/generic/site.json"))["site_id"])')
-    profile_id="live:$site_id"
 fi
 start_service hub
 assert_loopback hub
@@ -45,28 +45,29 @@ from pathlib import Path
 assert find_spec("hub.tests") is None
 assert Path("/app/web/dist/index.html").is_file()
 assert not any("operator-controls" in str(p) for p in Path("/app").rglob("*"))
-Path("/tmp/operator-controls.json").write_text("{\"test\":\"synthetic\"}")
+assert Path("/run/operator-controls.json").is_file()
 '
 username=synthetic-editor
 password=$("$python" -c 'from secrets import token_urlsafe; print(token_urlsafe(32))')
 printf '%s\n' "$password" | "${compose[@]}" exec -T hub python -m hub.cli \
     --database /data/inventory.db "${cli_args[@]}" accounts create "$username" --role editor --operator synthetic-stock
-machine=$("${compose[@]}" exec -T hub python -c '
-from io import StringIO
-from pathlib import Path
+machine=$("$python" -c '
 import sys
+from deploy.tests.machine_probe import MARKER
+from deploy.tests.machine_pty import run_pty
 
-from hub.auth.machine import issue_or_rotate
-from hub.db import require_site
-from hub.models import utc_now
-
-database = Path("/data/inventory.db")
-id_, profile = sys.argv[1:]
-output = StringIO()
-issue_or_rotate(database, lambda conn: require_site(conn, id_, profile), "synthetic-stock", utc_now(), 30, output,
-                label="synthetic-stock")
-print(output.getvalue().removeprefix("Machine credential: ").strip())
-' "$site_id" "$profile_id")
+args = sys.argv[1:]
+split = args.index("--")
+rc, terminal = run_pty([
+    *args[:split], "exec", "hub", "python", "-m", "hub.cli",
+    "--database", "/data/inventory.db", *args[split + 1:], "machine-credentials",
+    "issue", "synthetic-stock", "--operator", "synthetic-stock",
+])
+match = MARKER.search(terminal)
+if rc or match is None:
+    raise SystemExit("Synthetic machine credential was not issued on its terminal")
+print(match[1].decode("ascii"))
+' "${compose[@]}" -- "${cli_args[@]}")
 printf '%s\n%s\n' "$password" "$machine" | run_browser_test deploy/tests/operator-controls.cjs \
     "$PORTSNPLUGS_ORIGIN" "$artifact" "$username"
 result="1 packaged $profile case passed: layout, signed-in stock reads and synthetic route refusal"

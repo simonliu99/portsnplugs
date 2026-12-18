@@ -18,6 +18,8 @@ The full sequence checks dependency advisories, installs the Python and web lock
 - **Completion.** The `EXIT` trap appends exactly two final lines to `summary.txt`, first `steps: <completed>/<total> completed`, then `result: ok` or `result: failed`. A run is finished when the summary ends with a `result:` line. It passed only when the result is `ok` and the completed count equals the total. A run killed before the trap executes, such as by `SIGKILL` or host loss, has no `result:` line and is unfinished.
 - **Stage receipts.** The workflow's `scripts/lead-stage` writes a separate receipt directory for job results. It holds `<job id>.json`, `<job id>.json.err`, and its own `summary.txt`. The receipt summary starts with the workflow checkout's revision and tree, records a successful job as `job <id> passed exit 0`, and ends with `stage result <rc> members <n>`. The receipt has no sequence step logs or `steps:` and `result:` lines.
 
+The synthetic control browser and packaged isolation steps write to `control-browser/`, `control-baseline/`, and `control-stock-*` under the run root. The synthetic browser build uses `control-static/`.
+
 Update this section in the same pull request whenever `scripts/sequence` changes these conventions.
 
 ## Focused checks
