@@ -120,8 +120,6 @@ async def watch(
                     return 1, "reporting failure", "Browser progress reporter did not publish completion"
                 return process.returncode, "complete" if process.returncode == 0 else "runner failure", None
             remaining = deadline - progress_time()
-            if progress.active is not None and file.with_name("watchdog-trigger").is_file():
-                remaining = 0
             if remaining <= 0:
                 return 1, "watchdog", progress.stalled()
             await wait_for_progress(exited, shutdown, remaining)
@@ -174,13 +172,14 @@ async def cleanup(run: Path, group: int | None, shutdown: Shutdown) -> bool:
     term_deadline = shutdown.started + TERM_ALLOWANCE
     known = {group} if group is not None else set()
     signaled: set[int] = set()
-    signum = signal.SIGTERM
+    signum: signal.Signals = signal.SIGTERM
     remaining = known.copy()
     recheck_after_runner = group is not None
     error = None
     verified = False
     while True:
         try:
+            known.update(marked_groups(run, deadline))
             remaining = {group for group in known if group_exists(group)}
             error = None
         except (OSError, ValueError, subprocess.SubprocessError) as failure:
@@ -232,8 +231,6 @@ async def supervise(run: Path, command: list[str], env: dict[str, str]) -> int:
     profile = run / "chromium"
     profile.mkdir()
     file = run / "progress.json"
-    if os.environ.get("PORTSNPLUGS_PROBE_MODE") == "publication-error":
-        file.mkdir()
     env.update(TMPDIR=str(profile), PORTSNPLUGS_BROWSER_PROGRESS=str(file))
     loop = asyncio.get_running_loop()
     shutdown = Shutdown(loop)

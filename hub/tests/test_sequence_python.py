@@ -26,8 +26,8 @@ def sequence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         program = shutil.which(name)
         assert program is not None, name
         (commands / name).symlink_to(program)
-    for program in (queue, commands / "docker"):
-        executable(program, '#!/bin/sh\nexec "$SEQUENCE_TEST_PYTHON" "$SEQUENCE_TEST_SOURCE" "${0##*/}" "$@"\n')
+    for launcher in (queue, commands / "docker"):
+        executable(launcher, '#!/bin/sh\nexec "$SEQUENCE_TEST_PYTHON" "$SEQUENCE_TEST_SOURCE" "${0##*/}" "$@"\n')
     executable(commands / "timeout", '#!/bin/sh\nshift 3\nexec "$@"\n')
     executable(commands / "from-env", '#!/usr/bin/env python3\nprint("env shebang reached selected Python")\n')
     monkeypatch.setenv("PATH", str(commands))
