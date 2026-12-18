@@ -136,7 +136,9 @@ Saving a change to the source or changing the UPS asset's management address dis
 
 ### Server Technology PDUs
 
-1. On the PDU, configure an SNMP v2c community whose effective permissions allow reads and deny writes. Choose a read-only community that does not occur in the PDU's serial number or outlet IDs. Restrict it to the hub's IP address. Use the site's approved authorization check to verify that a write attempt with this community is refused before commissioning. The community travels in clear text under SNMP v2c.
+SNMP v2c sends the community string in clear text.
+
+1. On the PDU, configure an SNMP v2c community whose effective permissions allow reads and deny writes. Choose a read-only community that does not occur in the PDU's serial number or outlet IDs. Restrict it to the hub's IP address. Use the site's approved authorization check to verify that a write attempt with this community is refused before commissioning.
 2. Read the unit's serial number from its label or management page. If the address serves multiple units, record each serial separately.
 3. In **Sources**, select **Add reader source**, then **Server Technology PDU over SNMP**. Enter the device IP address, port (161 by default), and the read-only community. Name a new PDU or select an existing PDU from inventory. Save the source. Add one source per unit when an address serves multiple units.
 4. Select **Enable**. Compare the reported serial with the one on the unit, then select it and confirm. The hub checks the serial and adds its outlets. The confirmation and the Sources page identify the answering MIB. The hub tries **Sentry4-MIB** first and reads **Sentry3-MIB** when the Sentry4 serial table is empty.
@@ -147,7 +149,9 @@ Saving a source or changing the PDU's management address disables it. Enable it 
 
 ### Dell OS9 switches
 
-1. Configure a read-only SNMP v2c community restricted to the hub's IP address. Confirm that the community can read the required tables and that the site's approved authorization check refuses a write. SNMP v2c sends the community in clear text. Choose a community that does not occur in the switch's interface names.
+SNMP v2c sends the community string in clear text.
+
+1. Configure a read-only SNMP v2c community restricted to the hub's IP address. Confirm that the community can read the required tables and that the site's approved authorization check refuses a write. Choose a community that does not occur in the switch's interface names.
 2. Record the bridge MAC address from the switch. Check the port and status columns in both forwarding tables with the read-only community. Verify a known learned address on the default VLAN in `dot1dTpFdbPort` and `dot1dTpFdbStatus` and another on a nondefault VLAN in `dot1qTpFdbPort` and `dot1qTpFdbStatus`. Where [Dell KB 000140453](https://www.dell.com/support/kbdoc/en-sg/000140453/force10-how-to-view-mac-address-table-entries-via-snmp-from-dell-force10-switches) applies, follow its steps to enable and save the BRIDGE-MIB walk setting, then check the default-VLAN read again.
 3. In **Sources**, select **Add reader source** and choose **Dell OS9 switch over SNMP**. Enter the device IP address, port (161 by default), and community. Name a new switch or choose an existing switch without a source. Save it, select **Enable**, and compare the reported bridge MAC address with the one you recorded before confirming.
 4. Verify that the switch reports the intended physical ports as Ethernet, with stable interface names and explicit `dot1dBasePortIfIndex` mappings. In **Networking**, check the discovered ports, speeds, memberships by VLAN ID, and learned MACs against known connections. The hub reads current VLAN egress membership at time mark 0. When that subtree is empty, it reads static egress membership. Each membership requires a VLAN ID from 1 to 4094 and an explicit mapping to the Ethernet port. MAC addresses learned on a link aggregation group are outside member-port attribution.
