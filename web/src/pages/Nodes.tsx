@@ -83,11 +83,11 @@ export function NodeDetail({ id }: { id: string }) {
           )}
           <section className="section" aria-labelledby="node-networking">
             <h2 id="node-networking">Networking</h2>
-            <Switches switches={node.switches} fromNode />
+            <Switches switches={node.switches} historical={page.historical} fromNode />
           </section>
           <section className="section" aria-labelledby="node-power">
             <h2 id="node-power">Power</h2>
-            <PowerStrips pdus={node.pdus} fromNode />
+            <PowerStrips pdus={node.pdus} historical={page.historical} fromNode />
           </section>
         </>
       )}

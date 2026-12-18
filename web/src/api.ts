@@ -59,5 +59,5 @@ export function useRead<P extends ReadPath>(path: P, nodeId?: string) {
     return () => controller.abort();
   }, [path, nodeId, version, expire]);
 
-  return { ...state, retry };
+  return { ...state, retry, historical: state.pending || Boolean(state.error) };
 }

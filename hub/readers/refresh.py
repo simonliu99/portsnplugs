@@ -16,9 +16,10 @@ from hub.readers.claims import SourceClaims
 from hub.readers.device import Reader, ReaderFailure, failure_code
 from hub.readers.fixture import (
     IdentityMismatch,
+    ObservedPort,
+    ObservedSwitchSample,
     OutletSample,
     PduSample,
-    PortSample,
     Sample,
     Settings,
     Source,
@@ -77,7 +78,7 @@ class Job:
     deadline: float | None = None
 
 
-Reading = tuple[Sample, datetime | None, str]
+Reading = tuple[Sample | SwitchSample, datetime | None, str]
 
 
 @dataclass(frozen=True)
@@ -138,12 +139,13 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
             )
             return PduSample(kind="pdu", outlets=outlets), None, found.provenance
         if dispatch.adapter == "snmp-switch":
-            ports = [
-                PortSample(id=dispatch.component_ids[port.key], speed_mbps=port.speed_mbps,
-                           vlans=port.vlans, macs=port.macs)
+            ports = (
+                ObservedPort(id=dispatch.component_ids[port.key], speed_mbps=port.speed_mbps,
+                             vlans=port.vlans, macs=port.macs, admin_state=port.admin_state)
                 for port in found.ports if port.key in dispatch.component_ids
-            ]
-            return SwitchSample(kind="switch", ports=tuple(sorted(ports, key=lambda port: port.id))), None, found.provenance
+            )
+            sample = ObservedSwitchSample(kind="switch", ports=tuple(sorted(ports, key=lambda port: port.id)))
+            return sample, None, found.provenance
         if found.sample is None:
             raise ReaderFailure("identity_mismatch")
         return found.sample, None, found.provenance
