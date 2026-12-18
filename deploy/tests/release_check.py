@@ -413,7 +413,7 @@ def object_classification(f: Fixture, label: str) -> None:
         if label == "W21c":
             f.write("ordinary.txt", PRIVATE_IP)
             f.commit()
-        result = (check_lockfile(f, 2, "gitlink", expected_findings=1) if label == "W21c"
+        result = (check_lockfile(f, 2, "gitlink", expected_findings=1, unresolved=1) if label == "W21c"
                   else f.check(0 if label == "W21a" else 2, "none" if label == "W21a" else "gitlink"))
         assert result["gaps"] == ("1" if label == "W21a" else "0")
         assert result["unresolved_gaps"] == ("0" if label == "W21a" else "1")
@@ -795,12 +795,12 @@ def merge_lockfile(f: Fixture, introduction: str, parent_without: str, mode: byt
     assert f.git("ls-tree", merged + "^1", "--", rc.NPM_LOCK).startswith(b"100644 blob " + oid.encode())
     assert not f.git("ls-tree", merged + "^2", "--", rc.NPM_LOCK)
     assert f.git("ls-tree", merged, "--", rc.NPM_LOCK).startswith(mode + b" blob " + oid.encode())
-    raw = f.git("diff-tree", "-c", "-r", "--raw", "--no-abbrev", "-z", merged)
+    raw = f.git("diff-tree", "-c", "-r", "--always", "--raw", "--no-abbrev", "-z", merged)
     if mode == b"100755":
         assert (b"::100644 000000 100755 " + oid.encode() + b" "
                 + rc.ZERO_OID.encode() + b" " + oid.encode() + b" MA\0web/package-lock.json\0") in raw
     else:
-        assert not raw
+        assert raw == merged.encode() + b"\0"
     return merged
 
 
