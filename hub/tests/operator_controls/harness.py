@@ -98,7 +98,9 @@ class Harness:
         self.closing = False
         self.inhibited = False
         self.stopped: str | None = None
+        self.disposing: str | None = None
         self.reconciling = False
+        self.recovering = False
         self.fault: Hook = no_fault
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-control-writer")
         self.site = ""
@@ -139,6 +141,10 @@ class Harness:
             self.context = (candidate, recovery)
         self.observations = Observations(self.database, self.site, self.owner, self.custody)
         self.custody.claim(self.owner, fresh=self.fresh)
+        if self.fresh:
+            with self.writer() as conn, self.custody.lock:
+                if self.custody.reviewed == self.owner:
+                    conn.execute("UPDATE test_control_context SET reviewed_recovery = recovery")
 
     def check_context(self, conn: sqlite3.Connection) -> None:
         self.auth.store.verify_site(conn)
@@ -202,7 +208,7 @@ class Harness:
             self.check_approval(conn, current, approval)
             if (
                 self.closing or self.inhibited or self.arm is not None or self.active is not None
-                or self.reconciling or conn.execute(
+                or self.reconciling or self.recovering or self.disposing is not None or conn.execute(
                     "SELECT 1 FROM test_control_attempt WHERE terminal IS NULL"
                 ).fetchone() is not None
             ):
@@ -277,8 +283,15 @@ class Harness:
             slot = self.slot
             self.arm = self.slot = None
             self.stopped = self.active
+            if slot is not None:
+                self.disposing = slot.id
         if slot is not None:
-            self.record_no_attempt(slot)
+            try:
+                self.fault("before-stop-disposition")
+                self.record_no_attempt(slot)
+            finally:
+                with self.custody.lock:
+                    self.disposing = None
 
     def record_no_attempt(self, slot: Slot) -> None:
         approval = slot.arm.approval
@@ -287,7 +300,11 @@ class Harness:
             if (
                 ledger is None or ledger.attempted or self.custody.reviewed != self.owner
                 or self.inhibited or conn.execute(
-                    "SELECT 1 FROM test_control_attempt WHERE operation = ?", (slot.id,)
+                    """
+                    SELECT 1 FROM test_control_attempt
+                    WHERE operation = ? OR (terminal IS NULL AND scope IN (?, ?))
+                    """,
+                    (slot.id, *aliases(approval.target.scope)),
                 ).fetchone() is not None
             ):
                 return
@@ -359,8 +376,17 @@ class Harness:
             raise ValueError("Contradictory test attempt evidence")
         return row
 
+    @staticmethod
+    def hold_fenced(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+        return all(
+            fence["blocked"] and fence["boundary"] == row["reservation"]
+            for fence in (row_for(conn, scope) for scope in aliases(row["scope"]))
+        )
+
     def terminal(self, conn: sqlite3.Connection, row: sqlite3.Row, event: journal.Terminal, proof: Reading | None,
                  actor: Login | None) -> None:
+        if not self.hold_fenced(conn, row):
+            raise ValueError("Contradictory test hold evidence")
         operation, scope = row["operation"], row["scope"]
         boundary = self.peer.order.next()
         actual = proof.state if proof is not None else None
@@ -403,7 +429,7 @@ class Harness:
                 return ("pending" if entry is not None and not entry.attempted else "unknown"), None
         observation = row_for(conn, row["scope"])
         if row["terminal"] is None:
-            if not observation["blocked"] or observation["boundary"] != row["reservation"]:
+            if not self.hold_fenced(conn, row):
                 raise ValueError("Contradictory test hold evidence")
             return "held", int(row["reservation"])
         if observation["boundary"] < row["boundary"] or not journal.matches(
@@ -463,7 +489,7 @@ class Harness:
                         or stamp(self.auth.store.clock()) >= current.expires_at or self.active != slot.id
                         or self.stopped == slot.id
                         or row is None or row["terminal"] is not None or row["arm"] != slot.arm.id
-                        or row["recovery"] != self.context[1] or not row_for(conn, approval.target.scope)["blocked"]
+                        or row["recovery"] != self.context[1] or not self.hold_fenced(conn, row)
                     ):
                         raise conflict("Synthetic handoff refused")
                     receipt = self.peer.handoff(slot.id, approval.target, approval.direction)
@@ -517,44 +543,58 @@ class Harness:
         return await asyncio.shield(future)
 
     def recover(self, coverage: frozenset[Target]) -> None:
-        if coverage != self.custody.commissioned or not self.peer.settled_targets(coverage):
-            raise conflict("Independent settlement and full synthetic coverage required")
         with self.custody.lock:
-            if self.custody.owner != self.owner or self.active is not None or self.reconciling:
-                raise conflict("Prior synthetic owner needs retirement")
+            if (
+                self.custody.owner != self.owner or self.active is not None or self.reconciling
+                or self.recovering or self.arm is not None or self.disposing is not None or self.closing
+            ):
+                raise conflict("Exclusive synthetic ownership required for recovery")
             version = self.custody.version
-        with self.writer() as conn, self.custody.lock:
-            if self.custody.owner != self.owner or not self.custody.recovery_available:
-                raise conflict("Synthetic recovery custody unavailable")
-            rows = conn.execute("SELECT operation FROM test_control_attempt").fetchall()
-            present = {str(row["operation"]) for row in rows}
-            for operation in present:
-                self.read_result(conn, operation)
-            lost = {
-                operation for operation, entry in self.custody.ledger.items()
-                if entry.attempted and operation not in present
-            }
-            boundary = self.peer.order.next()
-            for operation in sorted(lost):
+            self.recovering = True
+        try:
+            self.fault("before-recovery-settlement")
+            if coverage != self.custody.commissioned or not self.peer.settled_targets(coverage):
+                raise conflict("Independent settlement and full synthetic coverage required")
+            self.fault("after-recovery-settlement")
+            with self.writer() as conn, self.custody.lock:
+                if (
+                    self.custody.owner != self.owner or self.custody.version != version
+                    or not self.custody.recovery_available or self.closing
+                ):
+                    raise conflict("Synthetic custody changed during recovery")
+                rows = conn.execute("SELECT operation FROM test_control_attempt").fetchall()
+                present = {str(row["operation"]) for row in rows}
+                for operation in present:
+                    self.read_result(conn, operation)
+                lost = {
+                    operation for operation, entry in self.custody.ledger.items()
+                    if entry.attempted and operation not in present
+                }
+                boundary = self.peer.order.next()
+                for operation in sorted(lost):
+                    journal.record(
+                        conn, HOST, self.auth.store.clock(), "gap", site=self.site, subject=operation,
+                        scope=self.custody.ledger[operation].target.scope, boundary=boundary,
+                    )
                 journal.record(
-                    conn, HOST, self.auth.store.clock(), "gap", site=self.site, subject=operation,
-                    scope=self.custody.ledger[operation].target.scope, boundary=boundary,
+                    conn, HOST, self.auth.store.clock(), "recovery", site=self.site, subject=self.context[0],
+                    boundary=boundary,
                 )
-            journal.record(
-                conn, HOST, self.auth.store.clock(), "recovery", site=self.site, subject=self.context[0],
-                boundary=boundary,
-            )
-            conn.execute("UPDATE test_control_observation SET boundary = ? WHERE blocked = 0", (boundary,))
-        with self.custody.lock:
-            if self.custody.owner != self.owner or self.custody.version != version:
-                raise conflict("Synthetic custody changed during recovery")
-            self.custody.gaps.update(lost)
-            self.custody.reviewed = self.owner
-            self.inhibited = False
+                conn.execute("UPDATE test_control_observation SET boundary = ? WHERE blocked = 0", (boundary,))
+                conn.execute("UPDATE test_control_context SET reviewed_recovery = recovery")
+            with self.custody.lock:
+                if self.custody.owner != self.owner or self.custody.version != version:
+                    raise conflict("Synthetic custody changed during recovery")
+                self.custody.gaps.update(lost)
+                self.custody.reviewed = self.owner
+                self.inhibited = False
+        finally:
+            with self.custody.lock:
+                self.recovering = False
 
     def reconcile(self, request: Request, operation: str) -> Outcome:
         with closing(connect(self.database)) as conn, transaction(conn), self.custody.lock:
-            if self.active is not None or self.reconciling or self.closing:
+            if self.active is not None or self.reconciling or self.recovering or self.closing:
                 raise conflict("Synthetic attempt is still draining")
             current = authority.login(self.auth, conn, request, write=True)
             authority.require_grant(conn, current, self.custody)
@@ -582,6 +622,7 @@ class Harness:
                 if (
                     self.closing or hold is None or hold["terminal"] is not None
                     or hold["arm"] != row["arm"] or hold["reservation"] != row["reservation"]
+                    or not self.hold_fenced(conn, hold)
                     or not self.proof_valid(proof, approval.target)
                 ):
                     raise conflict("Synthetic hold changed")
@@ -609,12 +650,7 @@ class Harness:
         try:
             outcome, boundary = self.read_result(conn, operation)
         except ValueError:
-            with self.custody.lock:
-                self.inhibited = True
             outcome, boundary = "unknown", None
-        if outcome == "unknown" and entry.attempted and operation not in self.custody.gaps:
-            with self.custody.lock:
-                self.inhibited = True
         return {"outcome": outcome, "boundary": boundary}
 
     def view(
@@ -623,6 +659,7 @@ class Harness:
         with closing(connect(self.database)) as conn, transaction(conn):
             current = authority.login(self.auth, conn, request)
             self.check_context(conn)
+            self.fault("after-view-snapshot")
             visible = None
             if operation is not None:
                 try:

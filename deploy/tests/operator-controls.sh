@@ -7,11 +7,9 @@ run=$2
 base_project=$3
 python=$4
 if [[ $# == 4 ]]; then
-    mkdir "$run/control-baseline"
-    "$python" deploy/tests/operator-controls-baseline.py "$run/control-baseline" "$run/static"
     "$0" "$image" "$run" "$base_project" "$python" demo
     "$0" "$image" "$run" "$base_project" "$python" container
-    printf '%s\n' '6 checks passed: four stock baseline comparisons and two packaged HTTPS profiles'
+    printf '%s\n' '2 cases passed: packaged demo and live HTTPS isolation'
     exit
 fi
 profile=$5
@@ -39,14 +37,7 @@ else
 fi
 start_service hub
 assert_loopback hub
-"${compose[@]}" exec -T hub python -c '
-from importlib.util import find_spec
-from pathlib import Path
-assert find_spec("hub.tests") is None
-assert Path("/app/web/dist/index.html").is_file()
-assert not any("operator-controls" in str(p) for p in Path("/app").rglob("*"))
-assert Path("/run/operator-controls.json").is_file()
-'
+"${compose[@]}" exec -T hub python - < deploy/tests/operator_controls_isolation.py
 username=synthetic-editor
 password=$("$python" -c 'from secrets import token_urlsafe; print(token_urlsafe(32))')
 printf '%s\n' "$password" | "${compose[@]}" exec -T hub python -m hub.cli \

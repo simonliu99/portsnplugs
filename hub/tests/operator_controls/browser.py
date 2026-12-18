@@ -65,6 +65,11 @@ async def serve(directory: Path, static: Path) -> None:
                     token = command["token"]
                     approval = await asyncio.to_thread(harness.attest, token, OUTLET, "off")
                     await asyncio.to_thread(harness.authorize_arm, token, approval)
+                case "arm-port":
+                    token = command["token"]
+                    await asyncio.to_thread(harness.stop)
+                    approval = await asyncio.to_thread(harness.attest, token, PORT, "disabled")
+                    await asyncio.to_thread(harness.authorize_arm, token, approval)
                 case "defer":
                     peer.auto_effect = False
                 case "poll":
@@ -91,10 +96,11 @@ async def serve(directory: Path, static: Path) -> None:
         origin = f"https://127.0.0.1:{listener.getsockname()[1]}"
         async with running(listener, origin, None) as harness:
             password = await asyncio.to_thread(harness.enroll, editor.username)
+            other_password = await asyncio.to_thread(harness.enroll, other.username)
             assert await asyncio.to_thread(harness.observations.poll, OUTLET)
             print(json.dumps({
                 "origin": origin, "operator": {"username": editor.username, "password": password},
-                "other": {"username": other.username, "password": other.password},
+                "other": {"username": other.username, "password": other_password},
             }), flush=True)
             rollback = await commands(harness)
         if rollback:

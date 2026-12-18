@@ -5,7 +5,7 @@ from typing import Literal, TypedDict
 
 from hub.db import connect, transaction
 from hub.tests.operator_controls import journal
-from hub.tests.operator_controls.custody import Custody, mapping
+from hub.tests.operator_controls.custody import Custody, aliases, mapping
 from hub.tests.operator_controls.peer import STATES, Reading, Scope, Target
 
 Quality = Literal["current", "historical", "unavailable"]
@@ -40,7 +40,7 @@ class Observations:
             row = row_for(conn, target.scope)
             generation = row["boundary"]
             association = mapping(conn, target)
-            eligible_at_start = self.eligible(row, target)
+            eligible_at_start = self.eligible(conn, row, target)
             if association is None:
                 return False
         reading = self.custody.peer.read(target, "poll")
@@ -51,7 +51,7 @@ class Observations:
             if (
                 journal.context(conn, self.site) != context or current["boundary"] != generation
                 or not eligible_at_start or reading.started <= generation
-                or not self.eligible(current, target) or mapping(conn, target) != association
+                or not self.eligible(conn, current, target) or mapping(conn, target) != association
             ):
                 return False
             conn.execute(
@@ -63,11 +63,16 @@ class Observations:
             )
         return True
 
-    def eligible(self, row: sqlite3.Row, target: Target) -> bool:
+    def eligible(self, conn: sqlite3.Connection, row: sqlite3.Row, target: Target) -> bool:
+        if row["blocked"]:
+            return False
+        if not any(target.scope in aliases(pin.scope) for pin in self.custody.commissioned):
+            return True
+        reviewed = conn.execute(
+            "SELECT recovery = reviewed_recovery FROM test_control_context WHERE singleton = 1",
+        ).fetchone()
         with self.custody.lock:
-            return not row["blocked"] and (
-                target not in self.custody.commissioned or self.custody.reviewed == self.owner
-            )
+            return bool(reviewed and reviewed[0] and self.custody.reviewed == self.owner)
 
     def view(self, conn: sqlite3.Connection, target: Target) -> Observation:
         row = row_for(conn, target.scope)
@@ -75,7 +80,7 @@ class Observations:
         quality: Quality = "historical" if row["state"] is not None else "unavailable"
         if (
             row["state"] is not None and row["sample_boundary"] == row["boundary"]
-            and self.eligible(row, target) and association is not None and association == row["sample_mapping"]
+            and self.eligible(conn, row, target) and association is not None and association == row["sample_mapping"]
         ):
             quality = "current"
         return {
