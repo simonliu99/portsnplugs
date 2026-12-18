@@ -34,7 +34,8 @@ const test = base.extend<{ fixture: Fixture }>({
       server.once('error', () => done(null));
       server.once('close', done);
     });
-    server.stdin.on('error', () => { /* Fixture termination is checked by its exit result. */ });
+    let inputError: Error | undefined;
+    server.stdin.on('error', (error) => { inputError = error; });
     async function receive() {
       const line = await Promise.race([lines.next(), ended.then(() => ({ done: true as const }))]);
       if (line.done) throw new Error('Synthetic TLS fixture ended with code ' + await ended);
@@ -54,6 +55,7 @@ const test = base.extend<{ fixture: Fixture }>({
       server.stdin.end();
       expect(await ended).toBe(0);
       output.close();
+      if (inputError) throw inputError;
     }
   },
 });
@@ -127,6 +129,19 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
     await releaseOld.reached;
     await route.fulfill({ response }).catch(() => undefined);
   });
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = (input, init) => {
+      if (typeof input === 'string' && input.includes('/test-operator-controls/view/outlet') && init?.signal) {
+        window.fetch = original;
+        document.documentElement.dataset.heldViewAborted = 'false';
+        init.signal.addEventListener('abort', () => {
+          document.documentElement.dataset.heldViewAborted = 'true';
+        }, { once: true });
+      }
+      return original(input, init);
+    };
+  });
   await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
   try {
     await oldCaptured.reached;
@@ -135,6 +150,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
     await requestHeld.reached;
     await expect(page.getByRole('status')).toHaveText('Outcome pending');
     await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+    await expect(page.locator('html')).toHaveAttribute('data-held-view-aborted', 'true');
   } finally {
     releaseOld.release();
     maySend.release();
@@ -143,7 +159,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
 
   const correlation = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? '{}'), fenceKey);
-  expect(Object.keys(correlation).sort()).toEqual(['account', 'operation', 'recovery', 'scope']);
+  expect(Object.keys(correlation).sort()).toEqual(['operation', 'recovery', 'scope']);
   const original = page.getByRole('link', { name: /Dual-fed node \/ ps1/i }).first();
   await expect(original).toHaveAttribute('href', '/nodes/compute');
   await original.click();
@@ -159,7 +175,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
 
   await replaceLogin(page, fixture, fixture.other);
   const status = await page.request.get(fixture.origin + api + '/status/' + correlation.operation);
-  expect(status.status()).toBe(403);
+  expect(status.status()).toBe(404);
   const combined = await page.request.get(fixture.origin + api + '/view/outlet?operation=' + correlation.operation);
   expect((await combined.json()).operation).toBeNull();
   expect((await page.request.get(fixture.origin + '/api/v1/power')).ok()).toBe(true);
@@ -254,4 +270,17 @@ test('keeps the waiting tab pending after the copied journal loses the operation
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · off');
   await expect(page.getByRole('status')).toHaveText('Outcome pending');
   expect(submits).toBe(1);
+});
+
+test('refuses a mismatched preview without submitting a confirmation', async ({ page, fixture }) => {
+  await login(page, fixture);
+  await page.goto(fixture.origin + '/networking');
+  await expect(page.getByRole('heading', { name: 'Networking' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Preview synthetic action' })).toHaveCount(0);
+  await fixture.command('arm-port', await operatorCookie(page));
+  await page.goto(fixture.origin + '/power');
+  await page.getByRole('button', { name: 'Preview synthetic action' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Synthetic preview unavailable');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await fixture.command('stop')).toEqual({ handoffs: 0, effects: 0 });
 });

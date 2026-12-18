@@ -601,6 +601,9 @@ def test_operator_no_arrival_and_private_status(controls: Case) -> None:
         assert other.get("/api/v1/power").status_code == 200
         assert status(other, proof).status_code == 403
         assert view(other, OUTLET, proof["operation"])["operation"] is None
+        login(other, Account(controls.other.username, harness.enroll(controls.other.username)))
+        assert status(other, proof).status_code == 404
+        assert view(other, OUTLET, proof["operation"])["operation"] is None
         harness.stop()
         assert status(client, proof).json()["outcome"] == "no-attempt"
         assert confirm(client, security, proof).status_code == 409
@@ -621,11 +624,17 @@ def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: st
             stock_generation = conn.execute("SELECT generation FROM auth_restore_state").fetchone()[0]
         assert harness.observations.poll(OUTLET)
         cached = view(client, OUTLET)["observation"]
+        assert harness.observations.poll(NEIGHBOR_OUTLET)
+        alias = view(client, NEIGHBOR_OUTLET)["observation"]
+        assert alias["quality"] == "current"
         if copy_phase in ("before-attempt", "same-generation-loss"):
             journal.snapshot(controls.database, copied)
         arm(harness, client, OUTLET, "off")
         proof = preview(client, security)
+        if copy_phase == "terminal":
+            harness.fault = fail_at("after-terminal-commit", CommitLost())
         outcome = confirm(client, security, proof).json()["outcome"]
+        terminal_before_loss = attempt(controls.database, proof["operation"]) if copy_phase == "terminal" else None
         assert outcome == ("verified" if copy_phase == "terminal" else "held")
         if copy_phase in ("pending", "terminal"):
             journal.snapshot(controls.database, copied)
@@ -639,11 +648,15 @@ def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: st
         with closing(connect(copied)) as conn:
             assert conn.execute("SELECT generation FROM auth_restore_state").fetchone()[0] == stock_generation
         security = controls.enroll(replacement, client)
-        with pytest.raises(Exception, match="Prior synthetic owner needs retirement|Independent settlement"):
+        with pytest.raises(Exception, match="Exclusive synthetic ownership"):
             replacement.recover(coverage)
         assert view(client, OUTLET, proof["operation"])["observation"]["quality"] == "historical"
         assert status(client, proof).json()["outcome"] == "unknown"
         assert not replacement.observations.poll(OUTLET)
+        archived_alias = view(client, NEIGHBOR_OUTLET)["observation"]
+        assert archived_alias["quality"] == "historical"
+        assert archived_alias["sampled_at"] == alias["sampled_at"]
+        assert not replacement.observations.poll(NEIGHBOR_OUTLET)
         controls.custody.retire(owner)
         assert controls.custody.claim(replacement.owner, fresh=False)
         approval = replacement.attest(cookie(client), OUTLET, "on")
@@ -681,7 +694,17 @@ def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: st
             replacement.attest(cookie(client), OUTLET, "off")
             assert reconcile(client, security, proof).json() == {"outcome": "reconciled"}
         elif copy_phase == "terminal":
-            assert status(client, proof).json()["outcome"] == "verified"
+            assert terminal_before_loss is not None
+            assert status(client, proof).json() == {
+                "outcome": "verified", "boundary": terminal_before_loss["boundary"],
+            }
+            recovered = attempt(copied, proof["operation"])
+            assert recovered["terminal_event"] == terminal_before_loss["terminal_event"]
+            terminal_events = query(
+                copied, "SELECT id FROM audit_events WHERE subject_id = ? AND action = 'test_control.verified'",
+                proof["operation"],
+            )
+            assert [event["id"] for event in terminal_events] == [recovered["terminal_event"]]
         else:
             assert status(client, proof).json()["outcome"] == "unknown"
             assert query(copied, "SELECT * FROM test_control_no_attempt") == []
@@ -690,6 +713,9 @@ def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: st
         assert (old["state"], old["sampled_at"], old["quality"]) == ("on", cached["sampled_at"], "historical")
         assert replacement.observations.poll(OUTLET)
         assert view(client, OUTLET)["observation"]["state"] == "off"
+        assert view(client, NEIGHBOR_OUTLET)["observation"]["quality"] == "historical"
+        assert replacement.observations.poll(NEIGHBOR_OUTLET)
+        assert view(client, NEIGHBOR_OUTLET)["observation"]["quality"] == "current"
         assert len(peer.handoffs) == len(peer.effects) == 1
         peer.auto_effect = True
         arm(replacement, client, OUTLET, "on")
@@ -1016,4 +1042,234 @@ def test_operator_late_reconciliation_cannot_close_later_hold(controls: Case) ->
         assert reconcile(client, security, first).status_code == 409
         assert status(client, second).json()["outcome"] == "held"
         assert attempt(controls.database, second["operation"])["terminal_event"] is None
+        assert len(peer.handoffs) == 2 and len(peer.effects) == 1
+
+
+def test_operator_stop_disposition_precedes_next_reservation(controls: Case) -> None:
+    from fastapi import HTTPException
+
+    peer = controls.peer
+    peer.auto_effect = False
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        canceled = preview(client, security)
+        barrier = Barrier()
+        harness.fault = lambda stage: barrier.hold() if stage == "before-stop-disposition" else None
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            retiring = workers.submit(harness.stop)
+            try:
+                barrier.arrived()
+                with pytest.raises(HTTPException, match="Synthetic action unavailable"):
+                    arm(harness, client, OUTLET, "off")
+                assert status(client, canceled).json()["outcome"] == "pending"
+                no_handoff(peer)
+            finally:
+                barrier.release.set()
+            retiring.result(WAIT)
+        assert status(client, canceled).json()["outcome"] == "no-attempt"
+        arm(harness, client, OUTLET, "off")
+        permitted = preview(client, security)
+        assert confirm(client, security, permitted).json() == {"outcome": "held"}
+        assert len(peer.handoffs) == 1 and peer.handoffs[0].operation == permitted["operation"]
+        reservation = attempt(controls.database, permitted["operation"])["reservation"]
+        for scope in (OUTLET, NEIGHBOR_OUTLET):
+            observed = view(client, scope)["observation"]
+            assert observed["boundary"] == reservation and observed["quality"] != "current"
+        assert status(client, permitted).json() == {"outcome": "held", "boundary": reservation}
+
+
+@pytest.mark.parametrize("damaged", (OUTLET, NEIGHBOR_OUTLET))
+def test_operator_contradictory_reservation_fence(controls: Case, damaged: Target) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        barrier = Barrier()
+        harness.fault = lambda stage: barrier.hold() if stage == "before-writer" else None
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            request = workers.submit(confirm, client, security, proof)
+            try:
+                barrier.arrived()
+                with closing(connect(controls.database)) as conn, transaction(conn, write=True):
+                    changed = conn.execute(
+                        "UPDATE test_control_observation SET boundary = boundary + 1 WHERE scope = ? AND blocked = 1",
+                        (damaged.scope,),
+                    )
+                    assert changed.rowcount == 1
+            finally:
+                barrier.release.set()
+            assert request.result(WAIT).json() == {"outcome": "unknown"}
+        no_handoff(controls.peer)
+        assert attempt(controls.database, proof["operation"])["terminal_event"] is None
+        assert status(client, proof).json()["outcome"] == "unknown"
+
+
+def test_operator_stale_view_snapshot_cannot_inhibit_admission(controls: Case) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        assert harness.observations.poll(OUTLET)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        view_barrier, writer_barrier = Barrier(), Barrier()
+
+        def pause(stage: str) -> None:
+            if stage == "after-view-snapshot":
+                view_barrier.hold()
+            if stage == "before-writer":
+                writer_barrier.hold()
+
+        harness.fault = pause
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            older = workers.submit(view, client, OUTLET, proof["operation"])
+            try:
+                view_barrier.arrived()
+                confirming = workers.submit(confirm, client, security, proof)
+                writer_barrier.arrived()
+                view_barrier.release.set()
+                before = older.result(WAIT)
+                assert before["operation"]["outcome"] in ("pending", "unknown")
+                assert status(client, proof).json()["outcome"] == "held"
+                assert not harness.inhibited
+            finally:
+                view_barrier.release.set()
+                writer_barrier.release.set()
+            assert confirming.result(WAIT).json() == {"outcome": "verified"}
+        assert status(client, proof).json()["outcome"] == "verified"
+        assert len(controls.peer.handoffs) == len(controls.peer.effects) == 1
+
+
+def test_operator_recovery_requires_same_ownership_interval(controls: Case, tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    copy = tmp_path / "recovery-copy.db"
+    peer = controls.peer
+    peer.auto_effect = False
+    with controls.run() as (original, operator):
+        security = controls.enroll(original, operator)
+        original_candidate = original.context[0]
+        assert original.observations.poll(OUTLET)
+        journal.snapshot(controls.database, copy)
+        arm(original, operator, OUTLET, "off")
+        proof = preview(operator, security)
+        with controls.run(database=copy, candidate=original_candidate) as (replacement, browser):
+            witnessed: list[str] = []
+            replacement.fault = witnessed.append
+            with pytest.raises(HTTPException, match="Exclusive synthetic ownership"):
+                replacement.recover(controls.custody.commissioned)
+            assert "before-recovery-settlement" not in witnessed
+            assert confirm(operator, security, proof).json() == {"outcome": "held"}
+            assert len(peer.handoffs) == 1 and not peer.effects
+            controls.custody.retire(original.owner)
+            assert controls.custody.claim(replacement.owner, fresh=False)
+            controls.enroll(replacement, browser)
+            with pytest.raises(HTTPException, match="Independent settlement"):
+                replacement.recover(controls.custody.commissioned)
+            token = cookie(browser)
+            approval = replacement.attest(token, OUTLET, "off")
+            with pytest.raises(HTTPException, match="Synthetic custody"):
+                replacement.authorize_arm(token, approval)
+            peer.settle(peer.handoffs[0], apply=True)
+            barrier = Barrier()
+            replacement.fault = lambda stage: barrier.hold() if stage == "after-recovery-settlement" else None
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                trial = workers.submit(replacement.recover, controls.custody.commissioned)
+                try:
+                    barrier.arrived()
+                    controls.custody.retire(replacement.owner)
+                    assert controls.custody.claim(replacement.owner, fresh=False)
+                finally:
+                    barrier.release.set()
+                with pytest.raises(HTTPException, match="Synthetic custody changed during recovery"):
+                    trial.result(WAIT)
+            assert status(browser, proof).json()["outcome"] == "unknown"
+            assert view(browser, OUTLET)["observation"]["quality"] == "historical"
+            replacement.fault = no_fault
+            replacement.recover(controls.custody.commissioned)
+            assert replacement.observations.poll(OUTLET)
+            assert view(browser, OUTLET)["observation"]["quality"] == "current"
+            assert status(browser, proof).json()["outcome"] == "unknown"
+            assert len(peer.handoffs) == len(peer.effects) == 1
+
+
+def test_operator_view_spanning_recovery_remains_historical(controls: Case, tmp_path: Path) -> None:
+    copy = tmp_path / "view-copy.db"
+    with controls.run() as (original, client):
+        controls.enroll(original, client)
+        assert original.observations.poll(OUTLET)
+        assert original.observations.poll(NEIGHBOR_OUTLET)
+        journal.snapshot(controls.database, copy)
+    controls.custody.retire(original.owner)
+    with controls.run(database=copy, candidate=original.context[0]) as (replacement, browser):
+        controls.enroll(replacement, browser)
+        late = Barrier()
+        replacement.fault = lambda stage: late.hold() if stage == "after-view-snapshot" else None
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            reading = workers.submit(view, browser, NEIGHBOR_OUTLET)
+            try:
+                late.arrived()
+                replacement.recover(controls.custody.commissioned)
+            finally:
+                late.release.set()
+            snapshot_view = reading.result(WAIT)
+        assert snapshot_view["observation"]["quality"] == "historical"
+        assert snapshot_view["sources"]["outlet"]["quality"] == "historical"
+        assert replacement.observations.poll(NEIGHBOR_OUTLET)
+        assert replacement.observations.poll(OUTLET)
+        assert view(browser, NEIGHBOR_OUTLET)["observation"]["quality"] == "current"
+        assert view(browser, OUTLET)["observation"]["quality"] == "current"
+
+
+@pytest.mark.parametrize("fault", ("stale", "failed"))
+def test_operator_stale_or_failed_verification_stays_held(controls: Case, fault: str) -> None:
+    def interrupt(purpose: ReadPurpose, _proof: Reading) -> None:
+        if purpose == "verify":
+            if fault == "stale":
+                controls.ticks[0] += 10
+            else:
+                raise TimeoutError("Synthetic verification timed out")
+
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        controls.peer.after_read = interrupt
+        assert harness.observations.poll(OUTLET)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        assert confirm(client, security, proof).json() == {"outcome": "held"}
+        assert attempt(controls.database, proof["operation"])["terminal_event"] is None
+        assert view(client, OUTLET)["observation"]["quality"] == "historical"
+        assert len(controls.peer.handoffs) == len(controls.peer.effects) == 1
+
+
+def test_operator_reconciliation_owns_the_hold_until_result_drains(controls: Case) -> None:
+    from fastapi import HTTPException
+
+    peer = controls.peer
+    peer.auto_effect = False
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        first = preview(client, security)
+        assert confirm(client, security, first).json() == {"outcome": "held"}
+        peer.settle(peer.handoffs[0], apply=True)
+        token = cookie(client)
+        approval = harness.attest(token, OUTLET, "on")
+        caught = Barrier()
+        peer.after_read = lambda purpose, _reading: caught.hold() if purpose == "reconcile" else None
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            settling = workers.submit(reconcile, client, security, first)
+            try:
+                caught.arrived()
+                with pytest.raises(HTTPException, match="Synthetic action unavailable"):
+                    harness.authorize_arm(token, approval)
+                assert status(client, first).json()["outcome"] == "held"
+                assert len(peer.handoffs) == 1
+            finally:
+                caught.release.set()
+            assert settling.result(WAIT).json() == {"outcome": "reconciled"}
+        harness.authorize_arm(token, approval)
+        next_proof = preview(client, security)
+        assert confirm(client, security, next_proof).json() == {"outcome": "held"}
+        final = attempt(controls.database, next_proof["operation"])
+        assert final["terminal_event"] is None and status(client, next_proof).json()["outcome"] == "held"
         assert len(peer.handoffs) == 2 and len(peer.effects) == 1

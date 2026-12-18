@@ -16,10 +16,10 @@ const node = location.pathname.startsWith('/nodes/') ? location.pathname.slice('
 const scope = location.pathname === '/networking' ? 'port' : 'outlet';
 
 type Outcome = 'pending' | 'held' | 'verified' | 'no-send' | 'no-attempt' | 'reconciled' | 'unknown';
-type Fence = { operation: string; account: string; scope: string; recovery: string };
+type Fence = { operation: string; scope: string; recovery: string };
 type Preview = {
   operation: string; token: string; target: string; before: string; desired: string;
-  sampled_at: string; interruption: string; recovery: string;
+  sampled_at: string; interruption: string; recovery: string; scope: 'port' | 'outlet';
 };
 type View = {
   observation: {
@@ -32,14 +32,16 @@ type View = {
   pdus: Schema['PduView'][];
 };
 
-function existingFence(account: string): Fence | null {
+function existingFence(): Fence | null {
   try {
     const raw = sessionStorage.getItem(storage);
     if (!raw) return null;
     const saved = JSON.parse(raw) as Fence;
-    if (saved.account === account && /^[0-9a-f]{32}$/.test(saved.operation)) return saved;
+    if ((/^[0-9a-f]{32}$/.test(saved.operation) && /^(outlet|port)$/.test(saved.scope)
+        && /^[0-9a-f]{32}$/.test(saved.recovery))) return saved;
   } catch {
-    // Discard malformed local display state.
+    sessionStorage.removeItem(storage);
+    return null;
   }
   sessionStorage.removeItem(storage);
   return null;
@@ -47,7 +49,7 @@ function existingFence(account: string): Fence | null {
 
 function Screen() {
   const { session, expire } = useSession();
-  const [fence, setFence] = useState(() => existingFence(session.username));
+  const [fence, setFence] = useState(existingFence);
   const [view, setView] = useState<View | null>(null);
   const [draft, setDraft] = useState<Preview | null>(null);
   const [error, setError] = useState('');
@@ -77,6 +79,11 @@ function Screen() {
         if (!response.ok) throw new Error('Synthetic observation unavailable');
         const data = await response.json() as View;
         if (controller.signal.aborted || sequence !== lastRequest.current || fence !== fenceRef.current) return;
+        if (correlation && data.operation === null) {
+          sessionStorage.removeItem(storage);
+          fenceRef.current = null;
+          setFence(null);
+        }
         setError('');
         setView(data);
       } catch {
@@ -95,16 +102,18 @@ function Screen() {
         method: 'POST', headers: { 'X-CSRF-Token': session.csrf_token },
       });
       if (!response.ok) throw new Error();
-      setDraft(await response.json() as Preview);
+      const offered = await response.json() as Preview;
+      if (offered.scope !== scope) throw new Error();
+      setDraft(offered);
     } catch {
       setError('Synthetic preview unavailable');
     }
   }
 
   async function confirm() {
-    if (!draft || submitting.current) return;
+    if (!draft || draft.scope !== scope || submitting.current) return;
     submitting.current = true;
-    const pending = { operation: draft.operation, account: session.username, scope, recovery: draft.recovery };
+    const pending = { operation: draft.operation, scope: draft.scope, recovery: draft.recovery };
     sessionStorage.setItem(storage, JSON.stringify(pending));
     fenceRef.current = pending;
     setFence(pending);
@@ -150,7 +159,7 @@ function Screen() {
     <main>
       <h1>{node ? 'Node details' : scope === 'port' ? 'Networking' : 'Power'}</h1>
       <Button onClick={() => setRevision((previous) => previous + 1)}>Refresh synthetic view</Button>
-      {session.role === 'editor' && !pending && !node &&
+      {session.role === 'editor' && scope === 'outlet' && !pending && !node &&
         <Button ref={opener} onClick={() => void requestPreview()}>Preview synthetic action</Button>}
       {error && <p role="alert">{error}</p>}
       {pending && <p role="status">{closed ? 'Outcome: ' + result.outcome : 'Outcome pending'}</p>}

@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+from hashlib import file_digest
 import tarfile
 from pathlib import Path
 
@@ -68,19 +69,19 @@ def main(run: Path, static: Path) -> None:
     baseline_manifest = web / "dist/.vite/manifest.json"
     current_manifest = static / ".vite/manifest.json"
 
-    def graph(path: Path) -> dict[str, object]:
+    def graph(path: Path) -> tuple[dict[str, object], dict[str, str]]:
         manifest = json.loads(path.read_bytes())
         assert manifest["index.html"]["isEntry"]
+        digests = {}
         for entry in manifest.values():
-            assert (path.parent.parent / entry["file"]).is_file()
-            for css in entry.get("css", []):
-                assert (path.parent.parent / css).is_file()
-        return {
-            name: {key: value for key, value in entry.items() if key not in ("file", "css", "assets")}
-            for name, entry in manifest.items()
-        }
+            for name in (entry["file"], *entry.get("css", []), *entry.get("assets", [])):
+                asset = path.parent.parent / name
+                with asset.open("rb") as file:
+                    digests[name] = file_digest(file, "sha256").hexdigest()
+        assert digests
+        return manifest, digests
 
-    assert graph(baseline_manifest) == graph(current_manifest), "Stock Vite module graph drift"
+    assert graph(baseline_manifest) == graph(current_manifest), "Stock compiled Vite graph or asset drift"
     for suffix in (".js", ".css"):
         assets = list((static / "assets").glob("*" + suffix))
         assert assets

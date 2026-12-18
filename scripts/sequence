@@ -61,6 +61,8 @@ case "$focus" in
             browser-install control-browser-build control-browser) ;;
     control-browser)
         steps=(checkout python-env python-deps web-deps web-lint web-types browser-install control-browser-build control-browser) ;;
+    control-baseline)
+        steps=(checkout python-env python-deps web-deps api-types image assets control-baseline) ;;
     control-containment)
         steps=(checkout python-env python-deps web-deps hub-tests api-types image assets browser-install control-containment) ;;
     machine-auth|machine-cache|machine-cache-disclosure)
@@ -299,10 +301,10 @@ for phase in "${steps[@]}"; do
                 control-authority)
                     tests=(hub/tests/test_operator_controls.py -k 'authority or stale_grant or grant_audit or two_sessions or stale_preview') ;;
                 control-handoff)
-                    tests=(hub/tests/test_operator_controls.py -k 'one_handoff or second_state or final_refusals or second_identity or writer_order or canceled_waiter') ;;
+                    tests=(hub/tests/test_operator_controls.py -k 'one_handoff or second_state or final_refusals or second_identity or writer_order or canceled_waiter or reservation_fence or stop_disposition') ;;
                 control-recovery)
-                    tests=(hub/tests/test_operator_controls.py -k 'commit_evidence or unsettled_result or readback or arrival or reopen or reconciliation or journal or verification_is_post_settlement') ;;
-                control-observations) tests=(hub/tests/test_operator_controls.py -k 'poll_boundaries or reopen_snapshot') ;;
+                    tests=(hub/tests/test_operator_controls.py -k 'commit_evidence or unsettled_result or readback or arrival or reopen or reconciliation or journal or verification or same_ownership_interval') ;;
+                control-observations) tests=(hub/tests/test_operator_controls.py -k 'poll_boundaries or reopen_snapshot or view_spanning or stale_view_snapshot') ;;
                 control-containment) tests=(hub/tests/test_operator_controls_containment.py) ;;
                 setup-first) tests=(hub/tests/test_setup.py::test_setup_creates_first_editor_once) ;;
                 setup-code) tests=(hub/tests/test_setup.py::test_wrong_code_refused_before_hashing hub/tests/test_setup.py::test_valid_code_with_invalid_account_keeps_setup_armed) ;;
@@ -510,6 +512,9 @@ for phase in "${steps[@]}"; do
         control-browser)
             mkdir "$run/control-browser"
             check "$phase" 140 "$python" -m hub.tests.operator_controls.browser "$run/control-browser" "$run/control-static" ;;
+        control-baseline)
+            mkdir "$run/control-baseline"
+            check "$phase" 160 "$python" deploy/tests/operator-controls-baseline.py "$run/control-baseline" "$run/static" ;;
         control-containment)
             check "$phase" 360 deploy/tests/operator-controls.sh "$image" "$run" "$project" "$python" ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;

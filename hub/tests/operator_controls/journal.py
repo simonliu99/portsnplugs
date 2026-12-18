@@ -24,7 +24,8 @@ CREATE TABLE test_control_context (
     candidate TEXT NOT NULL,
     site TEXT NOT NULL,
     stock_generation TEXT NOT NULL,
-    recovery TEXT NOT NULL
+    recovery TEXT NOT NULL,
+    reviewed_recovery TEXT
 ) STRICT;
 
 CREATE TABLE test_control_grant (
@@ -83,7 +84,7 @@ def install(database: Path) -> None:
         with transaction(conn, write=True):
             site = conn.execute("SELECT id FROM site WHERE singleton = 1").fetchone()[0]
             conn.execute(
-                "INSERT INTO test_control_context VALUES (1, 1, ?, ?, ?, ?)",
+                "INSERT INTO test_control_context VALUES (1, 1, ?, ?, ?, ?, NULL)",
                 (token_hex(16), site, restore_generation(conn), token_hex(16)),
             )
             conn.executemany(

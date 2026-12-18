@@ -122,3 +122,27 @@ def test_operator_proof_and_credentials_stay_out_of_metadata(
         assert "Demo PDU A" in exported
         for secret in secrets:
             assert secret not in exported
+
+
+def test_operator_ongoing_isolation_allows_stock_route_growth(tmp_path: Path) -> None:
+    from deploy.tests.operator_controls_isolation import verify_isolation
+
+    static = tmp_path / "web" / "dist"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<title>Synthetic stock artifact fixture</title>")
+    entry = static / "assets" / "index-12345678.js"
+    entry.write_text("export const stock = 1")
+    app = create_app(fixture="dual", origin=ORIGIN, machine_enabled=True, static=static)
+
+    @app.get("/api/v1/another-stock-view")
+    def stock_read() -> dict[str, str]:
+        return {"label": "synthetic new stock view"}
+
+    verify_isolation(app, tmp_path)
+    entry.write_text(f"export const forbidden = {PREFIX!r}")
+    with pytest.raises(AssertionError, match="Synthetic browser entry"):
+        verify_isolation(app, tmp_path)
+    entry.write_text("export const stock = 1")
+    app.add_api_route(PREFIX + "/synthetic-case", stock_read, methods=["GET"])
+    with pytest.raises(AssertionError, match="Synthetic route in stock application"):
+        verify_isolation(app, tmp_path)
