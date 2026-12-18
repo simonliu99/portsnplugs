@@ -179,7 +179,6 @@ async def cleanup(run: Path, group: int | None, shutdown: Shutdown) -> bool:
     verified = False
     while True:
         try:
-            known.update(marked_groups(run, deadline))
             remaining = {group for group in known if group_exists(group)}
             error = None
         except (OSError, ValueError, subprocess.SubprocessError) as failure:
