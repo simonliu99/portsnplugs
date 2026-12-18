@@ -55,8 +55,8 @@ const test = base.extend<{ fixture: Fixture }>({
       server.stdin.end();
       expect(await ended).toBe(0);
       output.close();
-      if (inputError) throw inputError;
     }
+    if (inputError) throw inputError;
   },
 });
 
