@@ -1,0 +1,162 @@
+#!/bin/bash
+set -eu
+
+out="${RUN_QUEUE_OUT:?probe needs RUN_QUEUE_OUT}/probe"
+if [[ "$out" != /* ]]; then
+    printf '%s\n' 'probe needs an absolute RUN_QUEUE_OUT' >&2
+    exit 2
+fi
+mkdir "$out"
+report="$out/capabilities.tsv"
+printf 'capability\tstatus\tobservation\n' > "$report"
+
+report() {
+    printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" | tee -a "$report"
+}
+
+bounded() {
+    if command -v timeout >/dev/null; then
+        timeout -k 2 10 "$@"
+    elif command -v perl >/dev/null; then
+        perl -e 'alarm 10; exec @ARGV or die "exec: $!"' "$@"
+    else
+        return 2
+    fi
+}
+
+at_least() {
+    local major minor patch floor_major floor_minor floor_patch
+    IFS=. read -r major minor patch <<< "$1"
+    IFS=. read -r floor_major floor_minor floor_patch <<< "$2"
+    (( 10#$major > 10#$floor_major ||
+       (10#$major == 10#$floor_major && 10#$minor > 10#$floor_minor) ||
+       (10#$major == 10#$floor_major && 10#$minor == 10#$floor_minor && 10#${patch:-0} >= 10#${floor_patch:-0}) ))
+}
+
+version_status() {
+    local name=$1 version=$2 floor=$3
+    if [[ -z "$version" ]]; then
+        report "$name" unverified
+    elif at_least "$version" "$floor"; then
+        report "$name" available "$version"
+    else
+        report "$name" incompatible "$version"
+    fi
+}
+
+version_pattern='([0-9]{1,4}\.[0-9]{1,4}(\.[0-9]{1,4})?)'
+tool_version() {
+    local name=$1 floor=$2 output version=
+    shift 2
+    if ! command -v "$1" >/dev/null; then
+        report "$name" missing
+        return
+    fi
+    if output=$(bounded "$@" 2>/dev/null) && [[ "$output" =~ $version_pattern ]]; then
+        version=${BASH_REMATCH[1]}
+    fi
+    version_status "$name" "$version" "$floor"
+}
+
+host_os=$(uname -s)
+host_arch=$(uname -m)
+report host available "$host_os/$host_arch"
+for tool in git bash perl curl timeout tar; do
+    tool_version "$tool" 0.0 "$tool" --version
+done
+tool_version openssl 0.0 openssl version
+for tool in awk grep sed stat tee uptime; do
+    if command -v "$tool" >/dev/null; then
+        report "$tool" available
+    else
+        report "$tool" missing
+    fi
+done
+
+for python in python3.13 python3; do
+    if ! command -v "$python" >/dev/null; then
+        report "$python" missing
+    elif version=$(bounded "$python" -IB -c '
+import sys, venv, ensurepip
+print(".".join(map(str, sys.version_info[:3])))
+' 2>/dev/null) && [[ "$version" =~ ^$version_pattern$ ]]; then
+        if [[ "$version" == 3.13.* ]]; then
+            report "$python" available "$version (venv and ensurepip importable)"
+        else
+            report "$python" incompatible "$version"
+        fi
+    else
+        report "$python" unverified
+    fi
+done
+tool_version node 22.0 node --version
+tool_version npm 0.0 npm --version
+tool_version go 1.24 go version
+
+if command -v node >/dev/null &&
+    playwright=$(bounded node -p 'require("./web/package-lock.json").packages["node_modules/playwright-core"].version' 2>/dev/null) &&
+    [[ "$playwright" =~ ^$version_pattern$ ]]; then
+    report browser-lock available "Playwright $playwright, Chromium headless shell and Firefox"
+else
+    report browser-lock unverified
+fi
+if [[ "$host_os" == Linux ]] && command -v ldconfig >/dev/null && libraries=$(bounded ldconfig -p 2>/dev/null); then
+    missing=()
+    for library in libnss3.so libatk-1.0.so.0 libX11.so.6 libgbm.so.1 libasound.so.2 libgtk-3.so.0; do
+        if ! awk -v name="$library" '$1 == name {found=1} END {exit !found}' <<< "$libraries"; then
+            missing+=("$library")
+        fi
+    done
+    if [[ -n ${missing[0]:-} ]]; then
+        report browser-shared-libraries missing "${missing[*]}"
+    else
+        report browser-shared-libraries available 'common loader prerequisites'
+    fi
+else
+    report browser-shared-libraries unverified
+fi
+report browser-launch unverified
+
+tool_version docker 0.0 docker --version
+tool_version compose 2.24.4 docker compose version --short
+tool_version buildx 0.0 docker buildx version
+api_pattern="^${version_pattern} ${version_pattern} ([a-z]+) ([a-z0-9_]+)$"
+if daemon=$(bounded docker version --format '{{.Client.APIVersion}} {{.Server.APIVersion}} {{.Server.Os}} {{.Server.Arch}}' 2>/dev/null) &&
+    [[ "$daemon" =~ $api_pattern ]]; then
+    read -r client server daemon_os daemon_arch <<< "$daemon"
+    report docker-daemon available "$daemon_os/$daemon_arch"
+    if at_least "$client" 1.48; then
+        version_status docker-api "$server" 1.48
+    else
+        report docker-api incompatible "$client (client)"
+    fi
+else
+    report docker-daemon unverified
+    report docker-api unverified
+fi
+if builder=$(bounded docker buildx inspect 2>/dev/null); then
+    platforms=$(awk -F ':[[:space:]]*' '/^[[:space:]]*Platforms:/ {print $2}' <<< "$builder")
+    for arch in arm64 amd64; do
+        if [[ "$platforms" =~ (^|[[:space:],])linux/$arch([[:space:],/*]|$) ]]; then
+            report "builder-linux-$arch" available
+        else
+            report "builder-linux-$arch" unverified
+        fi
+        report "runtime-linux-$arch" unverified
+    done
+else
+    for arch in arm64 amd64; do
+        report "builder-linux-$arch" unverified
+        report "runtime-linux-$arch" unverified
+    done
+fi
+if [[ "$host_os" == Linux ]] && listeners=$(bounded ss -H -ltn 'sport = :8443' 2>/dev/null); then
+    if [[ -n "$listeners" ]]; then
+        report port-8443 occupied
+    else
+        report port-8443 no-listener
+    fi
+else
+    report port-8443 unverified
+fi
+report port-8443-isolation unverified
