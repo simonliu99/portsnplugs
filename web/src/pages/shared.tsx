@@ -76,7 +76,7 @@ export function ObservedState({ text, observed, source, historical }: {
   source: Schema['SourceState'] | null;
   historical: boolean;
 }) {
-  const instant = source?.sample_at ?? source?.collected_at;
+  const instant = observed ? source?.sample_at ?? source?.collected_at : null;
   return (
     <div className="space-y-1">
       <span className="block font-medium">{text}</span>

@@ -212,7 +212,7 @@ def _switches(views: list[read.SwitchView]) -> list[MachineSwitch]:
             lags=[MachineLag(id=lag.id, label=lag.label, member_ids=lag.member_ids) for lag in view.lags],
             ports=[
                 MachinePort(id=p.id, speed=_value(p.speed), vlans=_value(p.vlans), link=_link(p.link))
-                for p in view.ports if p.admin_state.value is None
+                for p in view.ports
             ],
         )
         for view in views
