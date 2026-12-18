@@ -78,6 +78,7 @@ class Peer:
         self.settled_at: dict[str, int] = {}
         self.answers: dict[ReadPurpose, tuple[Target, State | None, bool]] = {}
         self.after_read: Callable[[ReadPurpose, Reading], None] = ignore_read
+        self.before_handoff: Callable[[Receipt], None] = ignore_receipt
         self.before_response: Callable[[Receipt], None] = ignore_receipt
         self.auto_effect = True
         self.acknowledge = True
@@ -96,6 +97,7 @@ class Peer:
             if target not in (PORT, OUTLET) or desired not in STATES[target.attribute]:
                 raise AssertionError("Independent peer rejected the handoff permission")
             receipt = Receipt(operation, target, desired, self.order.next())
+            self.before_handoff(receipt)
             self.handoffs.append(receipt)
             return receipt
 

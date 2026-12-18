@@ -24,6 +24,7 @@ __all__ = ["controls", "local_storage"]
 def test_operator_snapshot_is_outside_stock_restore(tmp_path: Path) -> None:
     source = seeded(tmp_path / "stock")
     clock = TestClock()
+    editor = provision(source, "editor")
     backups = tmp_path / "backups"
     backups.mkdir(mode=0o700)
     plain = backup.backup(source, backups, "demo-dual", "demo:dual")
@@ -38,6 +39,11 @@ def test_operator_snapshot_is_outside_stock_restore(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="schema does not match the shipped migrations"):
         backup.restore(target, extended, "demo-dual", "demo:dual", "synthetic refusal", clock(), replace=True)
     assert target.read_bytes() == before
+    app = create_app(database=target, fixture="dual", origin=ORIGIN, clock=clock, schedule=False)
+    with TestClient(app, base_url=ORIGIN) as client:
+        login(client, editor)
+        assert client.get("/api/v1/power").status_code == 200
+        assert client.get(PREFIX + "/view/outlet").status_code == 404
     with closing(connect(extended)) as conn:
         journal.check_schema(conn)
         conn.execute("CREATE TABLE another_test_extension (value TEXT) STRICT")

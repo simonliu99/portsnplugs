@@ -40,7 +40,7 @@ async def serve(directory: Path, static: Path) -> None:
         ready = asyncio.Event()
         server = BrowserServer(uvicorn.Config(
             app, log_level="warning", access_log=False, proxy_headers=False, timeout_keep_alive=0,
-            timeout_graceful_shutdown=10,
+            timeout_graceful_shutdown=10, headers=[("Connection", "close")],
             ssl_certfile=str(tls / "cert.pem"), ssl_keyfile=str(tls / "key.pem"),
         ), ready)
         with listener.dup() as connection:
