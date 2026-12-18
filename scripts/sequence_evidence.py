@@ -91,7 +91,8 @@ def check_job(job: dict[str, Any], revision: str, tree: str, case: str, base: st
     require(code["mode"] == "git" and code["repo"] == "simonliu99/portsnplugs", "job repository differs")
     require((code["commit"], code["tree"]) == (revision, tree), "Switchboard revision or tree differs")
     require(result["code"] == revision, "worker result revision differs")
-    require((code.get("base"), code.get("merges", [])) == (base, merges), "job merge inputs differ")
+    expected_base = revision if base is None else base
+    require((code.get("base"), code.get("merges", [])) == (expected_base, merges), "job merge inputs differ")
     require(spec["head"] == (merges[-1] if merges else revision), "job head differs")
     task = ("gate" if base else "sequence") if case == "full" else "sequence-step"
     argv = ["scripts/sequence"] if case == "full" else ["scripts/sequence", "--case", case]
