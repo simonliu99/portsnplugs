@@ -70,13 +70,46 @@ export function sequence<T>(reading: { value: T[] | null; reason?: string | null
   return reading.value ? reading.value.join(', ') || 'None' : reading.reason || 'Unknown';
 }
 
-export function SourceDetails({ source }: { source: Schema['SourceState'] | null }) {
+export function ObservedState({ text, observed, source, historical }: {
+  text: string;
+  observed: boolean;
+  source: Schema['SourceState'] | null;
+  historical: boolean;
+}) {
+  const instant = observed ? source?.sample_at ?? source?.collected_at : null;
+  return (
+    <div className="space-y-1">
+      <span className="block font-medium">{text}</span>
+      {source && (observed || source.quality !== 'fresh') && (
+        <div className="text-sm text-muted-foreground">
+          {historical && <span className="block font-semibold">Historical</span>}
+          {source.quality !== 'fresh' ? <ObservationQuality quality={source.quality} />
+            : !historical && <span>Fresh at last successful load</span>}
+          {source.identity === 'mismatch' && source.quality !== 'mismatch' && (
+            <strong className="block">Identity mismatch</strong>
+          )}
+          {instant && Number.isFinite(Date.parse(instant)) && (
+            <time className="block" dateTime={instant}>{timestamp(instant)}</time>
+          )}
+          {source.reason && <span className="block">{source.reason}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SourceDetails({ source, historical = false }: {
+  source: Schema['SourceState'] | null;
+  historical?: boolean;
+}) {
   if (!source) return <p className="source-meta">No observation binding</p>;
   const now = Date.now();
   return (
     <div className="source-meta">
       <p>
-        <ObservationQuality quality={source.quality} /> · {source.mode.replaceAll('_', ' ')}
+        {historical && <strong>Historical · </strong>}
+        {(!historical || source.quality !== 'fresh') && <><ObservationQuality quality={source.quality} /> · </>}
+        {source.mode.replaceAll('_', ' ')}
         {source.provenance && <> · {source.provenance}</>}
         {source.identity === 'mismatch' && source.quality !== 'mismatch' && <> · <strong>Identity mismatch</strong></>}
       </p>
