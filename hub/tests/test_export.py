@@ -82,8 +82,28 @@ def site_markers(conn: sqlite3.Connection) -> tuple[object, ...]:
     return tuple(conn.execute("SELECT revision, inventory_populated, seed_sha256 FROM site").fetchone())
 
 
+
+from contextlib import contextmanager
+from time import monotonic_ns
+import sys
+import os as _os
+
+def _event(**values):
+    with (Path.cwd().parent / "metrics.jsonl").open("a") as output:
+        print(json.dumps(dict(node=_os.environ["PYTEST_CURRENT_TEST"].removesuffix(" (call)"), **values)),file=output)
+
+@contextmanager
+def _measure(kind):
+    start=monotonic_ns()
+    yield
+    elapsed=monotonic_ns()-start
+    _event(kind=kind,ns=elapsed)
+
+_launches=[]
 def init_target(database: Path, fixture: str) -> None:
     result = cli(database, "init", fixture=fixture)
+    assert result.args[1:] == ["-m","hub.cli","--database",str(database),"--fixture",fixture,"init"]
+    _launches.append(fixture)
     assert result.returncode == 0, result.stderr
 
 
@@ -187,7 +207,13 @@ def test_cli_export_round_trip(tmp_path: Path, fixture: str) -> None:
         assert event["actor"] == {"kind": "host", "id": actor_id, "label": OPERATOR}
         assert event["subject"] == {"kind": "site", "id": site_id}
 
-    init_target(target, fixture)
+    assert not target.exists()
+    with _measure("init"):
+        init_target(target, fixture)
+    assert target.is_file()
+    _event(kind="fresh",target=str(target))
+    while _launches:
+        _event(kind="launch",fixture=_launches.pop())
     import_file(target, output, fixture)
     with closing(connect(target)) as conn:
         assert conn.execute("SELECT management_address FROM assets WHERE id = ?", (switch,)).fetchone()[0] == address
@@ -238,7 +264,13 @@ def test_export_preserves_empty_active_lag(tmp_path: Path) -> None:
     result = cli(source, "export", "--file", str(output), "--operator", OPERATOR)
     assert result.returncode == 0, result.stderr
     target = tmp_path / "target" / "inventory.db"
-    init_target(target, "dual")
+    assert not target.exists()
+    with _measure("init"):
+        init_target(target, "dual")
+    assert target.is_file()
+    _event(kind="fresh",target=str(target))
+    while _launches:
+        _event(kind="launch",fixture=_launches.pop())
     import_file(target, output, "dual")
     with closing(connect(target)) as conn:
         assert [tuple(row) for row in conn.execute(
@@ -250,7 +282,13 @@ def test_export_preserves_empty_active_lag(tmp_path: Path) -> None:
 def test_seed_accepts_empty_lag_members(tmp_path: Path) -> None:
     target = tmp_path / "target" / "inventory.db"
     output = tmp_path / "seed.yml"
-    init_target(target, "dual")
+    assert not target.exists()
+    with _measure("init"):
+        init_target(target, "dual")
+    assert target.is_file()
+    _event(kind="fresh",target=str(target))
+    while _launches:
+        _event(kind="launch",fixture=_launches.pop())
     document = yaml.safe_load(demo_seed("dual"))
     switch = next(asset for asset in document["assets"] if asset["id"] == "fabric")
     for invalid in (["missing-port"], ["lag1"]):

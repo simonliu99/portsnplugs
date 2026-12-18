@@ -39,3 +39,39 @@ def pytest_runtest_makereport(
         report.longrepr = f"{failure}\n{message}" if report.failed else message
         report.outcome = "failed"
     return report
+
+
+import json
+import platform
+from pathlib import Path
+from importlib.metadata import version
+
+_D85 = Path.cwd().parent
+_manifest = json.loads((_D85 / "manifest.json").read_text())
+
+def _record(**event):
+    with (_D85 / "events.jsonl").open("a") as stream:
+        print(json.dumps(event), file=stream)
+
+def pytest_collection_modifyitems(session, config, items):
+    by_id = {item.nodeid: item for item in items}
+    assert items and len(by_id) == len(items)
+    ids = _manifest["ids"]
+    if ids is not None:
+        assert ids and len(ids) == len(set(ids)) and set(ids) <= by_id.keys()
+        config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in ids])
+        items[:] = [by_id[node] for node in ids]
+    _record(all=list(by_id), selected=[item.nodeid for item in items],
+            toolchain=[platform.platform(), platform.python_version(), version("pytest"), version("pyyaml")])
+
+def pytest_runtest_logstart(nodeid, location):
+    _record(start=nodeid)
+
+def pytest_runtest_call(item):
+    if "tmp_path" in item.funcargs:
+        tmp = item.funcargs["tmp_path"]
+        _record(node=item.nodeid, tmp=str(tmp), fresh=not any(tmp.iterdir()))
+
+def pytest_runtest_logreport(report):
+    _record(node=report.nodeid, phase=report.when, outcome=report.outcome)
+

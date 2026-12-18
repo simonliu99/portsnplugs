@@ -49,17 +49,55 @@ TABLES = (
 )
 
 
+
+from contextlib import contextmanager
+from time import monotonic_ns
+import sys
+import os as _os
+
+def _event(**values):
+    with (Path.cwd().parent / "metrics.jsonl").open("a") as output:
+        print(json.dumps(dict(node=_os.environ["PYTEST_CURRENT_TEST"].removesuffix(" (call)"), **values)),file=output)
+
+@contextmanager
+def _measure(kind):
+    start=monotonic_ns()
+    yield
+    elapsed=monotonic_ns()-start
+    _event(kind=kind,ns=elapsed)
+
+def _copy(pristine):
+    with _measure("deepcopy"):
+        return copy.deepcopy(pristine)
+
 def upload(client: TestClient, headers: dict[str, str], raw: bytes, media: str = MEDIA) -> httpx.Response:
     response: httpx.Response = client.post(IMPORT, headers={**headers, "Content-Type": media}, content=raw)
+    caller=sys._getframe(1)
+    name=caller.f_code.co_name
+    loc=caller.f_locals
+    label=None
+    if name=="test_web_format_rejects_invalid_input":
+        label="wrong media" if media!=MEDIA else ("addresses" if response.status_code==201 else loc["case"])
+    if name=="test_web_import_rejects_other_identity":
+        label="identity success" if response.status_code==201 else next(iter(loc["fields"]))
+    if name=="test_web_import_atomicities":
+        label=loc["table"]+(" retry" if response.status_code==201 else " fault")
+    if label is not None:
+        assert response.request.content==raw and response.request.headers["content-type"]==media
+        _event(kind="body",label=label,media=media,sha=sha256(raw).hexdigest(),status=response.status_code)
     return response
 
 
 def web_fixture() -> dict[str, Any]:
-    payload: dict[str, Any] = yaml.safe_load(demo_seed("dual"))
+    start=monotonic_ns()
+    raw=demo_seed("dual")
+    payload: dict[str, Any] = yaml.safe_load(raw)
     del payload["sources"]
     payload.update(schema_version=2, profile="demo:dual", site_name="Synthetic source")
     for link in payload["links"]:
         link["evidence_note"] = None
+    elapsed=monotonic_ns()-start
+    _event(kind="fixture",reads=1,parses=1,ns=elapsed,sha=sha256(raw).hexdigest())
     return payload
 
 
