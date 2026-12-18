@@ -1,0 +1,203 @@
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { expect, test as base, type Page } from '@playwright/test';
+
+type Credentials = { username: string; password: string };
+type Fixture = {
+  origin: string;
+  operator: Credentials;
+  other: Credentials;
+  command: (action: string, token?: string) => Promise<{ handoffs: number; effects: number }>;
+};
+
+const api = '/api/v1/test-operator-controls';
+const fenceKey = 'synthetic-control-fence';
+
+const test = base.extend<{ fixture: Fixture }>({
+  fixture: async ({}, use) => {
+    const run = process.env.PORTSNPLUGS_CONTROLS_RUN;
+    const staticDir = process.env.PORTSNPLUGS_CONTROLS_STATIC;
+    const python = process.env.PORTSNPLUGS_BROWSER_PYTHON;
+    if (!run || !staticDir || !python) throw new Error('Run through the synthetic controls sequence');
+    const directory = await mkdtemp(join(run, 'case-'));
+    const caseHome = join(directory, 'home');
+    await mkdir(caseHome);
+    const server = spawn(python, ['-m', 'hub.tests.operator_controls.browser', '--serve', directory, staticDir], {
+      cwd: resolve(import.meta.dirname, '../../..'), env: { ...process.env, HOME: caseHome },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const output = createInterface({ input: server.stdout });
+    const lines = output[Symbol.asyncIterator]();
+    const ended = new Promise<number | null>((done) => {
+      server.once('error', () => done(null));
+      server.once('close', done);
+    });
+    server.stdin.on('error', () => { /* Fixture termination is checked by its exit result. */ });
+    async function receive() {
+      const line = await Promise.race([lines.next(), ended.then(() => ({ done: true as const }))]);
+      if (line.done) throw new Error('Synthetic TLS fixture ended with code ' + await ended);
+      return line.value;
+    }
+    try {
+      const info = JSON.parse(await receive()) as Omit<Fixture, 'command'>;
+      await use({
+        ...info,
+        command: async (action, token) => {
+          server.stdin.write(JSON.stringify({ action, token }) + '\n');
+          return JSON.parse(await receive()) as { handoffs: number; effects: number };
+        },
+      });
+    } finally {
+      server.stdin.end();
+      expect(await ended).toBe(0);
+      output.close();
+    }
+  },
+});
+
+async function operatorCookie(page: Page) {
+  const session = (await page.context().cookies()).find((cookie) => cookie.name === '__Host-pp-session');
+  if (!session) throw new Error('Synthetic operator session was not issued');
+  return session.value;
+}
+
+async function login(page: Page, fixture: Fixture) {
+  await page.goto(fixture.origin + '/power');
+  await page.getByLabel('Username').fill(fixture.operator.username);
+  await page.getByLabel('Password').fill(fixture.operator.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Power' })).toBeVisible();
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Current · on');
+  await fixture.command('arm', await operatorCookie(page));
+  await page.getByRole('button', { name: 'Preview synthetic action' }).click();
+  await expect(page.getByRole('dialog')).toContainText('load-1 · on → off');
+}
+
+async function replaceLogin(page: Page, fixture: Fixture, account: Credentials) {
+  const bootstrap = await page.request.get(fixture.origin + '/auth/bootstrap');
+  expect(bootstrap.ok()).toBe(true);
+  const { csrf_token } = await bootstrap.json();
+  const replacement = await page.request.post(fixture.origin + '/auth/login', {
+    headers: { Origin: fixture.origin, 'X-CSRF-Token': csrf_token },
+    data: account,
+  });
+  expect(replacement.ok()).toBe(true);
+}
+
+function barrier() {
+  let release!: () => void;
+  const reached = new Promise<void>((done) => { release = done; });
+  return { reached, release };
+}
+
+test('keeps the fence across a dropped reply and the actual linked node', async ({ page, fixture }) => {
+  await login(page, fixture);
+  await fixture.command('defer');
+  const requestHeld = barrier();
+  const maySend = barrier();
+  const replyDropped = barrier();
+  let submits = 0;
+  await page.route('**' + api + '/confirm', async (route) => {
+    submits++;
+    requestHeld.release();
+    await maySend.reached;
+    try {
+      const result = await route.fetch({ maxRetries: 0 });
+      expect(result.ok()).toBe(true);
+      expect(await result.json()).toEqual({ outcome: 'held' });
+      await route.abort();
+    } finally {
+      replyDropped.release();
+    }
+  });
+  const oldCaptured = barrier();
+  const releaseOld = barrier();
+  let delayOld = true;
+  await page.route('**' + api + '/view/outlet?*', async (route) => {
+    if (!delayOld) return route.continue();
+    delayOld = false;
+    const response = await route.fetch();
+    oldCaptured.release();
+    await releaseOld.reached;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
+  try {
+    await oldCaptured.reached;
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await requestHeld.reached;
+    await expect(page.getByRole('status')).toHaveText('Outcome pending');
+    await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+  } finally {
+    releaseOld.release();
+    maySend.release();
+  }
+  await replyDropped.reached;
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+
+  const correlation = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? '{}'), fenceKey);
+  expect(Object.keys(correlation).sort()).toEqual(['account', 'operation', 'recovery', 'scope']);
+  const original = page.getByRole('link', { name: /Dual-fed node \/ ps1/i }).first();
+  await expect(original).toHaveAttribute('href', '/nodes/compute');
+  await original.click();
+  await expect(page).toHaveURL(/\/nodes\/compute$/);
+  await expect(page.getByRole('status')).toHaveText('Outcome pending');
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+
+  await replaceLogin(page, fixture, fixture.other);
+  const status = await page.request.get(fixture.origin + api + '/status/' + correlation.operation);
+  expect(status.status()).toBe(403);
+  const combined = await page.request.get(fixture.origin + api + '/view/outlet?operation=' + correlation.operation);
+  expect((await combined.json()).operation).toBeNull();
+  expect((await page.request.get(fixture.origin + '/api/v1/power')).ok()).toBe(true);
+  const returnLink = page.getByRole('link', { name: /Demo PDU A \/ o1/i });
+  await expect(returnLink).toHaveAttribute('href', '/power#strip-a/o1');
+  await returnLink.click();
+  await expect(page).toHaveURL(/\/power#strip-a\/o1$/);
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+  await expect(page.getByRole('status')).toHaveCount(0);
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), fenceKey)).toBeNull();
+
+  await replaceLogin(page, fixture, fixture.operator);
+  expect(await fixture.command('settle', await operatorCookie(page))).toEqual({ handoffs: 1, effects: 1 });
+  const session = await page.request.get(fixture.origin + '/auth/session');
+  const result = await page.request.post(fixture.origin + api + '/reconcile', {
+    headers: { Origin: fixture.origin, 'X-CSRF-Token': (await session.json()).csrf_token },
+    data: { operation: correlation.operation },
+  });
+  expect(await result.json()).toEqual({ outcome: 'reconciled' });
+  const completed = await page.request.get(fixture.origin + api + '/status/' + correlation.operation);
+  expect((await completed.json()).outcome).toBe('reconciled');
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, JSON.stringify(value)),
+    { key: fenceKey, value: correlation });
+  await page.reload();
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+  expect(await fixture.command('poll')).toEqual({ handoffs: 1, effects: 1 });
+  await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
+  await expect(page.getByRole('status')).toHaveText('Outcome: reconciled');
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Current · off');
+  expect(submits).toBe(1);
+});
+
+test('keeps an unreceived confirmation pending until the host stops it', async ({ page, fixture }) => {
+  await login(page, fixture);
+  let submits = 0;
+  await page.route('**' + api + '/confirm', async (route) => {
+    submits++;
+    await route.abort();
+  });
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Outcome pending');
+  expect(await fixture.command('stop')).toEqual({ handoffs: 0, effects: 0 });
+  const node = page.getByRole('link', { name: /Dual-fed node \/ ps1/i }).first();
+  await node.click();
+  await expect(page).toHaveURL(/\/nodes\/compute$/);
+  await expect(page.getByRole('status')).toHaveText('Outcome: no-attempt');
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
+  expect(await fixture.command('poll')).toEqual({ handoffs: 0, effects: 0 });
+  await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
+  await expect(page.getByLabel('Synthetic observation')).toContainText('Current · on');
+  expect(submits).toBe(1);
+});
