@@ -657,7 +657,7 @@ def lockfile_origins(data: bytes, oid: str, approved_link: bool) -> tuple[int, i
     for key, entry in packages.items():
         if not isinstance(entry, dict) or ("link" in entry and type(entry["link"]) is not bool):
             return None
-        if entry.get("link") is True:
+        if key and entry.get("link") is True:
             links[id(entry)] = key
         elif key and "resolved" not in entry and (oid, key) not in NPM_RESOLUTION_OMISSIONS:
             return None
