@@ -356,7 +356,7 @@ def test_container_context_guard_reads_exact_modes(tmp_path: Path, subject: str,
     deploy.mkdir(parents=True)
     shutil.copy(ROOT / "deploy/tests/container.sh", deploy / "container.sh")
     (deploy / "support.sh").write_text("""
-configure_test() { artifact=$3; mkdir "$artifact"; }
+configure_test() { artifact=$3; project=$4; mkdir "$artifact"; }
 cleanup_test() { :; }
 """)
     for name in ("hub/live.py", "fixtures/generic/site.json"):
