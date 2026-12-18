@@ -50,55 +50,17 @@ TABLES = (
 )
 
 
-
-from contextlib import contextmanager
-from time import monotonic_ns
-import sys
-import os as _os
-
-def _event(**values):
-    with (Path.cwd().parent / "metrics.jsonl").open("a") as output:
-        print(json.dumps(dict(node=_os.environ["PYTEST_CURRENT_TEST"].removesuffix(" (call)"), **values)),file=output)
-
-@contextmanager
-def _measure(kind):
-    start=monotonic_ns()
-    yield
-    elapsed=monotonic_ns()-start
-    _event(kind=kind,ns=elapsed)
-
-def _copy(pristine):
-    with _measure("deepcopy"):
-        return copy.deepcopy(pristine)
-
 def upload(client: TestClient, headers: dict[str, str], raw: bytes, media: str = MEDIA) -> httpx.Response:
     response: httpx.Response = client.post(IMPORT, headers={**headers, "Content-Type": media}, content=raw)
-    caller=sys._getframe(1)
-    name=caller.f_code.co_name
-    loc=caller.f_locals
-    label=None
-    if name=="test_web_format_rejects_invalid_input":
-        label="wrong media" if media!=MEDIA else ("addresses" if response.status_code==201 else loc["case"])
-    if name=="test_web_import_rejects_other_identity":
-        label="identity success" if response.status_code==201 else next(iter(loc["fields"]))
-    if name=="test_web_import_atomicities":
-        label=loc["table"]+(" retry" if response.status_code==201 else " fault")
-    if label is not None:
-        assert response.request.content==raw and response.request.headers["content-type"]==media
-        _event(kind="body",label=label,media=media,sha=sha256(raw).hexdigest(),status=response.status_code)
     return response
 
 
 def web_fixture() -> dict[str, Any]:
-    start=monotonic_ns()
-    raw=demo_seed("dual")
-    payload: dict[str, Any] = yaml.safe_load(raw)
+    payload: dict[str, Any] = yaml.safe_load(demo_seed("dual"))
     del payload["sources"]
     payload.update(schema_version=2, profile="demo:dual", site_name="Synthetic source")
     for link in payload["links"]:
         link["evidence_note"] = None
-    elapsed=monotonic_ns()-start
-    _event(kind="fixture",reads=1,parses=1,ns=elapsed,sha=sha256(raw).hexdigest())
     return payload
 
 
@@ -194,7 +156,7 @@ def test_web_format_rejects_invalid_input(tmp_path: Path, monkeypatch: pytest.Mo
         "wrong-kind port", "missing bank", "wrong-kind bank", "missing endpoint", "wrong endpoint kind",
         "duplicate links", "shared endpoint", "same asset link", "nested credential", "embedded password",
     ):
-        data = _copy(pristine)
+        data = copy.deepcopy(pristine)
         switch, pdu = data["assets"][:2]
         link = data["links"][0]
         match case:
@@ -236,7 +198,7 @@ def test_web_format_rejects_invalid_input(tmp_path: Path, monkeypatch: pytest.Mo
             assert not observed, (case, observed)
             assert snapshot(database, *TABLES) == before, case
         assert upload(client, headers, encode(pristine), "application/json").status_code == 415
-        data = _copy(pristine)
+        data = copy.deepcopy(pristine)
         addresses = ("pdu-1.example.test:8443", "https://pdu-1.example.test/ui", "BMC 192.0.2.5")
         for asset, address in zip(data["assets"], addresses):
             asset["management_address"] = address
