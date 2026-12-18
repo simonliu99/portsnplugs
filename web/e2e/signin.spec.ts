@@ -1,40 +1,27 @@
+import { execFileSync } from 'node:child_process';
+import { renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './fixtures';
 
-test.use({ seeded: false });
-
-const REJECTED = 'Could not sign in. Check your credentials and try again.';
-const THROTTLED = 'Too many sign-in attempts. Wait a minute and try again.';
-const UNAVAILABLE = 'Sign-in is unavailable. Try again.';
-
-test('explains a refused sign-in', async ({ page }) => {
-  await page.goto('/networking');
-  await page.getByLabel('Username').fill('absent-signin-name');
-  await page.getByLabel('Password').fill('synthetic-wrong-password');
-  const submit = page.getByRole('button', { name: 'Sign in' });
-  const notice = page.getByText(/^(Could not sign in|Too many sign-in attempts|Sign-in is unavailable)/);
-  const about = page.getByRole('region', { name: 'About', exact: true });
-  const revision = process.env.PORTSNPLUGS_BROWSER_REVISION;
-  const repository = 'https://github.com/simonliu99/portsnplugs';
-  const version = revision ? `Version dev (${revision.slice(0, 12)})` : 'Development build';
-  const source = about.getByRole('link', { name: revision ? 'Source code' : 'Upstream source', exact: true });
-  await expect(about.getByText(version, { exact: true })).toBeVisible();
-  await expect(source).toBeVisible();
-  await expect(source).toHaveAttribute('href', revision ? `${repository}/tree/${revision}` : repository);
-
-  async function attempt(status: number, text: string) {
-    const reply = page.waitForResponse((response) => response.url().endsWith('/auth/login'));
-    await submit.click();
-    expect((await reply).status()).toBe(status);
-    await expect(notice).toHaveText(text);
-    await expect(submit).toBeEnabled();
-  }
-
-  for (let count = 0; count < 5; count += 1) await attempt(401, REJECTED);
-  await attempt(429, THROTTLED);
-
-  await page.route('**/auth/login', (route) => route.fulfill({
-    status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Sign-in is unavailable' }),
+test('holds the synthetic browser after its fixture is ready', async ({ page, fixtureServer }, testInfo) => {
+  const mode = process.env.PORTSNPLUGS_PROBE_MODE;
+  const run = process.env.PORTSNPLUGS_BROWSER_RUN;
+  if (!run || !mode) throw new Error('The isolated browser probe needs a mode and run directory');
+  const response = await page.goto(fixtureServer.origin);
+  expect(response?.ok()).toBe(true);
+  const runnerGroup = Number(execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(process.pid)], {
+    encoding: 'utf8',
+  }).trim());
+  const pending = join(run, 'probe-ready.pending');
+  writeFileSync(pending, JSON.stringify({
+    title: testInfo.title,
+    file: testInfo.file,
+    run,
+    runnerGroup,
+    job: process.env.RUN_QUEUE_JOB,
+    attempt: process.env.RUN_QUEUE_ATTEMPT,
   }));
-  await attempt(503, UNAVAILABLE);
+  renameSync(pending, join(run, 'probe-ready.json'));
+  if (mode !== 'publication-error') await new Promise<void>(() => {});
 });

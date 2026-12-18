@@ -330,3 +330,88 @@ def test_browser_watchdog_saves_diagnostic_when_log_reader_closed(
             os.close(write_fd)
 
     asyncio.run(check())
+
+@pytest.mark.parametrize(("extra", "stalled"), [([], False), (["signin.spec.ts"], False), ([], True)])
+def test_old_browser_launcher_behavior(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str], stalled: bool,
+) -> None:
+    import runpy
+
+    checkout = Path(os.environ["PORTSNPLUGS_SEQUENCE_TEST_CHECKOUT"])
+    old_run = runpy.run_path(str(checkout / "hub/tests/browser.py"))["run"]
+
+    async def check() -> None:
+        loop = asyncio.get_running_loop()
+        clock = loop.time()
+        child = Child()
+        file = tmp_path / "progress.json"
+        seen: list[tuple[int, str]] = []
+        outcomes: list[str] = []
+        ready = asyncio.Event()
+        original_timeout = asyncio.timeout
+        guards: list[float | None] = []
+
+        def timeout(seconds: float | None) -> asyncio.Timeout:
+            guards.append(seconds)
+            return original_timeout(seconds)
+
+        def terminate() -> None:
+            outcomes.append("terminated")
+            child.finish(-signal.SIGTERM)
+
+        class OldChild(Child):
+            async def wait(self) -> int:
+                ready.set()
+                return await super().wait()
+
+            def terminate(self) -> None:
+                terminate()
+
+        child = OldChild()
+
+        async def launch(*command: str, **_kwargs: object) -> OldChild:
+            assert command[-(len(extra) + 1):] == ("--", *extra)
+            outcomes.append("launched")
+            return child
+
+        async def drive() -> None:
+            nonlocal clock
+            await ready.wait()
+            for sequence, stage in [(1, "active"), (2, "between"), (3, "active"), (4, "between"), (5, "finished")]:
+                case = CASE_A if sequence <= 2 else CASE_B
+                snapshot(file, sequence, stage, active=case if stage == "active" else None,
+                         completed=case if stage != "active" else None)
+                seen.append((sequence, stage))
+                clock += 200 if stalled else 70
+                for _ in range(4):
+                    await asyncio.sleep(0)
+                if stalled or child.returncode is not None:
+                    return
+            child.finish(0)
+
+        monkeypatch.setattr(loop, "time", lambda: clock)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+        monkeypatch.setattr(asyncio, "timeout", timeout)
+        producer = asyncio.create_task(drive())
+        observed = ""
+        code = None
+        try:
+            code = await old_run(tmp_path, extra)
+        except TimeoutError as error:
+            observed = f"{type(error).__name__}: {error}"
+        finally:
+            await producer
+        expected_guard = 120 if extra else 165
+        assert guards == [expected_guard] and ready.is_set() and outcomes[0] == "launched"
+        assert seen[0] == (1, "active")
+        if stalled:
+            assert "/tests/a.spec.ts:17:2 a › first case" in observed, (
+                f"Old launcher produced no named case diagnostic: {observed}, events={seen}, outcomes={outcomes}"
+            )
+        else:
+            assert code == 0 and seen[-1] == (5, "finished"), (
+                f"Old launcher interrupted individually healthy transitions: {observed}, "
+                f"guard={expected_guard}, events={seen}, outcomes={outcomes}"
+            )
+
+    asyncio.run(check())
