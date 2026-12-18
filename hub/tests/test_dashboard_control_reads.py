@@ -130,7 +130,10 @@ def test_packaged_switch_v1_rejects_administrative_state(tmp_path: Path, monkeyp
 def test_live_states_reach_linked_components_without_machine_disclosure(tmp_path: Path) -> None:
     database, site = reader_site(tmp_path)
     clock = TestClock()
-    seed = fixture.demo_seed("dual").replace(b"demo-dual", SITE_ID.encode())
+    port_two, port_three = "synthetic-ethernet-12", "synthetic-ethernet-13"
+    seed = fixture.demo_seed("dual").replace(b"demo-dual", SITE_ID.encode()).replace(
+        b"{id: p2}", f'{{id: p2, label: "{port_two}"}}'.encode(),
+    ).replace(b"{id: p3}", f'{{id: p3, label: "{port_three}"}}'.encode())
     import_seed(database, seed, "synthetic operator", clock(), expected_profile=f"live:{SITE_ID}")
     switch_id, pdu_id = "SYNTH-SWITCH-PRIVATE", "SYNTH-PDU-PRIVATE"
     bound_reads = []
@@ -141,9 +144,9 @@ def test_live_states_reach_linked_components_without_machine_disclosure(tmp_path
             bound_reads.append(identity)
         return Found(
             (switch_id,), "Synthetic switch",
-            components=(DiscoveredComponent("port", "p2"), DiscoveredComponent("port", "p3")),
-            ports=(PortReading("p3", 1000, (20,), ("02:00:00:00:00:01",), "down"),
-                   PortReading("p2", 1000, (25,), (), "up")),
+            components=(DiscoveredComponent("port", port_two), DiscoveredComponent("port", port_three)),
+            ports=(PortReading(port_three, 1000, (20,), ("02:00:00:00:00:01",), "down"),
+                   PortReading(port_two, 1000, (25,), (), "up")),
         )
 
     async def pdu(target: Target, identity: str | None) -> Found:
@@ -199,10 +202,15 @@ def test_live_states_reach_linked_components_without_machine_disclosure(tmp_path
         token = issue(database, volume.verify, clock)
         public_network = read(client, PREFIX + "/networking", bearer(token))
         public_node = read(client, PREFIX + node_path, bearer(token))["node"]
-        for public in (public_network, public_node):
+        for public, expected_ids in ((public_network, ["p1", "p2", "p3"]), (public_node, ["p3"])):
+            fabric, = [item for item in public["switches"] if item["asset"]["id"] == "fabric"]
+            assert sorted(port["id"] for port in fabric["ports"]) == expected_ids
+            linked_port, = [port for port in fabric["ports"] if port["id"] == "p3"]
+            assert linked_port["vlans"]["value"] == [20]
+            assert linked_port["link"]["id"] == "network-compute"
             check_switches(public["switches"])
             encoded = json.dumps(public)
-            for private in ("admin_state", switch_id, pdu_id, "02:00:00:00:00:01", "127.0.0.1"):
+            for private in ("admin_state", switch_id, pdu_id, port_two, port_three, "02:00:00:00:00:01", "127.0.0.1"):
                 assert private not in encoded
         public_strip, = [pdu for pdu in public_node["pdus"] if pdu["asset"]["id"] == "strip-a"]
         check_pdus([public_strip])
