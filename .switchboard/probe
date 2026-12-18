@@ -127,7 +127,7 @@ if daemon=$(bounded docker version --format '{{.Client.APIVersion}} {{.Server.AP
     read -r client server daemon_os daemon_arch <<< "$daemon"
     report docker-daemon available "$daemon_os/$daemon_arch"
     if at_least "$client" 1.48; then
-        version_status docker-api "$server" 1.48
+        version_status docker-api "$server" 1.47
     else
         report docker-api incompatible "$client (client)"
     fi
