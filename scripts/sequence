@@ -40,6 +40,7 @@ case "$focus" in
     dependency-licenses) steps=(checkout image dependency-licenses-image dependency-licenses-amd64) ;;
     dependency-license-reports) steps=(checkout dependency-license-report-arm64 dependency-license-report-amd64) ;;
     dependency-license-policy) steps=(checkout python-env python-deps hub-tests) ;;
+    sequence-python) steps=(checkout python-env python-deps hub-tests) ;;
     image-inputs) steps=(checkout image image-inputs) ;;
     image-promotion) steps=(checkout python-env python-deps image image-promotion) ;;
     # Focused only: re-derives every pin from Docker Hub, snapshot.debian.org and PyPI.
@@ -97,12 +98,19 @@ for index in "${!steps[@]}"; do
         break
     fi
 done
+for phase in "${steps[@]}"; do
+    case "$phase" in
+        checkout|web-deps|web-lint|web-types|image|image-metadata|dependency-license-report-arm64|dependency-license-report-amd64) ;;
+        *) steps=(checkout host-python "${steps[@]:1}"); break ;;
+    esac
+done
 "$rq" plan "${steps[@]}"
 
 project="pn-$(basename "$run" | tr -cd 'a-z0-9' | cut -c1-25)-$$"
 image="portsnplugs:$project"
 container=
 completed=0
+deploy_entered=0
 # The deploy step's exact Compose project; any resource left in it fails the run.
 deploy_fallback() {
     local label="label=com.docker.compose.project=$project-deploy" kind id listing found=0 left=0 failed=0
@@ -137,7 +145,7 @@ cleanup() {
     rc=$?
     trap - EXIT
     if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || rc=1; fi
-    if [[ " ${steps[*]} " == *" deploy "* ]]; then deploy_fallback || rc=1; fi
+    if (( deploy_entered )); then deploy_fallback || rc=1; fi
     if [[ -e "$run/image-id" ]]; then
         docker image rm "$image" >/dev/null || rc=1
         local images
@@ -191,6 +199,10 @@ for phase in "${steps[@]}"; do
         checkout)
             step "$phase" 15 scripts/check-source
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
+        host-python)
+            step "$phase" 15 scripts/sequence-python "$run"
+            IFS= read -r -d '' PORTSNPLUGS_SEQUENCE_PYTHON < "$run/host-python.path"
+            export PORTSNPLUGS_SEQUENCE_PYTHON PATH="$run/host-bin:$PATH" ;;
         dependency-advisories)
             check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ;;
         python-env|python-deps|web-deps) run_portable_phase "$phase" step "$run" ;;
@@ -258,6 +270,7 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py) ;;
+                sequence-python) tests=(hub/tests/test_sequence_python.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
                 inventory-validation)
@@ -487,6 +500,7 @@ for phase in "${steps[@]}"; do
             esac ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;
         deploy)
+            deploy_entered=1
             check "$phase" 240 deploy/tests/deploy.sh "$image" "$run" "$project"
             deploy_fallback || failures=1
             # Only a case that reached up checks the port; a preflight refusal leaves the holder alone.
