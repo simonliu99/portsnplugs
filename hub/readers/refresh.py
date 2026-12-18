@@ -140,8 +140,8 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
             return PduSample(kind="pdu", outlets=outlets), None, found.provenance
         if dispatch.adapter == "snmp-switch":
             ports = (
-                ObservedPort(id=dispatch.component_ids[port.key], speed_mbps=port.speed_mbps,
-                             vlans=port.vlans, macs=port.macs, admin_state=found.ports[0].admin_state)
+                ObservedPort(id=port.key, speed_mbps=port.speed_mbps,
+                             vlans=port.vlans, macs=port.macs, admin_state=port.admin_state)
                 for port in found.ports if port.key in dispatch.component_ids
             )
             sample = ObservedSwitchSample(kind="switch", ports=tuple(sorted(ports, key=lambda port: port.id)))
