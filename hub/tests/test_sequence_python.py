@@ -8,6 +8,20 @@ from pathlib import Path
 
 import pytest
 
+SEQUENCE_INPUTS = (
+    "scripts/sequence",
+    "scripts/check-steps.sh",
+    "scripts/check-source",
+    "scripts/sequence-python",
+    "deploy/tests/docs-smoke.sh",
+    "README.md",
+    "CONTRIBUTING.md",
+    "docs/DEPLOYMENT.md",
+    "docs/ENGINEERING.md",
+    "fixtures/README.md",
+    "deploy/compose.yaml",
+)
+
 
 def executable(file: Path, text: str) -> None:
     file.write_text(text)
@@ -56,14 +70,45 @@ printf '%s\\n' '{name}:child' >> "$SEQUENCE_TEST_ROOT/python.calls"
     return file
 
 
+def git_output(checkout: Path, env: dict[str, str], *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=checkout, env=env, text=True, timeout=5)
+
+
+def copy_sequence_checkout(checkout: Path, env: dict[str, str]) -> None:
+    source = Path(__file__).resolve().parents[2]
+    for name in SEQUENCE_INPUTS:
+        original = source / name
+        assert original.is_file() and not original.is_symlink(), f"Expected a regular sequence input: {original}"
+        destination = checkout / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(original, destination)
+    git_output(checkout, env, "init", "--quiet", "--template=")
+    git_output(checkout, env, "add", "--", *SEQUENCE_INPUTS)
+    git_output(
+        checkout, env, "-c", "user.name=Sequence tests", "-c", "user.email=sequence@example.invalid",
+        "-c", f"core.hooksPath={os.devnull}", "commit", "--quiet", "--no-gpg-sign", "-m", "Snapshot sequence inputs",
+    )
+    status = git_output(
+        checkout, env, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none",
+    )
+    assert not status, status
+
+
 def run_sequence(root: Path, case: str | None) -> tuple[subprocess.CompletedProcess[str], Path]:
-    checkout = Path(os.environ.get("PORTSNPLUGS_SEQUENCE_TEST_CHECKOUT", Path(__file__).resolve().parents[2]))
-    git = ["git", "-C", str(checkout)]
-    revision, tree = subprocess.check_output([*git, "rev-parse", "HEAD", "HEAD^{tree}"], text=True, timeout=5).splitlines()
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    comparison = os.environ.get("PORTSNPLUGS_SEQUENCE_TEST_CHECKOUT")
+    if comparison is None:
+        checkout = root / "checkout"
+        copy_sequence_checkout(checkout, env)
+    else:
+        checkout = Path(comparison)
+
+    revision, tree = git_output(checkout, env, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
     run = root / "run"
     result = subprocess.run(
         ["scripts/sequence", "--run", str(run), *(["--case", case] if case else [])],
-        cwd=checkout, capture_output=True, text=True, timeout=45,
+        cwd=checkout, env=env, capture_output=True, text=True, timeout=45,
     )
     assert (run / "summary.txt").read_text().splitlines()[0] == f"revision {revision} tree {tree}", result.stderr
     return result, run
@@ -91,7 +136,9 @@ def test_selected_python_reaches_docs_and_child_commands(sequence: Path, version
     assert (run / "host-python.log").read_text().splitlines() == [
         *diagnostics, f"Selected host Python {selected} ({version})",
     ]
-    assert "env shebang reached selected Python" in (run / "docs-smoke.log").read_text()
+    docs_log = (run / "docs-smoke.log").read_text().splitlines()
+    assert "1 check passed: operator guide" in docs_log
+    assert "env shebang reached selected Python" in docs_log
     assert (run / "checked-venv/bin/python").is_file()
     assert (run / "summary.txt").read_text().endswith("steps: 3/3 completed\nresult: ok\n")
 
