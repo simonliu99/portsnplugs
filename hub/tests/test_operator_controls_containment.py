@@ -10,6 +10,7 @@ from hub.app import create_app
 from hub.db import connect
 from hub.tests.operator_controls import journal
 from hub.tests.operator_controls.harness import PREFIX
+from hub.tests.operator_controls.peer import OUTLET
 from hub.tests.readers import query
 from hub.tests.support import ORIGIN, TestClock, cli, login, provision, seeded
 from hub.tests.test_audit import insert_audit_row

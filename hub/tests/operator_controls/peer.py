@@ -77,8 +77,8 @@ class Peer:
         self.effects: list[Receipt] = []
         self.settled_at: dict[str, int] = {}
         self.answers: dict[ReadPurpose, tuple[Target, State | None, bool]] = {}
-        self.after_read = ignore_read
-        self.before_response = ignore_receipt
+        self.after_read: Callable[[ReadPurpose, Reading], None] = ignore_read
+        self.before_response: Callable[[Receipt], None] = ignore_receipt
         self.auto_effect = True
         self.acknowledge = True
         self._lock = RLock()

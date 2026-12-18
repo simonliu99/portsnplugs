@@ -3,8 +3,8 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
 
-from hub.auth.http import AuthHTTP, Session
-from hub.auth.store import token_digest
+from hub.auth.http import AuthHTTP
+from hub.auth.store import Session, token_digest
 from hub.tests.operator_controls import journal
 from hub.tests.operator_controls.custody import Custody
 
