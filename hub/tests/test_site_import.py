@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import sqlite3
 import subprocess
@@ -143,18 +144,19 @@ def test_web_format_rejects_invalid_input(tmp_path: Path, monkeypatch: pytest.Mo
         "nonfinite": import_fixture().replace(b'"Fixture UPS"', b"NaN"),
         "recursive": b"[" * 2000 + b"]" * 2000,
     }
+    pristine = web_fixture()
     for case, fields in (
         ("version", {"schema_version": 1}), ("noninteger version", {"schema_version": 2.0}),
         ("empty", {"assets": [], "links": []}), ("configuration", {"sources": []}), ("credential", {"accounts": []}),
     ):
-        bad_files[case] = encode({**web_fixture(), **fields})
+        bad_files[case] = encode({**pristine, **fields})
 
     for case in (
         "duplicate asset", "duplicate component", "duplicate member", "shared member", "missing port",
         "wrong-kind port", "missing bank", "wrong-kind bank", "missing endpoint", "wrong endpoint kind",
         "duplicate links", "shared endpoint", "same asset link", "nested credential", "embedded password",
     ):
-        data = web_fixture()
+        data = copy.deepcopy(pristine)
         switch, pdu = data["assets"][:2]
         link = data["links"][0]
         match case:
@@ -195,8 +197,8 @@ def test_web_format_rejects_invalid_input(tmp_path: Path, monkeypatch: pytest.Mo
             assert response.status_code == 422 and response.json() == INVALID, case
             assert not observed, (case, observed)
             assert snapshot(database, *TABLES) == before, case
-        assert upload(client, headers, encode(web_fixture()), "application/json").status_code == 415
-        data = web_fixture()
+        assert upload(client, headers, encode(pristine), "application/json").status_code == 415
+        data = copy.deepcopy(pristine)
         addresses = ("pdu-1.example.test:8443", "https://pdu-1.example.test/ui", "BMC 192.0.2.5")
         for asset, address in zip(data["assets"], addresses):
             asset["management_address"] = address
@@ -213,12 +215,13 @@ def test_web_import_rejects_other_identity(tmp_path: Path) -> None:
     with fixture_client(database) as client:
         headers = write_headers(client, login(client, editor))
         before = snapshot(database, *TABLES)
+        payload = web_fixture()
         for fields in ({"site_id": "unrelated"}, {"profile": "live:demo-dual"}):
-            response = upload(client, headers, encode({**web_fixture(), **fields}))
+            response = upload(client, headers, encode({**payload, **fields}))
             assert response.status_code == 409
             assert response.json() == {"detail": "Export site ID or profile does not match this site"}
             assert snapshot(database, *TABLES) == before
-        assert upload(client, headers, encode(web_fixture())).status_code == 201
+        assert upload(client, headers, encode(payload)).status_code == 201
         assert client.get(SITE).json()["name"] == "Dual Feed Demo"
 
 
@@ -267,7 +270,8 @@ def test_web_import_atomicities(tmp_path: Path, table: str) -> None:
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
     editor = provision(database, "editor")
-    raw = encode(web_fixture())
+    payload = web_fixture()
+    raw = encode(payload)
     with fixture_client(database) as client, closing(connect(database)) as conn:
         headers = write_headers(client, login(client, editor))
         before = snapshot(database, *TABLES)
@@ -288,7 +292,7 @@ def test_web_import_atomicities(tmp_path: Path, table: str) -> None:
         after = snapshot(database, *TABLES)
         assert [len(after[relation]) for relation in ("assets", "components", "lag_members", "links")] == [6, 14, 2, 3]
         assert len(after["audit_events"]) == len(before["audit_events"]) + 1
-        assert {row[1] for row in after["audit_event_assets"]} == {asset["id"] for asset in web_fixture()["assets"]}
+        assert {row[1] for row in after["audit_event_assets"]} == {asset["id"] for asset in payload["assets"]}
         for name in ("accounts", "sessions", "reader_sources", "source_bindings", "observations"):
             assert after[name] == before[name]
 
