@@ -66,8 +66,9 @@ def test_snapshot_v1_rejects_administrative_state(tmp_path: Path) -> None:
     assert live.commission(database, site, source, operator, clock()) is None
     write_capture(port)
     assert live.import_snapshot(database, site, source, operator, capture, clock()) is None
+    viewer = provision(database)
     with live_client(database, clock, site=site) as client:
-        login(client, provision(database))
+        login(client, viewer)
         prior = switch_view(client, "sw-1")
         original = next(part for part in prior["ports"] if part["id"] == port["id"])
         assert original["speed"]["value"] == 1000
@@ -101,8 +102,9 @@ def test_packaged_switch_v1_rejects_administrative_state(tmp_path: Path, monkeyp
     asyncio.run(poll(refresh))
     previous = observation(database, source)
     assert previous is not None and previous["failure"] is None
+    viewer = provision(database)
     with fixture_client(database, clock=clock) as client:
-        login(client, provision(database))
+        login(client, viewer)
         before = switch_view(client, "fabric")
         port = next(part for part in before["ports"] if part["id"] == "p3")
         assert port["speed"]["value"] == 1000
@@ -157,10 +159,11 @@ def test_live_states_reach_linked_components_without_machine_disclosure(tmp_path
     readers = {"snmp-switch": switch, "snmp-sentry": pdu}
     volume = live.LiveVolume(live.load_site(site))
     refresh = Refresh(database, volume, claims=SourceClaims(), clock=clock, plan=live_plan(database, volume, readers))
+    editor = provision(database, "editor")
     app = create_app(database=database, site=site, origin=ORIGIN, clock=clock, machine_enabled=True,
                      readers=readers, egress=lambda _address: True, schedule=False)
     with TestClient(app, base_url=ORIGIN) as client:
-        security = login(client, provision(database, "editor"))
+        security = login(client, editor)
         for adapter, asset, identity in (("snmp-switch", "fabric", switch_id), ("snmp-sentry", "strip-a", pdu_id)):
             response = client.post(READERS, headers=security, json={
                 "adapter": adapter, "asset_id": asset, "host": "127.0.0.1", "port": 161,
