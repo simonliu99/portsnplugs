@@ -25,6 +25,7 @@ from hub.readers.fixture import Reply, Source, packaged_transport
 from hub.readers.refresh import Refresh, live_plan
 from hub.readers.sentry import st4UnitProductSN
 from hub.tests.bmc import AUTHORIZATION
+from hub.tests.browser_supervision import supervise
 from hub.tests.sentry import COLLIDING_SERIAL
 from hub.tests.sim.ipmi import Peer as IpmiPeer
 from hub.tests.sim.nut import NutSimulator
@@ -242,16 +243,7 @@ async def run(run_dir: Path, extra: list[str]) -> int:
         os.environ, PORTSNPLUGS_BROWSER_URL="http://127.0.0.1",
         PORTSNPLUGS_BROWSER_RUN=str(run_dir.resolve()), PORTSNPLUGS_BROWSER_PYTHON=sys.executable,
     )
-    process = await asyncio.create_subprocess_exec(*runner, cwd="web", env=env)
-    # The full suite needs time for all specs and for cleanup within the 180-second sequence step.
-    deadline = 120 if extra else 165
-    try:
-        async with asyncio.timeout(deadline):
-            return await process.wait()
-    finally:
-        if process.returncode is None:
-            process.terminate()
-            await process.wait()
+    return await supervise(run_dir.resolve(), runner, env)
 
 
 if __name__ == "__main__":
