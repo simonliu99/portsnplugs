@@ -44,7 +44,8 @@ async def poll(refresh: Refresh) -> None:
 
 
 def switch_view(client: TestClient, asset: str) -> dict[str, Any]:
-    view, = [row for row in read(client, "/api/v1/networking")["switches"] if row["asset"]["id"] == asset]
+    switches: list[dict[str, Any]] = read(client, "/api/v1/networking")["switches"]
+    view, = [row for row in switches if row["asset"]["id"] == asset]
     return view
 
 
