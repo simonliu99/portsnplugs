@@ -38,7 +38,7 @@ clean=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none
 [[ -z "$clean" ]] || { printf 'Sequence checkout is dirty\n%s\n' "$clean" >&2; exit 2; }
 revision=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
-if [[ -n "${RUN_QUEUE_TREE:-}" && "$RUN_QUEUE_TREE" != "$tree" && -z "$tree" ]]; then
+if [[ -n "${RUN_QUEUE_TREE:-}" && "$RUN_QUEUE_TREE" != "$tree" ]]; then
     printf 'Sequence tree %s differs from Switchboard tree %s\n' "$tree" "$RUN_QUEUE_TREE" >&2
     exit 2
 fi
@@ -161,7 +161,7 @@ for phase in "${steps[@]}"; do
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
         runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
         image)
-            step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
+            step "$phase" 720 docker build --platform linux/arm64 --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
         image-metadata)
             check "$phase" 30 deploy/tests/image-labels.sh "$image" "$revision" ;;
         dependency-licenses-image)
@@ -175,7 +175,7 @@ for phase in "${steps[@]}"; do
         dependency-license-report-amd64)
             step "$phase" 720 deploy/tests/dependency-licenses.sh report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
         image-inputs) check "$phase" 900 deploy/tests/image-inputs.sh "$image" "$run" "$project" ;;
-        image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" "$run" ;;
+        image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" "$work" ;;
         image-inputs-reproduce)
             check "$phase" 1500 python3.13 scripts/image-inputs check --run "$run/image-inputs-check" ;;
         assets)
