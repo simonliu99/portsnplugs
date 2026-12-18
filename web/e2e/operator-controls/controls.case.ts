@@ -205,6 +205,11 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
   await expect(page.getByRole('status')).toHaveText('Outcome: reconciled');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Current · off');
+  await replaceLogin(page, fixture, fixture.other);
+  const denied = await page.request.get(fixture.origin + api + '/status/' + correlation.operation);
+  expect(denied.status()).toBe(404);
+  const completedView = await page.request.get(fixture.origin + api + '/view/outlet?operation=' + correlation.operation);
+  expect((await completedView.json()).operation).toBeNull();
   expect(submits).toBe(1);
 });
 
