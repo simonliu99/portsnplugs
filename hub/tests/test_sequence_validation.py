@@ -331,6 +331,26 @@ def test_full_license_phases_include_both_architectures() -> None:
     assert phases.index("dependency-licenses-arm64") < phases.index("dependency-licenses-amd64")
 
 
+@pytest.mark.parametrize(("case", "task", "argv"), [
+    ("full", "sequence", ["scripts/sequence"]),
+    ("sequence-validation", "sequence-step", ["scripts/sequence", "--case", "sequence-validation"]),
+], ids=["full", "focused"])
+@pytest.mark.parametrize("recorded_base", [SHA, "3" * 40, None], ids=["correct-base", "wrong-base", "missing-base"])
+def test_head_receipt_checks_base(case: str, task: str, argv: list[str], recorded_base: str | None) -> None:
+    code = {"mode": "git", "repo": "simonliu99/portsnplugs", "commit": SHA, "tree": TREE}
+    if recorded_base is not None:
+        code["base"] = recorded_base
+    job = {
+        "state": "passed", "last_attempt": {"result": {"rc": 0, "code": SHA}},
+        "spec": {"code": code, "head": SHA, "task": task, "argv": argv},
+    }
+    if recorded_base == SHA:
+        evidence.check_job(job, SHA, TREE, case, None, [])
+    else:
+        with pytest.raises(ValueError, match="job merge inputs differ"):
+            evidence.check_job(job, SHA, TREE, case, None, [])
+
+
 def test_merge_receipt_checks_inputs() -> None:
     base = "3" * 40
     head = "4" * 40
