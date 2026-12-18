@@ -26,6 +26,12 @@ const readerTypes = {
   bmc: { title: 'Node BMC', asset: 'Node', kind: 'node', port: 443 },
 } as const satisfies Record<Adapter, { title: string; asset: string; kind: string; port: number }>;
 
+const snmpWarning = 'SNMP v2c sends the community string in clear text.';
+
+function isSnmpV2c(adapter: Adapter) {
+  return adapter === 'snmp-sentry' || adapter === 'snmp-switch';
+}
+
 function isAdapter(value: unknown): value is Adapter {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(readerTypes, value);
 }
@@ -107,6 +113,7 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
         <>
           <Field label="SNMP community" name="community" type="password" maxLength={64} autoComplete="new-password"
             spellCheck={false} disabled={clear} />
+          <Notice tone="warn">{snmpWarning}</Notice>
           {source?.credential_set && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="clear_credential" checked={clear}
@@ -404,7 +411,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             {sources.map((source) => {
               const asset = assetById.get(source.asset_id);
               const observation = observationById.get(source.id);
-              const snmp = source.adapter === 'snmp-sentry' || source.adapter === 'snmp-switch';
+              const snmp = isSnmpV2c(source.adapter);
               const options = bmcOptions(source);
               const discovery = discoveries[source.id];
               return (
@@ -416,6 +423,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                       {options && <> · {protocolNames[options.protocol]}</>}
                       {'ups_name' in source.options && <> · {source.options.ups_name}</>}
                     </div>
+                    {snmp && <Notice tone="warn">{snmpWarning}</Notice>}
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {source.enabled ? 'Enabled' : 'Disabled'}
