@@ -107,11 +107,8 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
             defaultValue={source?.port ?? type.port} type="number" min={1} max={65535} required />}
       </div>
       {adapter === 'nut' ? (
-        <>
-          <Field label="NUT UPS name" name="ups_name" defaultValue={ups}
-            pattern="[A-Za-z0-9._\x2d]{1,64}" maxLength={64} spellCheck={false} required mono />
-          <Notice tone="warn">{snmpWarning}</Notice>
-        </>
+        <Field label="NUT UPS name" name="ups_name" defaultValue={ups}
+          pattern="[A-Za-z0-9._\x2d]{1,64}" maxLength={64} spellCheck={false} required mono />
       ) : adapter !== 'bmc' ? (
         <>
           <Field label="SNMP community" name="community" type="password" maxLength={64} autoComplete="new-password"
@@ -127,6 +124,7 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
         </>
       ) : (
         <>
+          <Notice tone="warn">{snmpWarning}</Notice>
           {protocol === 'auto' && <p className="text-sm text-muted-foreground">
             Auto tries Redfish over HTTPS first. If Redfish is absent, it uses the IPMI port and IPMI credentials.
           </p>}
