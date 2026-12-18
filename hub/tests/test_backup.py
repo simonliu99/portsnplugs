@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_hex
@@ -46,8 +47,10 @@ from hub.tests.support import (
     cli_argv,
     fixture_client,
     login,
+    name_group,
     provision,
     seeded,
+    shard_name,
 )
 from hub.tests.test_machine_access import PREFIX, bearer, client_for, run_credential
 
@@ -610,7 +613,7 @@ def test_v7_login_attempts_migrate_on_open_and_restore(
     }
     with fixture_client(startup, clock=clock) as client:
         observed["generation_kept_across_two_starts"] = first is not None and generation_of(startup) == first
-        observed["exhausted_bucket_first_refusal"] = refusals(client, startup, account.username)
+        observed["legacy_spent_account_refusals"] = refusals(client, startup, account.username)
     results["startup"] = observed
 
     for mode in ("fresh", "replace"):
@@ -641,10 +644,10 @@ def test_v7_login_attempts_migrate_on_open_and_restore(
             "artifact_bytes_unchanged": artifact.read_bytes() == original,
         }
         with fixture_client(target, clock=clock) as client:
-            observed["exhausted_bucket_first_refusal"] = refusals(client, target, account.username)
+            observed["legacy_spent_account_refusals"] = refusals(client, target, account.username)
         results[mode] = observed
 
-    common = {"attempt_rows": surviving, "schema_version": 9, "exhausted_bucket_first_refusal": ([429, 429], 1)}
+    common = {"attempt_rows": surviving, "schema_version": 9, "legacy_spent_account_refusals": ([401, 401], 0)}
     restored = common | {
         "staged_generation_is_hex32": True, "published_generation_is_marker": True,
         "marker_differs_from_staged": True, "artifact_bytes_unchanged": True,
@@ -797,3 +800,131 @@ def test_known_browser_cookie_is_stale_after_reupgrade(
         "reupgrade_cookie_lane": "ordinary",
         "account_kept": [(1,)],
     }
+
+
+def password_check(client: TestClient, csrf: str, current: str) -> tuple[int, bytes]:
+    response = client.post(
+        "/api/v1/me/password", headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+        json={"current_password": current, "new_password": "next-" + token_hex(12)},
+    )
+    return response.status_code, response.content
+
+
+SIGN_IN_REFUSED = (429, b'{"detail":"Sign-in temporarily unavailable"}')
+CHECK_REFUSED = (429, b'{"detail":"Password check temporarily unavailable"}')
+
+
+@pytest.mark.parametrize("schema_version", [8, 9], ids=["schema-8", "schema-9"])
+@pytest.mark.parametrize("mode", ["startup", "fresh", "replace"])
+def test_pre_shard_limits_on_start_and_restore(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, schema_version: int,
+) -> None:
+    from hub.tests.test_auth import NativeChecks, sign_in
+
+    db, site, folder = source
+    clock = TestClock()
+    account = provision(db, "editor")
+    [(account_id,)] = rows(db, f"SELECT id FROM accounts WHERE username = '{account.username}'")
+    second = int(clock().timestamp())
+    saved = sorted([
+        (account_id, second, store.ACCOUNT_LIMIT + 1), ("unknown", second, store.ACCOUNT_LIMIT + 1),
+        (f"known:{account_id}", second, store.ACCOUNT_LIMIT + 1),
+        (f"password-change:{account_id}", second, store.ACCOUNT_LIMIT + 1),
+    ])
+    with closing(connect(db)) as conn, transaction(conn, write=True):
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        if schema_version == 8:
+            conn.execute("DROP TABLE machine_credentials")
+            conn.execute("PRAGMA user_version = 8")
+        conn.execute("DELETE FROM login_attempts")
+        conn.executemany("INSERT INTO login_attempts VALUES (?, ?, ?)", saved)
+    assert rows(db, "PRAGMA user_version") == [(schema_version,)]
+    if mode == "startup":
+        target = db
+    else:
+        artifact = recovery.backup(db, folder, site, PROFILE)
+        target = directory(tmp_path, "target") / db.name if mode == "fresh" else seeded(directory(tmp_path, "target"))
+        restore(target, artifact, site, replace=mode == "replace")
+    checks = NativeChecks(monkeypatch)
+    with fixture_client(target, clock=clock) as client:
+        remembered = TestClient(client.app, base_url=ORIGIN)
+        signed = sign_in(client, account.username, account.password)
+        assert signed.status_code == 200, f"fresh sign-in received {signed.status_code}"
+        assert len(checks.calls) == 1
+        device = signed.cookies.get(DEVICE)
+        assert device is not None
+        response = sign_in(remembered, account.username, account.password, device)
+        assert (response.status_code, response.content) == SIGN_IN_REFUSED
+        assert password_check(client, signed.json()["csrf_token"], account.password) == CHECK_REFUSED
+        assert len(checks.calls) == 1
+    assert rows(target, "PRAGMA user_version") == [(9,)]
+    assert [row for row in attempt_rows(target) if not str(row[0]).startswith("name:")] == saved
+
+
+SOURCE_GENERATION = "1" * 32
+
+
+@pytest.mark.parametrize("mode", ["fresh", "replace"])
+def test_restored_shard_limits_apply_before_expiry(
+    source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+) -> None:
+    from hub.tests.test_auth import NativeChecks, sign_in
+
+    db, site, folder = source
+    clock = TestClock()
+    spent = provision(db, username=shard_name("restored-spent", 3))
+    control = provision(db, username=shard_name("restored-control", 4))
+    assert (name_group(spent.username), name_group(control.username)) == (3, 4)
+    with closing(connect(db)) as conn:
+        assert conn.execute("UPDATE auth_restore_state SET generation = ?", (SOURCE_GENERATION,)).rowcount == 1
+    with fixture_client(db, clock=clock) as client:
+        before = sign_in(client, control.username, control.password)
+        assert before.status_code == 200
+        stale_device, stale_session = before.cookies.get(DEVICE), client.cookies.get(SESSION_COOKIE)
+    assert stale_device is not None and stale_session is not None
+    [(control_id,)] = rows(db, f"SELECT id FROM accounts WHERE username = '{control.username}'")
+    second = int(clock().timestamp())
+    saved = sorted([
+        ("name:3", second, store.ACCOUNT_LIMIT + 1), (f"known:{control_id}", second, store.ACCOUNT_LIMIT + 1),
+        (f"password-change:{control_id}", second, store.ACCOUNT_LIMIT + 1),
+    ])
+    with closing(connect(db)) as conn:
+        conn.execute("DELETE FROM login_attempts")
+        conn.executemany("INSERT INTO login_attempts VALUES (?, ?, ?)", saved)
+    artifact = recovery.backup(db, folder, site, PROFILE)
+    target = directory(tmp_path, "target") / db.name if mode == "fresh" else seeded(directory(tmp_path, "target"))
+    restore(target, artifact, site, replace=mode == "replace")
+    assert generation_of(target) not in (None, SOURCE_GENERATION)
+
+    checks = NativeChecks(monkeypatch)
+    reserved: list[str] = []
+    reserve = store.reserve_attempt
+
+    def record(conn: sqlite3.Connection, bucket: str, now: datetime) -> str:
+        reserved.append(bucket)
+        return reserve(conn, bucket, now)
+
+    monkeypatch.setattr(store, "reserve_attempt", record)
+    with fixture_client(target, clock=clock) as fresh:
+        remembered, stale = (TestClient(fresh.app, base_url=ORIGIN) for _ in range(2))
+        response = sign_in(fresh, spent.username, spent.password)
+        assert (response.status_code, response.content) == SIGN_IN_REFUSED
+        assert checks.calls == []
+        signed = sign_in(fresh, control.username, control.password)
+        assert signed.status_code == 200
+        device = signed.cookies.get(DEVICE)
+        assert device is not None and len(checks.calls) == 1
+        stale.cookies.set(SESSION_COOKIE, stale_session, domain=stale.base_url.host, path="/")
+        assert stale.get("/auth/session").status_code == 401
+        start = len(reserved)
+        response = sign_in(stale, control.username, control.password, stale_device)
+        assert reserved[start:] == [f"name:{name_group(control.username)}"], reserved[start:]
+        assert response.status_code == 200
+        assert len(checks.calls) == 2
+        response = sign_in(remembered, control.username, control.password, device)
+        assert (response.status_code, response.content) == SIGN_IN_REFUSED
+        assert password_check(fresh, signed.json()["csrf_token"], control.password) == CHECK_REFUSED
+        assert len(checks.calls) == 2
+        assert [row for row in attempt_rows(target) if row[0] != "name:4"] == saved
+        clock.advance(store.WINDOW_SECONDS)
+        assert sign_in(fresh, spent.username, spent.password).status_code == 200
