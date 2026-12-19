@@ -11,7 +11,11 @@ run_portable_phase() {
     case "$phase" in
         python-env) "$execute" "$phase" 45 python3.13 -m venv "$work/venv" ;;
         python-deps) "$execute" "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
-        web-deps) "$execute" "$phase" 180 npm --prefix web ci --no-audit --no-fund ;;
+        web-deps)
+            "$execute" "$phase" 180 bash -ec '
+                npm --prefix web ci --no-audit --no-fund
+                exec node scripts/check-playwright-browsers.cjs
+            ' ;;
         hub-lint)
             "$execute" "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml "${hub_sources[@]}" ;;
         hub-types)
