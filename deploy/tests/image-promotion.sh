@@ -12,11 +12,13 @@ project=$3
 python=$4
 artifact="$run/image-promotion"
 mkdir "$artifact"
+archive="${5:-$run}/image-promotion-stage.tar"
 registry_image=registry:3@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 name="$project-registry"
 cleanup() {
     local status=$?
     trap - EXIT
+    rm -f -- "$archive" || status=1
     if docker container inspect "$name" > /dev/null 2>&1; then
         docker rm --force --volumes "$name" > /dev/null || status=1
     fi
@@ -63,8 +65,8 @@ PY
 # Stage: the staged image's single native-platform manifest, pushed and resolved by digest. The client uploads
 # the saved image's blobs and manifest bytes itself: Docker Desktop's daemon cannot reach the host loopback.
 platform="linux/$(docker image inspect --format '{{.Architecture}}' "$image")"
-docker image save --platform "$platform" --output "$artifact/staged.tar" "$image"
-python3 - "$artifact/staged.tar" "http://127.0.0.1:$port/v2/portsnplugs" "$platform" > "$artifact/push.log" <<'PY'
+docker image save --platform "$platform" --output "$archive" "$image"
+python3 - "$archive" "http://127.0.0.1:$port/v2/portsnplugs" "$platform" > "$artifact/push.log" <<'PY'
 import hashlib
 import json
 import sys
@@ -105,7 +107,7 @@ with tarfile.open(archive) as tar:
         headers={"Content-Type": descriptor["mediaType"]}), timeout=30).close()
 print(f"pushed {descriptor['digest']} ({descriptor['mediaType']}) with {len(manifest['layers'])} layers")
 PY
-rm -- "$artifact/staged.tar"
+rm -- "$archive"
 staged=$(digest_of "$repository:staged")
 docker buildx imagetools inspect --raw "$repository@$staged" > "$artifact/staged-manifest.json"
 media_type=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["mediaType"])' "$artifact/staged-manifest.json")
