@@ -212,10 +212,53 @@ esac
     assert not tuple((tmp_path / "out").rglob("*.tar"))
 
 
-@pytest.mark.parametrize(("version", "expected"), [("1.47", "incompatible"), ("1.48", "available"), ("", "unverified")])
-def test_probe_checks_api_without_mutating_docker(tmp_path: Path, version: str, expected: str) -> None:
+@pytest.mark.parametrize(("version", "expected", "distro"), [
+    pytest.param("1.47", "incompatible", "canonical", id="1.47-incompatible"),
+    pytest.param("1.48", "available", "fallback", id="1.48-available"),
+    pytest.param("", "unverified", "missing", id="-unverified"),
+    pytest.param("1.48", "available", "malformed", id="malformed"),
+])
+def test_probe_checks_api_without_mutating_docker(
+    tmp_path: Path, version: str, expected: str, distro: str,
+) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
+    for tool in ("awk", "perl"):
+        actual = shutil.which(tool)
+        assert actual is not None, f"probe fixture needs {tool}"
+        (bin_dir / tool).symlink_to(actual)
+
+    head = shutil.which("head")
+    assert head is not None
+    executable(bin_dir / "head", """#!/bin/sh
+case "$3" in
+    /etc/os-release) file=etc-os-release ;;
+    /usr/lib/os-release) file=usr-lib-os-release ;;
+    *) exit 78 ;;
+esac
+exec "$PROBE_HEAD" "$1" "$2" "$file"
+""")
+    executable(bin_dir / "uname", """#!/bin/sh
+case "$1" in
+    -s) echo Linux ;;
+    -m) echo aarch64 ;;
+    *) exit 78 ;;
+esac
+""")
+    executable(bin_dir / "node", """#!/bin/sh
+case "$1" in
+    --version) echo v22.0.0 ;;
+    -p)
+        exec "$PROBE_PYTHON" -c '
+import json
+from pathlib import Path
+
+lock = json.loads(Path("web/package-lock.json").read_text())
+print(lock["packages"]["node_modules/playwright-core"]["version"])
+' ;;
+    *) exit 78 ;;
+esac
+""")
     forbidden = tmp_path / "forbidden"
     executable(bin_dir / "docker", f"""#!/bin/sh
 case "$*" in
@@ -228,10 +271,30 @@ case "$*" in
     *) printf '%s\\n' "$*" >> '{forbidden}'; exit 77 ;;
 esac
 """)
+    if distro == "canonical":
+        (tmp_path / "etc-os-release").write_text('ID="fixture"\nVERSION_ID=12.4\nNAME="Do not report this"\n')
+    elif distro == "fallback":
+        (tmp_path / "usr-lib-os-release").write_text("ID=fixture\nVERSION_ID='12.4'\n")
+    elif distro == "malformed":
+        (tmp_path / "etc-os-release").write_text('ID="bad id"\nVERSION_ID="12.4\n')
+        (tmp_path / "usr-lib-os-release").write_text("ID=other\nVERSION_ID=99\n")
+
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "package-lock.json").write_text(json.dumps({
+        "packages": {"node_modules/playwright-core": {"version": "1.72.3"}},
+    }))
+    pinned_playwright = "1.72.2" if distro == "malformed" else "1.72.3"
+    (web / "playwright-browsers.tsv").write_text(
+        f"playwright-core\t{pinned_playwright}\nchromium-headless-shell\t123.4.56.7\t1111\nfirefox\t84.2\t2222\n",
+    )
     out = tmp_path / "out"
     out.mkdir()
-    env = {**os.environ, "RUN_QUEUE_OUT": str(out), "PATH": f"{bin_dir}:{os.defpath}"}
-    result = run(".switchboard/probe", env=env)
+    env = {
+        "HOME": str(tmp_path), "RUN_QUEUE_OUT": str(out), "PATH": str(bin_dir),
+        "PROBE_HEAD": head, "PROBE_PYTHON": sys.executable,
+    }
+    result = run(str(ROOT / ".switchboard/probe"), cwd=tmp_path, env=env)
     assert result.returncode == 0, result.stderr
     assert not forbidden.exists()
     report = (out / "probe/capabilities.tsv").read_text()
@@ -239,6 +302,26 @@ esac
     assert "builder-linux-arm64\tavailable\t" in report
     assert "builder-linux-amd64\tavailable\t" in report
     assert "runtime-linux-arm64\tunverified\t" in report
+    rows = set(report.splitlines())
+    assert "host\tavailable\tLinux/aarch64" in rows
+    assert any(row.startswith("perl\tavailable\t") for row in rows)
+    assert "browser-lock\tavailable\tPlaywright 1.72.3, Chromium headless shell and Firefox" in rows
+    assert "browser-launch\tunverified\t" in rows
+    assert "Do not report this" not in report
+    if distro in ("canonical", "fallback"):
+        distro_rows = {"linux-distro-id\tavailable\tfixture", "linux-distro-version\tavailable\t12.4"}
+    else:
+        distro_rows = {"linux-distro-id\tunverified\t", "linux-distro-version\tunverified\t"}
+    if distro == "malformed":
+        browser_rows = {"chromium-headless-shell\tunverified\t", "firefox\tunverified\t"}
+    else:
+        browser_rows = {
+            "chromium-headless-shell\tavailable\t123.4.56.7 (build 1111)", "firefox\tavailable\t84.2 (build 2222)",
+        }
+    expected_rows = distro_rows | browser_rows | {"shasum\tmissing\t"}
+    names = {row.split("\t", 1)[0] for row in expected_rows}
+    observed = [row for row in report.splitlines() if row.split("\t", 1)[0] in names]
+    assert sorted(observed) == sorted(expected_rows), f"expected {sorted(expected_rows)}, observed {observed}"
 
 
 def make_run(run_dir: Path) -> None:

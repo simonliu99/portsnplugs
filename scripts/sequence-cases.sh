@@ -46,6 +46,7 @@ sequence_cases() {
     shift
     for phase in "$@"; do
         phases+=("$phase")
+        if [[ "$phase" == image ]]; then phases+=(image-metadata); fi
     done
     if (( list_cases )); then sequence_capabilities "${phases[@]}"; fi
     for name in "${names[@]}"; do
@@ -59,7 +60,7 @@ sequence_cases() {
 }
 
 select_sequence() {
-    sequence_cases '' -- checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 dependency-licenses-arm64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke
+    sequence_cases '' -- checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-arm64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke
     sequence_cases source-check -- checkout
     sequence_cases portable-checks -- checkout python-env python-deps web-deps "${portable_phases[@]}"
     sequence_cases hub-lint -- checkout python-env python-deps hub-lint

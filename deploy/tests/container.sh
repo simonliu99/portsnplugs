@@ -689,7 +689,7 @@ from pathlib import Path
 root = Path(sys.argv[1])
 for name, expected in (("hub/live.py", 0o644), ("fixtures/generic/site.json", 0o600)):
     mode = stat.S_IMODE((root / name).stat().st_mode)
-    if False and mode != expected:
+    if mode != expected:
         raise SystemExit(f"restrictive-source control: {name} has mode {mode:04o}, expected {expected:04o}")
 PY
     tag="portsnplugs-mode:$project"
