@@ -223,7 +223,7 @@ def test_probe_checks_api_without_mutating_docker(
 ) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for tool in ("awk", "perl"):
+    for tool in ("awk", "mkdir", "perl"):
         actual = shutil.which(tool)
         assert actual is not None, f"probe fixture needs {tool}"
         (bin_dir / tool).symlink_to(actual)

@@ -58,62 +58,14 @@ tool_version() {
     version_status "$name" "$version" "$floor"
 }
 
-report_release_field() {
-    local name=$1 key=$2 release=$3 line value= seen=0 LC_ALL=C
-    while IFS= read -r line; do
-        if [[ "$line" == "$key="* ]]; then
-            if (( seen )); then
-                report "$name" unverified
-                return
-            fi
-            seen=1
-            value=${line#*=}
-            case "$value" in
-                \"*\"|\'*\') value=${value#?}; value=${value%?} ;;
-            esac
-        fi
-    done <<< "$release"
-    if [[ "$value" =~ ^[a-z0-9._-]{1,64}$ ]]; then
-        report "$name" available "$value"
-    else
-        report "$name" unverified
-    fi
-}
-
-locked_browser_rows() {
-    bounded awk -F '\t' -v version="$1" '
-        NR == 1 && $0 == "playwright-core\t" version { matches = 1 }
-        ($1 == "chromium-headless-shell" || $1 == "firefox") && NF == 3 &&
-            $2 ~ /^[0-9]+([.][0-9]+)+$/ && length($2) <= 32 &&
-            $3 ~ /^[0-9]+$/ && length($3) <= 8 {
-            rows[$1] = $1 "\tavailable\t" $2 " (build " $3 ")"
-        }
-        END {
-            if (!matches || NR != 3 || !("chromium-headless-shell" in rows) || !("firefox" in rows)) exit 1
-            print rows["chromium-headless-shell"]
-            print rows["firefox"]
-        }
-    ' web/playwright-browsers.tsv
-}
-
 host_os=$(uname -s)
 host_arch=$(uname -m)
 report host available "$host_os/$host_arch"
-release=
-if [[ "$host_os" == Linux ]]; then
-    if ! release=$(bounded head -c 4097 /etc/os-release 2>/dev/null ||
-                   bounded head -c 4097 /usr/lib/os-release 2>/dev/null) ||
-        (( ${#release} > 4096 )); then
-        release=
-    fi
-fi
-report_release_field linux-distro-id ID "$release"
-report_release_field linux-distro-version VERSION_ID "$release"
 for tool in git bash perl curl timeout tar; do
     tool_version "$tool" 0.0 "$tool" --version
 done
 tool_version openssl 0.0 openssl version
-for tool in awk grep sed stat tee uptime shasum; do
+for tool in awk grep sed stat tee uptime; do
     if command -v "$tool" >/dev/null; then
         report "$tool" available
     else
@@ -141,20 +93,12 @@ tool_version node 22.0 node --version
 tool_version npm 0.0 npm --version
 tool_version go 1.24 go version
 
-browser_rows=
 if command -v node >/dev/null &&
     playwright=$(bounded node -p 'require("./web/package-lock.json").packages["node_modules/playwright-core"].version' 2>/dev/null) &&
     [[ "$playwright" =~ ^$version_pattern$ ]]; then
     report browser-lock available "Playwright $playwright, Chromium headless shell and Firefox"
-    browser_rows=$(locked_browser_rows "$playwright" 2>/dev/null) || browser_rows=
 else
     report browser-lock unverified
-fi
-if [[ -n "$browser_rows" ]]; then
-    printf '%s\n' "$browser_rows" >> "$report"
-else
-    report chromium-headless-shell unverified
-    report firefox unverified
 fi
 if [[ "$host_os" == Linux ]] && command -v ldconfig >/dev/null && libraries=$(bounded ldconfig -p 2>/dev/null); then
     missing=$(awk '
