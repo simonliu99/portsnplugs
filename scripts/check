@@ -30,12 +30,27 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 step() {
-    local name=$1 bound=$2 status=0 last= log="$run/$1.log"
+    local name=$1 bound=$2 status=0 last= log="$run/$1.log" observe=0 sample= age=
     shift 2
     perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$bound" "$@" > "$log" 2>&1 || status=$?
+    if [[ "$name" == hub-tests && "$status" == 142 && ${GITHUB_ACTIONS-} == true && ${RUNNER_OS-} == Linux ]]; then
+        sample=${EPOCHREALTIME-}
+        observe=1
+    fi
     cat "$log"
     last=$(tail -n 1 "$log")
     printf '%s exit=%s last=%s\n' "$name" "$status" "$last"
+    if (( observe )); then
+        if age=$({
+            reply=$({ perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 2 \
+                "$run/venv/bin/python" -I scripts/check_hub_log_age.py "$log" "$sample" && printf .; } 2>/dev/null) \
+                && printf '%s' "$reply"
+        } 2>&1) && [[ "$age" =~ ^(0|[1-9][0-9]{0,2})\.$ ]]; then
+            printf 'hub-tests last visible write age: approximately %s s\n' "${age%.}"
+        else
+            printf '%s\n' 'hub-tests last visible write age: unavailable'
+        fi
+    fi
     return "$status"
 }
 
