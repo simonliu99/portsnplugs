@@ -97,11 +97,25 @@ def running(db: Path, clock: TestClock, origin: str | None = ORIGIN) -> Iterator
         yield Site(db, clock, app, client)
 
 
-@pytest.fixture
-def site(tmp_path: Path) -> Iterator[Site]:
-    db, clock = seeded(tmp_path), TestClock()
+@contextmanager
+def occupied_site(db: Path) -> Iterator[Site]:
+    clock = TestClock()
     store.create_account(db, STARTUP_VIEWER, "viewer", "synthetic startup password", HOST, clock())
     with running(db, clock) as current:
+        yield current
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[Site]:
+    with occupied_site(seeded(tmp_path)) as current:
+        yield current
+
+
+@pytest.fixture
+def initialized_site(tmp_path: Path) -> Iterator[Site]:
+    db = tmp_path / "inventory.db"
+    fixture_initialize(db, "dual")
+    with occupied_site(db) as current:
         yield current
 
 
@@ -596,7 +610,10 @@ def expired_session_headers(response: httpx.Response) -> list[str]:
     ("disable", False), ("role", False), ("reset", False), ("password", False),
     ("own-revoke", False), ("revoke", False), ("revoke", True),
 ])
-def test_account_actions_revoke_all_target_sessions(site: Site, action: Action, admin_self: bool) -> None:
+def test_account_actions_revoke_all_target_sessions(
+    initialized_site: Site, action: Action, admin_self: bool,
+) -> None:
+    site = initialized_site
     editor = provision(site.db, "editor")
     target = provision(site.db, "editor" if admin_self else "viewer")
     stranger = provision(site.db)
@@ -641,7 +658,8 @@ def test_account_actions_revoke_all_target_sessions(site: Site, action: Action, 
             assert session_count(site.db, before["id"]) == 0
 
 
-def test_ordinary_logout_only_ends_the_callers_session(site: Site) -> None:
+def test_ordinary_logout_only_ends_the_callers_session(initialized_site: Site) -> None:
+    site = initialized_site
     viewer = provision(site.db)
     security = login(site.client, viewer)
     with closing(site.browser()) as second:
@@ -652,7 +670,10 @@ def test_ordinary_logout_only_ends_the_callers_session(site: Site) -> None:
 
 
 @pytest.mark.parametrize("action", ["reset", "role", "disable", "password", "revoke"])
-def test_pending_login_cannot_cross_account_change(site: Site, monkeypatch: pytest.MonkeyPatch, action: Action) -> None:
+def test_pending_login_cannot_cross_account_change(
+    initialized_site: Site, monkeypatch: pytest.MonkeyPatch, action: Action,
+) -> None:
+    site = initialized_site
     editor, target = provision(site.db, "editor"), provision(site.db)
     admin = login(site.client, editor)
     with closing(site.browser()) as pending_login, closing(site.browser()) as own_client:
@@ -691,7 +712,10 @@ def test_pending_login_cannot_cross_account_change(site: Site, monkeypatch: pyte
         assert session_count(site.db, before["id"]) == 0
 
 
-def test_committed_login_cookie_is_invalid_after_revoke(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_committed_login_cookie_is_invalid_after_revoke(
+    initialized_site: Site, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = initialized_site
     editor, target = provision(site.db, "editor"), provision(site.db)
     secure = login(site.client, editor)
     account_id = account_row(site.db, target)["id"]
@@ -820,7 +844,8 @@ def exhaust_ordinary(browser: TestClient, account: Account) -> None:
     assert sign_in(browser, account.username, account.password).status_code == 429
 
 
-def test_known_browser_allowance_dies_with_editor_reset(site: Site) -> None:
+def test_known_browser_allowance_dies_with_editor_reset(initialized_site: Site) -> None:
+    site = initialized_site
     editor, target = provision(site.db, "editor"), provision(site.db)
     secure = login(site.client, editor)
     with closing(site.browser()) as remembered, closing(site.browser()) as anonymous:
@@ -838,7 +863,10 @@ def test_known_browser_allowance_dies_with_editor_reset(site: Site) -> None:
         assert cookie_lane(anonymous, site.db, site.clock(), changed, remembered.cookies[DEVICE_COOKIE]) == "known"
 
 
-def test_password_change_keeps_this_browser_known(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_password_change_keeps_this_browser_known(
+    initialized_site: Site, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = initialized_site
     actor = provision(site.db)
     known_security = login(site.client, actor)
     identifier = account_row(site.db, actor)["id"]
