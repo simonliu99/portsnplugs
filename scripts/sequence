@@ -2,108 +2,62 @@
 set -eu
 
 cd "$(git rev-parse --show-toplevel)"
-rq="$HOME/Code/agent-workflow/scripts/run-queue"
 run=
 focus=
+list_cases=0
 while (( $# )); do
     case "$1" in
         --run) run="${2:?--run requires an absolute directory}"; shift 2 ;;
         --case) focus="${2:?--case requires a case name}"; shift 2 ;;
+        --list-cases) list_cases=1; shift ;;
         *) echo "Unknown sequence argument $1" >&2; exit 2 ;;
     esac
 done
 
-if [[ -z "$run" && -n "${RUN_QUEUE_OUT:-}" ]]; then run="$RUN_QUEUE_OUT/sequence"; fi
-[[ "$run" == /* ]] || { echo "Sequence needs an absolute --run directory" >&2; exit 2; }
+source scripts/check-steps.sh
+source scripts/sequence-cases.sh
+steps=()
+select_sequence
+if (( list_cases )); then exit 0; fi
+if [[ -z ${steps[0]:-} ]]; then
+    printf 'Unknown focused case %s\n' "$focus" >&2
+    exit 2
+fi
+
+if [[ -z ${RUN_QUEUE_BIN+x} && "$(uname -s)" == Darwin ]]; then
+    rq="$HOME/Code/agent-workflow/scripts/run-queue"
+else
+    rq="${RUN_QUEUE_BIN:-}"
+fi
+if [[ "$rq" != /* || ! -f "$rq" || ! -x "$rq" ]]; then
+    printf '%s\n' 'Sequence needs an absolute executable RUN_QUEUE_BIN or the Mac run-queue wrapper' >&2
+    exit 2
+fi
 "$rq" inside >/dev/null
 clean=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
 [[ -z "$clean" ]] || { printf 'Sequence checkout is dirty\n%s\n' "$clean" >&2; exit 2; }
-source scripts/check-steps.sh
+revision=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
+if [[ -n "${RUN_QUEUE_TREE:-}" && "$RUN_QUEUE_TREE" != "$tree" ]]; then
+    printf 'Sequence tree %s differs from Switchboard tree %s\n' "$tree" "$RUN_QUEUE_TREE" >&2
+    exit 2
+fi
+
+registered=0
+if [[ -z "$run" && -n "${RUN_QUEUE_OUT:-}" ]]; then
+    run="$RUN_QUEUE_OUT/sequence"
+    registered=1
+fi
+[[ "$run" == /* ]] || { echo "Sequence needs an absolute --run directory" >&2; exit 2; }
 mkdir "$run"
+work=$run
+if (( registered )); then
+    work=$(mktemp -d "$RUN_QUEUE_OUT/../portsnplugs-sequence.XXXXXXXX")
+fi
 summary="$run/summary.txt"
-printf 'revision %s tree %s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" | tee "$summary"
+printf 'revision %s tree %s\n' "$revision" "$tree" | tee "$summary"
 printf 'load %s\n' "$(uptime)" >> "$summary"
 
-case "$focus" in
-    '') steps=(checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke) ;;
-    source-check) steps=(checkout) ;;
-    portable-checks) steps=(checkout python-env python-deps web-deps "${portable_phases[@]}") ;;
-    hub-lint|hub-types) steps=(checkout python-env python-deps "$focus") ;;
-    dependency-advisories) steps=(checkout dependency-advisories) ;;
-    dependency-advisories-policy) steps=(checkout python-env python-deps hub-tests) ;;
-    web-checks) steps=(checkout web-deps web-lint web-types) ;;
-    api-contract) steps=(checkout python-env python-deps web-deps api-types) ;;
-    bash-statements) steps=(checkout python-env bash-statements) ;;
-    image-workflow) steps=(checkout python-env python-deps image-workflow) ;;
-    runtime-policy) steps=(checkout runtime-policy) ;;
-    image-metadata) steps=(checkout image) ;;
-    dependency-licenses) steps=(checkout image dependency-licenses-image dependency-licenses-amd64) ;;
-    dependency-license-reports) steps=(checkout dependency-license-report-arm64 dependency-license-report-amd64) ;;
-    dependency-license-policy) steps=(checkout python-env python-deps hub-tests) ;;
-    sequence-python) steps=(checkout python-env python-deps hub-tests) ;;
-    image-inputs) steps=(checkout image image-inputs) ;;
-    image-promotion) steps=(checkout python-env python-deps image image-promotion) ;;
-    # Focused only: re-derives every pin from Docker Hub, snapshot.debian.org and PyPI.
-    image-inputs-reproduce) steps=(checkout image-inputs-reproduce) ;;
-    seed-atomic|read-navigation|refresh-attribution|refresh-metric-identity|refresh-identity-history|refresh-age|refresh-clock-rollback|refresh-generation|refresh-loss|refresh-storage|demo-guard|demo-settings|demo-volume-switch|p2-hub|auth-reads|auth-boundary|auth-limit|auth-audit-bound|auth-availability|auth-known-browser|auth-known-browser-restart|auth-epochs|auth-reset-race|edit-permissions|read-thread|edit-demotion|edit-revision|edit-audit|edit-retirement|edit-seed|binding-suspension|schema-upgrade)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    schema-rollback|compat-fixtures|audit-legacy|restore-legacy|audit-hub|audit-access|audit-action|audit-links|recovery-hub|auth-known-browser-restore|auth-attempt-migration|backup-plain|backup-credentials|backup-schema|backup-rotation|backup-lock|backup-sync|restore-occupancy|recovery-reset|restore-schema|restore-wal|restore-volume-lock|restore-backup-lock|restore-plain)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    inventory-export|inventory-validation|site-settings|site-import|readiness-hub|browser-http-hub|accounts-hub)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    origin-any|origin-exact|origin-mutation|serve-tls|serve-origin|serve-init|serve-interrupted|serve-existing|generic-site)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    setup-first|setup-code|setup-closed|setup-occupied|setup-race|setup-rotate|setup-site)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    machine-auth|machine-cache|machine-cache-disclosure)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    machine-lifecycle|machine-serving)
-        steps=(checkout python-env python-deps hub-tests image container-machine) ;;
-    live-profile|live-commission|live-drift-refusal|live-audit-failure|live-import|live-import-guard|live-read|live-read-guard|live-retire|live-transition|live-restore|live-no-refresh|live-audit|live-public-data|schema-upgrade-v3)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    reader-config|reader-schedule|reader-identity|reader-bounds|reader-egress|reader-discovery|reader-restore|reader-site-file|reader-mapping|reader-secrets|nut-read|nut-commands|nut-malformed|snmp-client|pdu-read|switch-read|switch-same-sample|schema-upgrade-reader)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    bmc-schema|bmc-config|bmc-secrets|redfish-trust|redfish-commands|redfish-read|bmc-node)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    ipmi-commands|ipmi-session|ipmi-bounds|ipmi-read|bmc-detect|bmc-generation)
-        steps=(checkout python-env python-deps hub-tests) ;;
-    live-snapshot) steps=(checkout web-deps image browser-install live) ;;
-    readers-nut) steps=(checkout image readers) ;;
-    readers-pdu) steps=(checkout image readers-pdu) ;;
-    readers-switch) steps=(checkout image readers-switch) ;;
-    readers-redfish) steps=(checkout image readers-redfish) ;;
-    readers-bmc) steps=(checkout image readers-bmc) ;;
-    ipmi-qualification) steps=(checkout python-env python-deps hub-tests ipmi-peer-build ipmi-qualification) ;;
-    browser-theme-image) steps=(checkout python-env python-deps web-deps image assets browser-install browser) ;;
-    browser-navigation|browser-loss|browser-edit|browser-stale|browser-inventory-feedback|browser-audit|browser-signin|browser-settings|browser-focus|browser-narrow|browser-readers|browser-bmc|browser-readability|browser-accounts)
-        steps=(checkout python-env python-deps web-deps web-build browser-install browser) ;;
-    demo-runtime) steps=(checkout web-deps image browser-install demo) ;;
-    container-start|container-setup|container-browser-http|container-browser-upgrade)
-        steps=(checkout web-deps image browser-install container) ;;
-    container-setup-firefox) steps=(checkout web-deps image firefox-install container-setup-firefox) ;;
-    deploy) steps=(checkout web-deps image browser-install deploy) ;;
-    container-tls|container-address|container-mode|container-readiness) steps=(checkout image container) ;;
-    profile-demo) steps=(checkout web-deps image browser-install authenticated-profiles) ;;
-    backup-compose) steps=(checkout image recovery) ;;
-    export-compose) steps=(checkout image export) ;;
-    portability-demo-dual|portability-demo-minimal|portability-demo-training)
-        steps=(checkout web-deps image browser-install portability) ;;
-    portability-site-mismatch|portability-transport) steps=(checkout image portability) ;;
-    docs-smoke) steps=(checkout docs-smoke) ;;
-    *) echo "Unknown focused case $focus" >&2; exit 2 ;;
-esac
-for index in "${!steps[@]}"; do
-    if [[ ${steps[index]} == image ]]; then
-        steps=("${steps[@]:0:index+1}" image-metadata "${steps[@]:index+1}")
-        break
-    fi
-done
-for phase in "${steps[@]}"; do
-    case "$phase" in
-        checkout|web-deps|web-lint|web-types|image|image-metadata|dependency-license-report-arm64|dependency-license-report-amd64) ;;
-        *) steps=(checkout host-python "${steps[@]:1}"); break ;;
-    esac
-done
 "$rq" plan "${steps[@]}"
 
 project="pn-$(basename "$run" | tr -cd 'a-z0-9' | cut -c1-25)-$$"
@@ -156,6 +110,7 @@ cleanup() {
             rc=1
         fi
     fi
+    if (( registered )); then rm -rf -- "$work" || rc=1; fi
     if (( completed != ${#steps[@]} )); then rc=1; fi
     printf 'steps: %s/%s completed\n' "$completed" "${#steps[@]}" | tee -a "$summary"
     printf 'result: %s\n' "$([[ "$rc" == 0 ]] && printf ok || printf failed)" | tee -a "$summary"
@@ -191,8 +146,8 @@ check() {
     step "$@" || failures=1
 }
 
-python="$run/venv/bin/python"
-export PLAYWRIGHT_BROWSERS_PATH="$run/browsers" PORTSNPLUGS_BROWSER_STATIC="$run/static"
+python="$work/venv/bin/python"
+export PLAYWRIGHT_BROWSERS_PATH="$work/browsers" PORTSNPLUGS_BROWSER_STATIC="$run/static"
 unset PORTSNPLUGS_BROWSER_REVISION
 for phase in "${steps[@]}"; do
     case "$phase" in
@@ -200,21 +155,24 @@ for phase in "${steps[@]}"; do
             step "$phase" 15 scripts/check-source
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
         host-python)
-            step "$phase" 15 scripts/sequence-python "$run"
-            IFS= read -r -d '' PORTSNPLUGS_SEQUENCE_PYTHON < "$run/host-python.path"
-            export PORTSNPLUGS_SEQUENCE_PYTHON PATH="$run/host-bin:$PATH" ;;
+            step "$phase" 15 scripts/sequence-python "$work"
+            IFS= read -r -d '' PORTSNPLUGS_SEQUENCE_PYTHON < "$work/host-python.path"
+            export PORTSNPLUGS_SEQUENCE_PYTHON PATH="$work/host-bin:$PATH" ;;
         dependency-advisories)
-            check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ;;
-        python-env|python-deps|web-deps) run_portable_phase "$phase" step "$run" ;;
+            advisory_work=()
+            if (( registered )); then advisory_work=(--tool-dir "$work"); fi
+            check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ${advisory_work[@]+"${advisory_work[@]}"} ;;
+        python-env|python-deps|web-deps) run_portable_phase "$phase" step "$run" "$work" ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
         runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
         image)
-            revision=$(git rev-parse HEAD)
-            step "$phase" 720 docker build --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
+            step "$phase" 720 docker build --platform linux/arm64 --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$image" --iidfile "$run/image-id" . ;;
         image-metadata)
             check "$phase" 30 deploy/tests/image-labels.sh "$image" "$revision" ;;
         dependency-licenses-image)
             check "$phase" 55 deploy/tests/dependency-licenses.sh image "$image" ;;
+        dependency-licenses-arm64)
+            check "$phase" 720 deploy/tests/dependency-licenses.sh check-report linux/arm64 "$run/dependency-licenses/linux-arm64" ;;
         dependency-licenses-amd64)
             check "$phase" 720 deploy/tests/dependency-licenses.sh check-report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
         dependency-license-report-arm64)
@@ -222,7 +180,7 @@ for phase in "${steps[@]}"; do
         dependency-license-report-amd64)
             step "$phase" 720 deploy/tests/dependency-licenses.sh report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
         image-inputs) check "$phase" 900 deploy/tests/image-inputs.sh "$image" "$run" "$project" ;;
-        image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" ;;
+        image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" "$work" ;;
         image-inputs-reproduce)
             check "$phase" 1500 python3.13 scripts/image-inputs check --run "$run/image-inputs-check" ;;
         assets)
@@ -230,7 +188,7 @@ for phase in "${steps[@]}"; do
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static"
             export PORTSNPLUGS_BROWSER_REVISION="$revision" ;;
         web-build) step "$phase" 120 env APP_VERSION= VCS_REF= SOURCE_URL= npm --prefix web run build -- --outDir "$run/static" ;;
-        hub-lint|hub-types|web-lint|web-types|api-types|bash-statements) run_portable_phase "$phase" check "$run" ;;
+        hub-lint|hub-types|web-lint|web-types|api-types|bash-statements) run_portable_phase "$phase" check "$run" "$work" ;;
         hub-tests)
             tests=()
             verbosity=-q
@@ -271,6 +229,7 @@ for phase in "${steps[@]}"; do
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py) ;;
                 sequence-python) tests=(hub/tests/test_sequence_python.py) ;;
+                sequence-validation) tests=(hub/tests/test_sequence_validation.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
                 inventory-validation)
@@ -459,7 +418,7 @@ for phase in "${steps[@]}"; do
             esac
             # List each parameter for the focused setup and site cases.
             if [[ "$focus" == setup-* || "$focus" == site-* ]]; then verbosity=-v; fi
-            run_portable_phase "$phase" check "$run" "$verbosity" ${tests[@]+"${tests[@]}"} ;;
+            run_portable_phase "$phase" check "$run" "$work" "$verbosity" ${tests[@]+"${tests[@]}"} ;;
         browser-install) step "$phase" 300 web/node_modules/.bin/playwright install chromium --only-shell ;;
         firefox-install) step "$phase" 300 web/node_modules/.bin/playwright install firefox ;;
         browser)
@@ -535,10 +494,10 @@ for phase in "${steps[@]}"; do
         readers-redfish) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" redfish ;;
         readers-bmc) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" bmc ;;
         ipmi-peer-build)
-            step "$phase" 240 env GOCACHE="$run/go-cache" GOMODCACHE="$run/go-modules" \
-                go -C deploy/tests/ipmi build -mod=readonly -o "$run/ipmi-peer" . ;;
+            step "$phase" 240 env GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" \
+                go -C deploy/tests/ipmi build -mod=readonly -o "$work/ipmi-peer" . ;;
         ipmi-qualification)
-            check "$phase" 45 env PYTHONPATH=. "$python" deploy/tests/ipmi-qualification.py "$run/ipmi-peer" ;;
+            check "$phase" 45 env PYTHONPATH=. "$python" deploy/tests/ipmi-qualification.py "$work/ipmi-peer" ;;
         portability)
             if [[ "$focus" == portability-* ]]; then
                 check "$phase" 160 deploy/tests/portability.sh "$image" "$run" "$project" "${focus#portability-}"

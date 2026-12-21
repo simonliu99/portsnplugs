@@ -10,6 +10,7 @@ import pytest
 
 SEQUENCE_INPUTS = (
     "scripts/sequence",
+    "scripts/sequence-cases.sh",
     "scripts/check-steps.sh",
     "scripts/check-source",
     "scripts/sequence-python",
@@ -95,8 +96,12 @@ def copy_sequence_checkout(checkout: Path, env: dict[str, str]) -> None:
 
 
 def run_sequence(root: Path, case: str | None) -> tuple[subprocess.CompletedProcess[str], Path]:
-    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "RUN_QUEUE_"))}
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        RUN_QUEUE_BIN=str(root / "home/Code/agent-workflow/scripts/run-queue"),
+    )
     comparison = os.environ.get("PORTSNPLUGS_SEQUENCE_TEST_CHECKOUT")
     if comparison is None:
         checkout = root / "checkout"

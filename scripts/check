@@ -40,12 +40,12 @@ step() {
 }
 
 for phase in python-env python-deps web-deps; do
-    run_portable_phase "$phase" step "$run"
+    run_portable_phase "$phase" step "$run" "$run"
 done
 
 failures=0
 for phase in "${portable_phases[@]}"; do
-    run_portable_phase "$phase" step "$run" || failures=1
+    run_portable_phase "$phase" step "$run" "$run" || failures=1
 done
 if (( failures != 0 )); then
     echo 'Portable checks failed'
