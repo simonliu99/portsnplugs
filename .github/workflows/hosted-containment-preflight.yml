@@ -1,0 +1,45 @@
+name: Hosted containment preflight
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [master]
+    paths: [.github/workflows/hosted-containment-preflight.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'simonliu99/portsnplugs' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'test/91-hosted-containment' &&
+      github.event.pull_request.base.sha == 'c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Check out preflight head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Verify revision and run synthetic preflight
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          revision=$(git rev-parse HEAD)
+          tree=$(git rev-parse 'HEAD^{tree}')
+          status=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
+          test "$revision" = "$PR_HEAD"
+          test "$(git rev-parse 'HEAD^')" = c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9
+          test -z "$status"
+          printf 'revision %s tree %s\n' "$revision" "$tree"
+          exec python3.13 -I -B hub/tests/hosted_containment_preflight.py

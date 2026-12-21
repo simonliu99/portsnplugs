@@ -3,14 +3,56 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import ExitStack
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 
+from hub.tests import hosted_containment_preflight as preflight
 from scripts import sequence_evidence as evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA, TREE = "1" * 40, "2" * 40
+
+
+@pytest.mark.parametrize(("population", "live", "failure"), [
+    ("0", True, "registered member survived"),
+    ("1", False, "cgroup still populated"),
+    (None, False, "exists without population evidence"),
+    ("0", False, None),
+])
+def test_preflight_requires_cgroup_and_process_cleanup(
+    tmp_path: Path, population: str | None, live: bool, failure: str | None,
+) -> None:
+    group = tmp_path / "unit"
+    group.mkdir()
+    events = group / "cgroup.events"
+    if population is not None:
+        events.write_text(f"populated {population}\nfrozen 0\n")
+    with ExitStack() as stack:
+        read_fd, write_fd = os.pipe()
+        stack.callback(os.close, read_fd)
+        if live:
+            stack.callback(os.close, write_fd)
+        else:
+            os.close(write_fd)
+        if failure is not None:
+            with pytest.raises(preflight.PreflightFailure, match=failure):
+                preflight.verify_empty(events, [read_fd])
+        else:
+            preflight.verify_empty(events, [read_fd])
+            events.unlink()
+            group.rmdir()
+            preflight.verify_empty(events, [read_fd])
+
+
+def test_preflight_extracts_only_the_raw_main_status() -> None:
+    diagnostic = BytesIO(b"unrelated diagnostic\nMain processes terminated with: code=killed/status=TERM\n")
+    assert preflight.read_main_status(diagnostic) == b"killed/status=TERM"
+    invalid = BytesIO(b"Main processes terminated with: code=exited/status=0 extra detail\n")
+    with pytest.raises(preflight.PreflightFailure, match="main outcome unavailable"):
+        preflight.read_main_status(invalid)
 
 
 def executable(file: Path, body: str) -> None:

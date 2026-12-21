@@ -33,6 +33,12 @@ The read-only `.switchboard/probe` reports observations in `out/probe/capabiliti
 
 For a registered job, retrieve its `job.json` and `out/sequence/` with `run-queue artifacts`. Run `python3.13 scripts/sequence_evidence.py` with the job and sequence paths and the expected revision and tree recorded at submission. For a merge job include the submitted base and merge inputs. Use the `--case` value for a focused job. The verifier checks the successful job, exact sequence identity, ordered phase evidence, and required reports. For current Mac jobs, provide the saved `run-queue result` receipt with `--local-result` and the local sequence directory with `--run`. To measure the default layout locally, provide the complete output root with `--out`. Switchboard caps that tree at 1 GiB of regular files and 100 MiB compressed. Linux qualification requires retrieving the artifacts for both the full head and merge jobs.
 
+## Hosted containment preflight
+
+Issue #91 assigns one synthetic preflight to the initial opening of the `test/91-hosted-containment` pull request against its reviewed base. The separate read-only job checks out the event head on `ubuntu-24.04` and records the allocated image version, revision, and tree. It requires the runner's unprivileged user service manager, cgroup v2, and Linux process descriptors. The existing portable workflow continues to run its serial source check.
+
+One 420-second budget includes capability checks, five controlled outcomes, and cleanup. Each outcome runs in a dedicated transient service. The probe verifies the runner UID, ordinary, separate-session, and PTY child membership, isolated worker directories and loopback listeners, and cleanup after normal exit, worker failure, deadline, and cancellation with one or both workers active. The cleanup check reads the kernel's cgroup population and registered process descriptors and confirms that the outside control survives. The job log records case counts and raw statuses. An unavailable capability, unexpected result, or missing cleanup evidence fails the preflight.
+
 ## Focused checks
 
 Use `--case` for a focused run with the same cleanliness rules. The sequence builds and installs the prerequisites of its selected case.
