@@ -228,9 +228,9 @@ def test_preflight_preserves_failure_and_checks_cleanup(
             return b"exited/status=0", 0
 
         socketpair = socket.socketpair
-        monkeypatch.setattr(preflight.socket, "socketpair", lambda **_: socketpair())
+        monkeypatch.setattr(socket, "socketpair", lambda **_: socketpair())
         monkeypatch.setattr(preflight, "CGROUPS", cgroups)
-        monkeypatch.setattr(preflight.subprocess, "Popen", launch)
+        monkeypatch.setattr(subprocess, "Popen", launch)
         monkeypatch.setattr(preflight, "manager", manager)
         monkeypatch.setattr(preflight, "register_pid", add_member)
         monkeypatch.setattr(preflight, "register_worker", register_worker)
