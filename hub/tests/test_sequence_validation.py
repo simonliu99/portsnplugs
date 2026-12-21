@@ -61,39 +61,107 @@ def test_preflight_extracts_only_the_raw_main_status() -> None:
 
 def test_preflight_workflow_checks_actual_history(tmp_path: Path) -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/hosted-containment-preflight.yml").read_text())
-    checkout_step, _, guard = workflow["jobs"]["preflight"]["steps"]
+    job = workflow["jobs"]["preflight"]
+    checkout_step, _, guard = job["steps"]
+    pinned_base = "c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9"
+    assert f"github.event.pull_request.base.sha == '{pinned_base}'" in job["if"].split(" && ")
+    assert checkout_step["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
+    assert guard["env"]["PR_HEAD"] == "${{ github.event.pull_request.head.sha }}"
     assert checkout_step["with"]["fetch-depth"] == 0
+    body: str = guard["run"]
+    lines = body.splitlines()
+    ancestry = f'git merge-base --is-ancestor {pinned_base} "$revision" || {{'
+    assert lines.count(ancestry) == 1
+    assert "status=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)" in lines
+    assert lines[-1] == "exec python3.13 -I -B hub/tests/hosted_containment_preflight.py"
+
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {
+        "PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ALLOW_PROTOCOL": "file", "GIT_DEFAULT_HASH": "sha1",
+        "GIT_AUTHOR_NAME": "Preflight fixture", "GIT_AUTHOR_EMAIL": "preflight@example.invalid",
+        "GIT_COMMITTER_NAME": "Preflight fixture", "GIT_COMMITTER_EMAIL": "preflight@example.invalid",
+        "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+    }
     checkout = tmp_path / "checkout"
-    clone = run("git", "clone", "--shared", "--no-checkout", str(ROOT), str(checkout), cwd=tmp_path)
-    assert clone.returncode == 0, clone.stderr
-    assert run("git", "rev-parse", "--is-shallow-repository", cwd=checkout).stdout.strip() == "false"
+    checkout.mkdir()
+
+    def git(*args: str, cwd: Path = checkout) -> str:
+        result = run("git", *args, cwd=cwd, env=env)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    def commit(label: str) -> str:
+        (checkout / "tracked").write_text(label)
+        git("add", "tracked")
+        git("commit", "--quiet", "--no-gpg-sign", "-m", label)
+        return git("rev-parse", "HEAD")
+
+    git("init", "--quiet", "--template=", "--initial-branch=feature")
+    root = commit("root")
+    base = commit("approved base")
+    middle = commit("feature parent")
+    candidate = commit("event head")
+    tree = git("rev-parse", "HEAD^{tree}")
+    git("checkout", "--quiet", "--detach", root)
+    wrong = commit("unrelated head")
+    assert set(git("rev-list", "--parents", candidate, wrong).splitlines()) == {
+        root, f"{base} {root}", f"{middle} {base}", f"{candidate} {middle}", f"{wrong} {root}",
+    }
+    assert git("rev-parse", "--is-shallow-repository") == "false"
+    git("checkout", "--quiet", "--detach", candidate)
+    assert git("merge-base", candidate, wrong) == root
+    assert git("rev-parse", "HEAD^") == middle
+    assert git("rev-list", "--count", f"{base}..{candidate}") == "2"
+    assert git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none") == ""
+
+    shallow = tmp_path / "shallow"
+    git("clone", "--quiet", "--depth=1", "--branch", "feature", checkout.as_uri(), str(shallow), cwd=tmp_path)
+    assert git("rev-parse", "--is-shallow-repository", cwd=shallow) == "true"
+    assert git("rev-parse", "HEAD", cwd=shallow) == candidate
+    assert git("rev-parse", "HEAD^{tree}", cwd=shallow) == tree
+    missing_base = run("git", "cat-file", "-e", base, cwd=shallow, env=env)
+    assert missing_base.returncode != 0
+    assert git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none", cwd=shallow) == ""
+
     shim = tmp_path / "bin"
     shim.mkdir()
-    executable(shim / "python3.13", '#!/bin/sh\nprintf "preflight reached\\n"\n')
-    candidate = run("git", "rev-parse", "HEAD").stdout.strip()
-    tree = run("git", "rev-parse", "HEAD^{tree}").stdout.strip()
-    base = "c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9"
-    assert run("git", "rev-parse", "HEAD^").stdout.strip() != base
-    assert run("git", "checkout", "--detach", candidate, cwd=checkout).returncode == 0
+    marker = "preflight guard dispatch fixture"
+    executable(shim / "python3.13", '#!/bin/sh\nset -eu\n'
+               'test "$#" -eq 3\n'
+               'test "$1" = -I\n'
+               'test "$2" = -B\n'
+               'test "$3" = hub/tests/hosted_containment_preflight.py\n'
+               f"printf '%s\\n' '{marker}'\n")
+    script = body.replace(ancestry, ancestry.replace(pinned_base, base), 1)
 
-    def guard_run(event_head: str) -> subprocess.CompletedProcess[str]:
-        env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "PR_HEAD": event_head}
-        return run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", guard["run"],
-                   cwd=checkout, env=env)
+    def guard_run(cwd: Path, event_head: str) -> subprocess.CompletedProcess[str]:
+        guard_env = {**env, "PATH": f"{shim}:{env['PATH']}", "PR_HEAD": event_head}
+        return run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script,
+                   cwd=cwd, env=guard_env)
 
-    accepted = guard_run(candidate)
+    def refuse(cwd: Path, event_head: str, message: str) -> None:
+        result = guard_run(cwd, event_head)
+        assert result.returncode == 1, result
+        assert message in result.stderr.splitlines(), result.stderr
+        assert result.stdout == "", result.stdout
+
+    accepted = guard_run(checkout, candidate)
     assert accepted.returncode == 0, accepted.stderr
-    assert accepted.stdout.splitlines() == [f"revision {candidate} tree {tree}", "preflight reached"]
-    wrong_head = guard_run(base)
-    assert wrong_head.returncode == 1 and wrong_head.stderr.strip() == "Unexpected pull request head"
-    (checkout / "untracked-preflight").touch()
-    dirty = guard_run(candidate)
-    assert dirty.returncode == 1 and dirty.stderr.strip() == "Preflight checkout is dirty"
-    (checkout / "untracked-preflight").unlink()
-    older = run("git", "rev-parse", f"{base}^", cwd=checkout).stdout.strip()
-    assert run("git", "checkout", "--detach", older, cwd=checkout).returncode == 0
-    wrong_base = guard_run(older)
-    assert wrong_base.returncode == 1 and wrong_base.stderr.strip() == "Reviewed base is not an ancestor"
+    assert accepted.stdout.splitlines() == [f"revision {candidate} tree {tree}", marker]
+    refuse(checkout, wrong, "Unexpected pull request head")
+    git("checkout", "--quiet", "--detach", wrong)
+    refuse(checkout, wrong, "Reviewed base is not an ancestor")
+    git("checkout", "--quiet", "--detach", candidate)
+    untracked = checkout / "untracked-preflight"
+    untracked.touch()
+    assert git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none") == "?? untracked-preflight"
+    refuse(checkout, candidate, "Preflight checkout is dirty")
+    untracked.unlink()
+    assert git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none") == ""
+    refuse(shallow, candidate, "Reviewed base is not an ancestor")
 
 
 @pytest.mark.parametrize(("scenario", "stage", "error", "cleanup", "stop"), [
