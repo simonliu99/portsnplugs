@@ -29,7 +29,7 @@ export function PowerStrips({ pdus, historical, fromNode = false, open }: {
               <DataTable.Cell><span id={assetAnchor(device.asset.id, outlet.id)}>{outlet.label}</span></DataTable.Cell>
               <DataTable.Cell>
                 <ObservedState text={amount(outlet.energized)} observed={outlet.energized.value !== null}
-                  source={pdus[0].observation} historical={historical} />
+                  source={device.observation} historical={historical} />
               </DataTable.Cell>
               <DataTable.Cell><LinkCell link={outlet.link} fromNode={fromNode} /></DataTable.Cell>
               {open && <DataTable.Cell><EditInventoryButton asset={device.asset} component={outlet} open={open} /></DataTable.Cell>}
