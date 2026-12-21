@@ -157,7 +157,8 @@ def test_registered_promotion_failure_keeps_phase_evidence_outside_archive(
     promotion = checkout / "deploy/tests/image-promotion.sh"
     promotion.parent.mkdir(parents=True)
     shutil.copy(ROOT / "deploy/tests/image-promotion.sh", promotion)
-    result = run("git", "add", "deploy", cwd=checkout, env=env)
+    shutil.copy(ROOT / "scripts/sequence-python", checkout / "scripts/sequence-python")
+    result = run("git", "add", "deploy", "scripts/sequence-python", cwd=checkout, env=env)
     assert result.returncode == 0, result.stderr
     result = run(
         "git", "-c", "user.email=sequence@example.invalid", "-c", "user.name=Sequence tests",
@@ -168,7 +169,7 @@ def test_registered_promotion_failure_keeps_phase_evidence_outside_archive(
     shim = Path(env["SEQUENCE_TEST_SHIM"])
     with shim.open("a") as script:
         script.write(
-            '\nif sys.argv[1:3] == ["step", "image-promotion"]:\n'
+            '\nif sys.argv[1] == "step" and sys.argv[2] in {"host-python", "image-promotion"}:\n'
             '    import subprocess\n'
             '    with Path(sys.argv[4]).open("w") as phase_log:\n'
             '        sys.exit(subprocess.call(sys.argv[6:], stdout=phase_log, stderr=phase_log))\n'
@@ -189,6 +190,10 @@ case "$*" in
 esac
 """)
     executable(bin_dir / "python3", """#!/bin/sh
+if [ "$1" = "-I" ]; then
+    printf '%s\\n' 'cpython 3.13.0'
+    exit 0
+fi
 case "$2" in
     http://127.0.0.1:49152/v2/) exit 0 ;;
     */image-promotion-stage.tar)
@@ -198,6 +203,7 @@ case "$2" in
     *) exit 80 ;;
 esac
 """)
+    (bin_dir / "python3.13").symlink_to("python3")
     result = run("scripts/sequence", "--case", "image-promotion", cwd=checkout, env=env)
     run_dir = tmp_path / "out/sequence"
     assert "controlled promotion consumer refusal" in (run_dir / "image-promotion.log").read_text()

@@ -1695,6 +1695,7 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+            admin_state: components["schemas"]["Value_Literal__up____down____testing___"];
             speed: components["schemas"]["Value_int_"];
             vlans: components["schemas"]["Value_tuple_int__________"];
             macs: components["schemas"]["Value_tuple_str__________"];
@@ -1982,6 +1983,15 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** Value[Literal['up', 'down', 'testing']] */
+        Value_Literal__up____down____testing___: {
+            /** Value */
+            value: ("up" | "down" | "testing") | null;
+            /** Unit */
+            unit: string | null;
+            /** Reason */
+            reason: string | null;
         };
         /** Value[bool] */
         Value_bool_: {

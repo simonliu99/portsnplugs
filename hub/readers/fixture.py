@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, Field, FiniteFloat, NonNegativeInt, TypeAdapter
+from pydantic import AwareDatetime, Field, FiniteFloat, NonNegativeInt
 
 from hub.models import ID, BmcHealth, BmcPower, Label, Mode, StrictModel
 
@@ -67,6 +67,18 @@ class SwitchSample(StrictModel):
     ports: tuple[PortSample, ...]
 
 
+AdminState = Literal["up", "down", "testing"]
+
+
+class ObservedPort(PortSample):
+    admin_state: AdminState | None = Field(default=None, exclude_if=lambda state: state is None)
+
+
+class ObservedSwitchSample(StrictModel):
+    kind: Literal["switch"]
+    ports: tuple[ObservedPort, ...]
+
+
 class OutletSample(StrictModel):
     id: ID
     energized: bool | None = None
@@ -105,8 +117,7 @@ class BmcSample(StrictModel):
 
 
 FixtureSample = SwitchSample | PduSample | UpsSample | MetricsSample
-Sample = Annotated[FixtureSample | BmcSample, Field(discriminator="kind")]
-SAMPLE: TypeAdapter[Sample] = TypeAdapter(Sample)
+Sample = Annotated[ObservedSwitchSample | PduSample | UpsSample | MetricsSample | BmcSample, Field(discriminator="kind")]
 
 
 class MetricSeries(StrictModel):
@@ -139,7 +150,7 @@ class IdentityMismatch(ValueError):
     pass
 
 
-def normalize(source: Source, response: Reply) -> tuple[Sample, AwareDatetime | None, str]:
+def normalize(source: Source, response: Reply) -> tuple[FixtureSample, AwareDatetime | None, str]:
     if response.endpoint != source.endpoint:
         raise IdentityMismatch("Fixture endpoint mismatch")
     if source.kind == "metrics":
@@ -155,5 +166,5 @@ def normalize(source: Source, response: Reply) -> tuple[Sample, AwareDatetime | 
     return response.sample, response.sample_at, response.provenance
 
 
-def encode_sample(sample: Sample, provenance: str) -> str:
-    return json.dumps({"sample": SAMPLE.dump_python(sample, mode="json"), "provenance": provenance})
+def encode_sample(sample: Sample | SwitchSample, provenance: str) -> str:
+    return json.dumps({"sample": sample.model_dump(mode="json"), "provenance": provenance})

@@ -2,10 +2,11 @@ import { DataTable } from '@/components/ui/data-table';
 import { Panel } from '@/components/ui/panel';
 import { type Schema, useRead } from '../api';
 import { EditInventoryButton, InventoryTools, type OpenDraft } from '../inventory/InventoryTools';
-import { LinkCell, ReadPage, SourceDetails, amount, assetAnchor } from './shared';
+import { LinkCell, ObservedState, ReadPage, SourceDetails, amount, assetAnchor } from './shared';
 
-export function PowerStrips({ pdus, fromNode = false, open }: {
+export function PowerStrips({ pdus, historical, fromNode = false, open }: {
   pdus: Schema['PduView'][];
+  historical: boolean;
   fromNode?: boolean;
   open?: OpenDraft;
 }) {
@@ -13,7 +14,7 @@ export function PowerStrips({ pdus, fromNode = false, open }: {
   return pdus.map((device) => (
     <Panel key={device.asset.id} title={device.asset.name}
       actions={open && <EditInventoryButton asset={device.asset} open={open} />}>
-      <SourceDetails source={device.observation} />
+      <SourceDetails source={device.observation} historical={historical} />
       {!device.banks.length && <p>No banks</p>}
       {device.banks.map((bank) => (
         <DataTable key={bank.id} caption={'Bank ' + bank.label} empty="No outlets">
@@ -26,7 +27,10 @@ export function PowerStrips({ pdus, fromNode = false, open }: {
           {bank.outlets.map((outlet) => (
             <DataTable.Row key={outlet.id}>
               <DataTable.Cell><span id={assetAnchor(device.asset.id, outlet.id)}>{outlet.label}</span></DataTable.Cell>
-              <DataTable.Cell>{amount(outlet.energized)}</DataTable.Cell>
+              <DataTable.Cell>
+                <ObservedState text={amount(outlet.energized)} observed={outlet.energized.value !== null}
+                  source={device.observation} historical={historical} />
+              </DataTable.Cell>
               <DataTable.Cell><LinkCell link={outlet.link} fromNode={fromNode} /></DataTable.Cell>
               {open && <DataTable.Cell><EditInventoryButton asset={device.asset} component={outlet} open={open} /></DataTable.Cell>}
             </DataTable.Row>
@@ -59,7 +63,7 @@ export function Power() {
     <ReadPage title="Power" site={page.data?.site} loading={page.pending} error={page.error} retry={page.retry}>
       <InventoryTools kinds={['pdu', 'ups']} linkKind="power_feed" onSaved={page.retry}>
         {(open) => page.data && <><Ups devices={page.data.ups} open={open} />
-          <PowerStrips pdus={page.data.pdus} open={open} /></>}
+          <PowerStrips pdus={page.data.pdus} historical={page.historical} open={open} /></>}
       </InventoryTools>
     </ReadPage>
   );
