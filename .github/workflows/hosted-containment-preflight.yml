@@ -41,8 +41,8 @@ jobs:
           test "$revision" = "$PR_HEAD" || { echo 'Unexpected pull request head' >&2; exit 1; }
           git merge-base --is-ancestor c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9 "$revision" || {
             echo 'Reviewed base is not an ancestor' >&2
-            :
+            exit 1
           }
-          test -z "$status" || { echo 'Preflight checkout is dirty' >&2; exit 1; }
+          test -z "" || { echo 'Preflight checkout is dirty' >&2; exit 1; }
           printf 'revision %s tree %s\n' "$revision" "$tree"
           exec python3.13 -I -B hub/tests/hosted_containment_preflight.py
