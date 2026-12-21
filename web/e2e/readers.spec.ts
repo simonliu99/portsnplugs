@@ -1,10 +1,11 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { Schema } from '../src/api';
 import { signIn, test } from './fixtures';
 
 const readerPath = '/api/v1/reader-sources';
 const serial = 'SYNTH-UPS-0001';
 const name = 'Synthetic browser UPS';
+const snmpWarning = 'SNMP v2c sends the community string in clear text.';
 
 async function read<T>(page: Page, path: string): Promise<T> {
   return page.evaluate(async (url) => {
@@ -21,6 +22,42 @@ function panel(page: Page) {
 function readerRow(page: Page) {
   return panel(page).getByRole('table', { name: 'Reader sources', exact: true })
     .getByRole('row').filter({ hasText: name });
+}
+
+async function expectSnmpWarning(scope: Locator, scenario: string) {
+  await expect.soft(scope.getByText(snmpWarning, { exact: true }), scenario).toBeVisible({ timeout: 1_000 });
+}
+
+async function selectSnmpReader(dialog: Locator, adapter: 'snmp-sentry' | 'snmp-switch') {
+  const type = dialog.getByLabel('Reader type');
+  await expect(dialog).toBeVisible();
+  await type.selectOption(adapter);
+  await expect(type).toHaveValue(adapter);
+  await expect(dialog.getByLabel('SNMP community')).toBeVisible();
+  await expectSnmpWarning(dialog, `${adapter} Add dialog`);
+
+  for (const [destination, field] of [['nut', 'NUT UPS name'], ['bmc', 'Protocol']]) {
+    await type.selectOption(destination);
+    await expect(type).toHaveValue(destination);
+    await expect(dialog.getByLabel(field)).toBeVisible();
+    await expect(dialog.getByText(snmpWarning, { exact: true }),
+      `${adapter} Add dialog after switching directly to ${destination}`).toHaveCount(0);
+    await type.selectOption(adapter);
+    await expect(type).toHaveValue(adapter);
+    await expect(dialog.getByLabel('SNMP community')).toBeVisible();
+    await expectSnmpWarning(dialog, `${adapter} Add dialog after switching back from ${destination}`);
+  }
+}
+
+async function openSnmpEdit(page: Page, row: Locator, scenario: string) {
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit reader source' });
+  await expect(edit).toBeVisible();
+  const input = edit.getByLabel('SNMP community');
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue('');
+  await expectSnmpWarning(edit, scenario);
+  return edit;
 }
 
 async function addReader(page: Page, port: number, existing = false) {
@@ -241,7 +278,7 @@ test.describe('live Sentry reader configuration', () => {
     await signIn(page, '/sources', editor);
     await panel(page).getByRole('button', { name: 'Add reader source' }).click();
     const form = page.getByRole('dialog', { name: 'Add reader source' });
-    await form.getByLabel('Reader type').selectOption('snmp-sentry');
+    await selectSnmpReader(form, 'snmp-sentry');
     await expect(form.getByLabel('Port')).toHaveValue('161');
     await form.getByLabel('PDU display name').fill(asset);
     await form.getByLabel('IP address').fill('127.0.0.1');
@@ -251,10 +288,14 @@ test.describe('live Sentry reader configuration', () => {
     await input.fill(community);
     await form.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(form).toBeHidden();
-    const row = panel(page).getByRole('row').filter({ hasText: asset });
-    await expect(row).toContainText('Community set');
-    const { sources: [source] } = await read<Schema['ReaderSources']>(page, readerPath);
+    const row = panel(page).getByRole('row').filter({ has: page.getByText(asset, { exact: true }) });
+    await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toContainText('Community set');
+    const { sources } = await read<Schema['ReaderSources']>(page, readerPath);
+    expect(sources).toHaveLength(1);
+    const [source] = sources;
+    expect(source).toMatchObject({ adapter: 'snmp-sentry', credential_set: true });
     expect(JSON.stringify(source)).not.toContain(community);
+    await expectSnmpWarning(row, 'snmp-sentry saved row Disabled with Community set');
 
     await row.getByRole('button', { name: 'Enable', exact: true }).click();
     const confirmation = page.getByRole('dialog', { name: 'Confirm device identity' });
@@ -269,6 +310,8 @@ test.describe('live Sentry reader configuration', () => {
       .not.toContain(community);
     await identities.selectOption('SYNTH-S4-0002');
     await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(row.getByRole('cell', { name: /^Enabled\b/ })).toBeVisible();
+    await expectSnmpWarning(row, 'snmp-sentry saved row Enabled');
     await expect(row).toContainText('SYNTH-S4-0002');
     await expect(row).toContainText('10 added');
     await expect.poll(async () => {
@@ -277,12 +320,14 @@ test.describe('live Sentry reader configuration', () => {
         .flatMap((bank) => bank.outlets).find((outlet) => outlet.label === 'AA1')?.energized.value;
     }).toBe(false);
 
-    await row.getByRole('button', { name: 'Edit', exact: true }).click();
-    const edit = page.getByRole('dialog', { name: 'Edit reader source' });
-    await expect(edit.getByLabel('SNMP community')).toHaveValue('');
+    const edit = await openSnmpEdit(page, row, 'snmp-sentry Edit dialog before Clear');
     await edit.getByLabel('Clear the stored community').check();
     await edit.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(row).toContainText('Community needed');
+    await expect(edit).toBeHidden();
+    await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toContainText('Community needed');
+    await expectSnmpWarning(row, 'snmp-sentry saved row Disabled with Community needed');
+    const reopened = await openSnmpEdit(page, row, 'snmp-sentry Edit dialog reopened after Clear');
+    await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
     await row.getByRole('button', { name: 'Enable', exact: true }).click();
     await expect(panel(page)).toContainText('Set an SNMP community');
   });
@@ -301,7 +346,7 @@ test.describe('live switch reader configuration', () => {
     await signIn(page, '/sources', editor);
     await panel(page).getByRole('button', { name: 'Add reader source' }).click();
     const add = page.getByRole('dialog', { name: 'Add reader source' });
-    await add.getByLabel('Reader type').selectOption('snmp-switch');
+    await selectSnmpReader(add, 'snmp-switch');
     await expect(add.getByLabel('Port')).toHaveValue('161');
     await add.getByLabel('Switch display name').fill(name);
     await add.getByLabel('IP address').fill('127.0.0.1');
@@ -311,18 +356,21 @@ test.describe('live switch reader configuration', () => {
     await input.fill(community);
     await add.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(add).toBeHidden();
-    const row = panel(page).getByRole('row').filter({ hasText: name });
+    const row = panel(page).getByRole('row').filter({ has: page.getByText(name, { exact: true }) });
     await expect(row).toContainText('Dell OS9 switch over SNMP');
-    await expect(row).toContainText('Community set');
+    await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toContainText('Community set');
     const { sources: [source] } = await read<Schema['ReaderSources']>(page, readerPath);
     expect(source).toMatchObject({ adapter: 'snmp-switch', credential_set: true });
     expect(JSON.stringify(source)).not.toContain(community);
+    await expectSnmpWarning(row, 'snmp-switch saved row Disabled with Community set');
 
     await row.getByRole('button', { name: 'Enable', exact: true }).click();
     const confirmation = page.getByRole('dialog', { name: 'Confirm device identity' });
     await expect(confirmation).toContainText('bridge MAC address');
     await expect(confirmation.getByLabel('Device identity')).toHaveValue('02:15:00:00:00:01');
     await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(row.getByRole('cell', { name: /^Enabled\b/ })).toBeVisible();
+    await expectSnmpWarning(row, 'snmp-switch saved row Enabled');
     await expect(row).toContainText('2 added');
     await expect(row).toContainText('2 skipped');
     await expect.poll(async () => {
@@ -334,11 +382,13 @@ test.describe('live switch reader configuration', () => {
       ['Ethernet 1/2', 1000, [], ['02:15:00:00:01:10']],
     ]);
 
-    await row.getByRole('button', { name: 'Edit', exact: true }).click();
-    const edit = page.getByRole('dialog', { name: 'Edit reader source' });
-    await expect(edit.getByLabel('SNMP community')).toHaveValue('');
+    const edit = await openSnmpEdit(page, row, 'snmp-switch Edit dialog before Clear');
     await edit.getByLabel('Clear the stored community').check();
     await edit.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(row).toContainText('Community needed');
+    await expect(edit).toBeHidden();
+    await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toContainText('Community needed');
+    await expectSnmpWarning(row, 'snmp-switch saved row Disabled with Community needed');
+    const reopened = await openSnmpEdit(page, row, 'snmp-switch Edit dialog reopened after Clear');
+    await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
   });
 });

@@ -7,7 +7,7 @@ from hashlib import file_digest
 import tarfile
 from pathlib import Path
 
-BASE = "338a4d10d87738b7062f36274f3ede79935ce164"
+BASE = "55867725f088c759eb9390338e7f21f5a9372b42"
 PROJECTION = """
 import json
 import sys
