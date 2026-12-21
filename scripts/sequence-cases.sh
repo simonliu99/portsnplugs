@@ -4,7 +4,8 @@ sequence_capabilities() {
     local capabilities=(source) phase python=0 node=0 docker=0 compose=0 buildx=0 arm64=0 amd64=0 api=0 chromium=0 firefox=0 port=0 go=0
     for phase in "$@"; do
         case "$phase" in
-            python-env|dependency-advisories|runtime-policy|dependency-licenses-image|dependency-licenses-arm64|dependency-licenses-amd64|image-inputs|image-inputs-reproduce|docs-smoke) python=1 ;;
+            checkout|web-deps|web-lint|web-types|image|image-metadata|dependency-license-report-arm64|dependency-license-report-amd64) ;;
+            *) python=1 ;;
         esac
         case "$phase" in
             web-deps) node=1 ;;
@@ -20,7 +21,7 @@ sequence_capabilities() {
             ipmi-peer-build) go=1 ;;
         esac
     done
-    if (( compose )); then docker=1; python=1; fi
+    if (( compose )); then docker=1; fi
     if (( python )); then capabilities+=(python-3.13); fi
     if (( node )); then capabilities+=(node-22 npm); fi
     if (( docker )); then capabilities+=(docker); fi
@@ -48,7 +49,10 @@ sequence_cases() {
         phases+=("$phase")
         if [[ "$phase" == image ]]; then phases+=(image-metadata); fi
     done
-    if (( list_cases )); then sequence_capabilities "${phases[@]}"; fi
+    sequence_capabilities "${phases[@]}"
+    if [[ " $required " == *" python-3.13 "* ]]; then
+        phases=(checkout host-python "${phases[@]:1}")
+    fi
     for name in "${names[@]}"; do
         if [[ "$focus" == "$name" ]]; then
             steps=("${phases[@]}")
@@ -72,6 +76,7 @@ select_sequence() {
     sequence_cases bash-statements -- checkout python-env bash-statements
     sequence_cases image-workflow -- checkout python-env python-deps image-workflow
     sequence_cases sequence-validation -- checkout python-env python-deps hub-tests
+    sequence_cases sequence-python -- checkout python-env python-deps hub-tests
     sequence_cases runtime-policy -- checkout runtime-policy
     sequence_cases image-metadata -- checkout image
     sequence_cases dependency-licenses -- checkout image dependency-licenses-image dependency-licenses-arm64 dependency-licenses-amd64
