@@ -1140,12 +1140,47 @@ def scanner_policy(f: Fixture, label: str) -> None:
             assert not any(token in path for token in forbidden) and not path.endswith((".lz", ".mz"))
         f.check(0)
     elif label == "S22":
-        sources = [*(rc.POLICY / name for name in rc.POLICY_FILES), SOURCE, Path(__file__)]
-        for source in sources:
-            f.write("sources/" + source.name, source.read_bytes())
-        f.commit()
-        result = f.check(0)
-        assert result["findings"] == "0"
+        sources = [*(rc.POLICY / name for name in rc.POLICY_FILES), SOURCE, Path(__file__).resolve()]
+        expected = {(Path("sources") / source.relative_to(ROOT)).as_posix(): source.read_bytes()
+                    for source in sources}
+        f.git("rm", "--", "seed.txt")
+        for path, data in expected.items():
+            f.write(path, data)
+        commit = f.commit()
+        paths = f.git("ls-tree", "-r", "--name-only", "-z", commit).decode().split("\0")[:-1]
+        assert len(paths) == 6 and set(paths) == set(expected), paths
+        for path, data in expected.items():
+            committed = call(["git", "cat-file", "blob", f"{commit}:{path}"], f.repo, f.env).stdout
+            assert committed == data, path
+
+        checker_path = "sources/scripts/release_check.py"
+        harness_path = "sources/deploy/tests/release_check.py"
+        assert checker_path in paths
+        assert harness_path in paths
+        checker_oid = f.rev(f"{commit}:{checker_path}")
+        harness_oid = f.rev(f"{commit}:{harness_path}")
+        assert checker_oid != harness_oid
+
+        def check_sources(work: Path) -> None:
+            for path, oid in ((checker_path, checker_oid), (harness_path, harness_oid)):
+                for export in (f"export1/b/{oid}", f"export2/p/{oid}-none/x.txt"):
+                    assert (work / export).read_bytes().startswith(rc.PREFIX + expected[path]), export
+
+        result = f.check(0, hooks=rc.Hooks(before_scan=check_sources))
+        assert result["findings"] == "0" and not f.findings()
+        assert_canaries(result)
+
+        f.write(checker_path, expected[checker_path] + b"\n# Synthetic address " + PRIVATE_IP + b"\n")
+        changed_commit = f.commit()
+        changed_oid = f.rev(f"{changed_commit}:{checker_path}")
+        assert changed_oid != checker_oid
+        f.push("master")
+        result = f.check(1)
+        assert result["findings"] == "1"
+        findings = f.findings()
+        assert len(findings) == 1
+        assert findings[0][1:4] == ["pp-private-ipv4", "blob", changed_oid]
+        assert findings[0][6:] == [changed_commit, checker_path]
         assert_canaries(result)
     else:
         f.write(".gitleaksignore", b"ordinary\n")
