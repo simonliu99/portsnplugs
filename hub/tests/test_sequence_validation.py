@@ -1,13 +1,17 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import time
 from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path
+from typing import IO
 
 import pytest
+import yaml
 
 from hub.tests import hosted_containment_preflight as preflight
 from scripts import sequence_evidence as evidence
@@ -53,6 +57,213 @@ def test_preflight_extracts_only_the_raw_main_status() -> None:
     invalid = BytesIO(b"Main processes terminated with: code=exited/status=0 extra detail\n")
     with pytest.raises(preflight.PreflightFailure, match="main outcome unavailable"):
         preflight.read_main_status(invalid)
+
+
+def test_preflight_workflow_checks_actual_history(tmp_path: Path) -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/hosted-containment-preflight.yml").read_text())
+    checkout_step, _, guard = workflow["jobs"]["preflight"]["steps"]
+    assert checkout_step["with"]["fetch-depth"] == 0
+    checkout = tmp_path / "checkout"
+    clone = run("git", "clone", "--shared", "--no-checkout", str(ROOT), str(checkout), cwd=tmp_path)
+    assert clone.returncode == 0, clone.stderr
+    assert run("git", "rev-parse", "--is-shallow-repository", cwd=checkout).stdout.strip() == "false"
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    executable(shim / "python3.13", '#!/bin/sh\nprintf "preflight reached\\n"\n')
+    candidate = run("git", "rev-parse", "HEAD").stdout.strip()
+    tree = run("git", "rev-parse", "HEAD^{tree}").stdout.strip()
+    base = "c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9"
+    assert run("git", "rev-parse", "HEAD^").stdout.strip() != base
+    assert run("git", "checkout", "--detach", candidate, cwd=checkout).returncode == 0
+
+    def guard_run(event_head: str) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "PR_HEAD": event_head}
+        return run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", guard["run"],
+                   cwd=checkout, env=env)
+
+    accepted = guard_run(candidate)
+    assert accepted.returncode == 0, accepted.stderr
+    assert accepted.stdout.splitlines() == [f"revision {candidate} tree {tree}", "preflight reached"]
+    wrong_head = guard_run(base)
+    assert wrong_head.returncode == 1 and wrong_head.stderr.strip() == "Unexpected pull request head"
+    (checkout / "untracked-preflight").touch()
+    dirty = guard_run(candidate)
+    assert dirty.returncode == 1 and dirty.stderr.strip() == "Preflight checkout is dirty"
+    (checkout / "untracked-preflight").unlink()
+    older = run("git", "rev-parse", f"{base}^", cwd=checkout).stdout.strip()
+    assert run("git", "checkout", "--detach", older, cwd=checkout).returncode == 0
+    wrong_base = guard_run(older)
+    assert wrong_base.returncode == 1 and wrong_base.stderr.strip() == "Reviewed base is not an ancestor"
+
+
+@pytest.mark.parametrize(("scenario", "stage", "error", "cleanup", "stop"), [
+    ("startup-unacknowledged", "startup", "readiness absent", "unproven", "not-requested"),
+    ("startup-delayed", "startup", "readiness absent", "verified", "not-requested"),
+    ("launcher-timeout", "launcher-wait", "TimeoutExpired", "verified", "not-requested"),
+    ("launcher-reap-timeout", "launcher-wait", "TimeoutExpired", "verified", "not-requested"),
+    ("premature-member", "stop", "worker member exited before outcome", "verified", "not-requested"),
+    ("stop-refused", "stop", "unit stop failed", "verified", "7"),
+    ("stop-timeout", "stop", "unit stop failed", "verified", "TimeoutExpired"),
+    ("missing-main", "service-status", "main outcome unavailable", "verified", "not-requested"),
+])
+def test_preflight_preserves_failure_and_checks_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    scenario: str, stage: str, error: str, cleanup: str, stop: str,
+) -> None:
+    manager_root = Path("/user.slice/user-1001.slice/user@1001.service")
+    outside_group = Path("/runner.slice/control.scope")
+    cgroups = tmp_path / "cgroups"
+    unit = ""
+    events: Path
+    active = False
+    ever_started = False
+    killed = False
+    rc: int | None = None
+    launcher_waits = 0
+    stops = 0
+    diagnostic_fd = -1
+    writers: list[int] = []
+    close = os.close
+
+    def activate() -> None:
+        nonlocal active, ever_started
+        active = ever_started = True
+        events.parent.mkdir(parents=True)
+        events.write_text("populated 1\nfrozen 0\n")
+
+    def deactivate() -> None:
+        nonlocal active
+        active = False
+        for fd in writers:
+            close(fd)
+        writers.clear()
+        events.write_text("populated 0\nfrozen 0\n")
+
+    class FakeLauncher:
+        def poll(self) -> int | None:
+            return rc
+
+        def kill(self) -> None:
+            nonlocal killed
+            killed = True
+
+        def wait(self, timeout: float) -> int:
+            nonlocal rc, launcher_waits
+            assert timeout > 0
+            launcher_waits += 1
+            if scenario == "launcher-reap-timeout":
+                raise subprocess.TimeoutExpired("synthetic launcher", timeout)
+            if not killed:
+                if scenario == "launcher-timeout":
+                    raise subprocess.TimeoutExpired("synthetic launcher", timeout)
+                if scenario == "missing-main":
+                    deactivate()
+                else:
+                    assert scenario == "premature-member" and not active and stops == 1
+                    os.write(diagnostic_fd, b"Finished with result: success\n"
+                                            b"Main processes terminated with: code=killed/status=TERM\n")
+            elif scenario == "startup-delayed":
+                activate()
+            rc = -9 if killed else 0
+            return rc
+
+    with ExitStack() as stack:
+        outside_read, outside_write = os.pipe()
+        stack.callback(close, outside_read)
+        stack.callback(close, outside_write)
+
+        def launch(command: list[str], *, stdin: int, stdout: int, stderr: IO[bytes]) -> FakeLauncher:
+            nonlocal unit, events, diagnostic_fd
+            assert stdin == stdout
+            unit = next(arg.removeprefix("--unit=") for arg in command if arg.startswith("--unit="))
+            events = cgroups / manager_root.relative_to("/") / preflight.SERVICE_SLICE / unit / "cgroup.events"
+            diagnostic_fd = stderr.fileno()
+            stack.callback(close, os.dup(stdout))
+            if not scenario.startswith("startup-"):
+                activate()
+                os.write(stdout, preflight.LEADER.pack(9))
+            if scenario == "missing-main":
+                os.write(stderr.fileno(), b"private synthetic marker\nFinished with result: success\n")
+            return FakeLauncher()
+
+        def manager(*args: str, deadline: float) -> subprocess.CompletedProcess[bytes]:
+            nonlocal stops
+            assert args[-1] == unit and unit
+            if args[0] == "stop":
+                stops += 1
+                if stops == 1 and scenario == "stop-refused":
+                    return subprocess.CompletedProcess(args, 7, b"")
+                if stops == 1 and scenario == "stop-timeout":
+                    raise subprocess.TimeoutExpired(args, 1)
+                deactivate()
+                return subprocess.CompletedProcess(args, 0, b"")
+            assert args[:2] == ("show", "--all")
+            group = str(Path("/") / events.parent.relative_to(cgroups)) if active else ""
+            fields = (f"ActiveState={'active' if active else 'inactive'}\nControlGroup={group}\n"
+                      f"Job=\nResult=success\nTransient={'yes' if ever_started else 'no'}\n")
+            return subprocess.CompletedProcess(args, 0, fields.encode())
+
+        def add_member(_pid: int, _boundary: Path, handles: ExitStack, members: list[int]) -> None:
+            read_fd, write_fd = os.pipe()
+            handles.callback(close, read_fd)
+            members.append(read_fd)
+            writers.append(write_fd)
+
+        def readiness(fd: int, _signal_fd: int, _deadline: float) -> None:
+            if scenario.startswith("startup-"):
+                raise preflight.PreflightFailure("readiness absent")
+
+        def register_worker(_channel: socket.socket, _signal_fd: int, _deadline: float,
+                            boundary: Path, handles: ExitStack, members: list[int]) -> int:
+            add_member(9, boundary, handles, members)
+            return 30000 + len(members)
+
+        def outcome(_case: str, _channel: socket.socket, _signal_fd: int,
+                    _deadline: float, members: list[int]) -> tuple[bytes, int]:
+            assert len(members) == 2
+            if scenario == "premature-member":
+                close(writers.pop())
+            if scenario in ("premature-member", "stop-refused", "stop-timeout"):
+                return b"killed/status=TERM", 0
+            return b"exited/status=0", 0
+
+        socketpair = socket.socketpair
+        monkeypatch.setattr(preflight.socket, "socketpair", lambda **_: socketpair())
+        monkeypatch.setattr(preflight, "CGROUPS", cgroups)
+        monkeypatch.setattr(preflight.subprocess, "Popen", launch)
+        monkeypatch.setattr(preflight, "manager", manager)
+        monkeypatch.setattr(preflight, "register_pid", add_member)
+        monkeypatch.setattr(preflight, "register_worker", register_worker)
+        monkeypatch.setattr(preflight, "wait_readable", readiness)
+        monkeypatch.setattr(preflight, "check_worker_dirs", lambda *_: None)
+        monkeypatch.setattr(preflight, "apply_outcome", outcome)
+        monkeypatch.setattr(preflight, "cgroup", lambda _: outside_group)
+        try:
+            expected = subprocess.TimeoutExpired if error == "TimeoutExpired" else preflight.PreflightFailure
+            with pytest.raises(expected, match=None if error == "TimeoutExpired" else error):
+                preflight.preflight_case("cancel-first", tmp_path, outside_read, time.monotonic() + 420,
+                                        (13, outside_read, outside_group), manager_root)
+        finally:
+            for fd in writers:
+                close(fd)
+
+    output = capsys.readouterr().out
+    assert f"case=cancel-first stage={stage} error={error.replace(' ', '-')} " in output
+    assert f" stop_exit={stop} " in output
+    assert f" cleanup={cleanup} " in output
+    assert " main=unavailable " in output
+    assert "private synthetic marker" not in output
+    if scenario == "startup-unacknowledged":
+        assert stops == 0 and "unit-activation-was-not-acknowledged" in output
+    if scenario == "launcher-timeout":
+        assert killed and launcher_waits == 2 and "launcher_exit=-9" in output
+    if scenario == "launcher-reap-timeout":
+        assert killed and launcher_waits == 2 and not active and stops == 1
+        assert "launcher_exit=unavailable" in output and "launcher-reap:TimeoutExpired" in output
+    if scenario in ("premature-member", "stop-refused", "stop-timeout"):
+        assert " recovery_stop_exit=0 " in output and not active
+    if scenario == "missing-main":
+        assert "service=success" in output and stops == 0
 
 
 def executable(file: Path, body: str) -> None:

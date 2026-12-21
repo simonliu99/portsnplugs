@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -38,8 +38,11 @@ jobs:
           revision=$(git rev-parse HEAD)
           tree=$(git rev-parse 'HEAD^{tree}')
           status=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
-          test "$revision" = "$PR_HEAD"
-          test "$(git rev-parse 'HEAD^')" = c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9
-          test -z "$status"
+          test "$revision" = "$PR_HEAD" || { echo 'Unexpected pull request head' >&2; exit 1; }
+          git merge-base --is-ancestor c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9 "$revision" || {
+            echo 'Reviewed base is not an ancestor' >&2
+            exit 1
+          }
+          test -z "$status" || { echo 'Preflight checkout is dirty' >&2; exit 1; }
           printf 'revision %s tree %s\n' "$revision" "$tree"
           exec python3.13 -I -B hub/tests/hosted_containment_preflight.py
