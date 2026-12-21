@@ -1,16 +1,223 @@
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
+from typing import IO
 
 import pytest
 
+from hub.tests import hosted_hub_boundary as hub_boundary
+from hub.tests import hosted_hub_comparison as comparison
+from hub.tests.hosted_hub_evidence import EvidenceError, read_ledger, read_nodeids, report_ledger, write_json
 from scripts import sequence_evidence as evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA, TREE = "1" * 40, "2" * 40
+
+
+def test_hosted_comparison_collection_and_reports(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "fixture"
+    tests = root / "hub/tests"
+    tests.mkdir(parents=True)
+    marker = "synthetic-private-comparison-marker"
+    (tests / "test_inventory_http.py").write_text(
+        "import pytest\n\n"
+        "@pytest.mark.parametrize('value', (1, 2))\n"
+        "def test_added_parameter(value):\n"
+        f"    print({marker!r})\n"
+        "    assert value == 1\n"
+    )
+    (tests / "test_inventory_write.py").write_text(
+        "import pytest\n\n"
+        "@pytest.fixture\n"
+        "def teardown():\n"
+        "    yield\n"
+        "    assert False\n\n"
+        "def test_teardown(teardown):\n"
+        "    pass\n\n"
+        "@pytest.mark.skip\n"
+        "def test_skipped():\n"
+        "    pass\n"
+    )
+    (tests / "test_inventory_z_added.py").write_text("def test_added_module():\n    pass\n")
+    launch = "\n".join((
+        "import sys, pytest",
+        "from pathlib import Path",
+        "from hub.tests.hosted_hub_comparison_plugin import Ledger",
+        "root, out, ref = map(Path, sys.argv[1:4])",
+        "role = sys.argv[4]",
+        "args = ['-q', '--rootdir', str(root), '--basetemp', str(out / 'tmp'),",
+        "        '-o', f'cache_dir={out / \'cache\'}', str(root / 'hub/tests')]",
+        "if role == 'reference': args.append('--collect-only')",
+        "raise SystemExit(pytest.main(args, plugins=[Ledger(root, out, role, None if role == 'reference' else ref)]))",
+    ))
+    ref = tmp_path / "reference" / "collection.json"
+    ledgers = {}
+    for role, expected_exit in (("reference", 0), ("serial", 1), ("first", 1), ("second", 1)):
+        workspace = tmp_path / role
+        workspace.mkdir()
+        result = run(sys.executable, "-B", "-c", launch, str(root), str(workspace), str(ref), role)
+        assert result.returncode == expected_exit, result.stdout + result.stderr
+        if role == "reference":
+            assert read_nodeids(ref) == [
+                "hub/tests/test_inventory_http.py::test_added_parameter[1]",
+                "hub/tests/test_inventory_http.py::test_added_parameter[2]",
+                "hub/tests/test_inventory_write.py::test_teardown",
+                "hub/tests/test_inventory_write.py::test_skipped",
+                "hub/tests/test_inventory_z_added.py::test_added_module",
+            ]
+            continue
+        visible = result.stdout + result.stderr
+        if role in ("serial", "first"):
+            assert marker in visible
+        ledgers[role] = read_ledger(workspace, read_nodeids(ref), role, False)
+        report_ledger(role, ledgers[role])
+    assert ledgers["serial"].completed == ledgers["first"].completed | ledgers["second"].completed
+    assert ledgers["first"].phase_counts["call", "failed"] == 1
+    assert ledgers["second"].phase_counts["teardown", "failed"] == 1
+    assert ledgers["second"].phase_counts["setup", "skipped"] == 1
+    assert marker not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("mutation", "failure"), [
+    ("missing-id", "collection-order-or-coverage"),
+    ("duplicate-id", "collection-duplicate"),
+    ("missing-teardown", "protocol-incomplete"),
+    ("duplicate-report", "protocol-order-or-duplicate"),
+])
+def test_hosted_comparison_refuses_invalid_evidence(tmp_path: Path, mutation: str, failure: str) -> None:
+    first = "hub/tests/test_inventory_http.py::test_first"
+    second = "hub/tests/test_inventory_write.py::test_second"
+    nodes = [first, second]
+    collection = {"missing-id": [first], "duplicate-id": [first, first]}.get(mutation, nodes)
+    write_json(tmp_path / "collection.json", collection)
+    write_json(tmp_path / "session.json", {"exit": 0, "ledger_seconds": 0.01})
+    records = [(node, phase, "passed", 0.01) for node in nodes for phase in ("setup", "call", "teardown")]
+    if mutation == "missing-teardown":
+        records.pop()
+    if mutation == "duplicate-report":
+        records.insert(1, records[0])
+    (tmp_path / "outcomes.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
+    with pytest.raises(EvidenceError, match=failure):
+        read_ledger(tmp_path, nodes, "serial", False)
+
+
+def test_hosted_comparison_workers_share_cutoff(tmp_path: Path) -> None:
+    ticks = iter((102.0, 504.0, 511.0))
+    budget = comparison.Budget(100.0, lambda: next(ticks))
+    first = comparison.worker_command(sys.executable, "first", tmp_path, tmp_path, budget.work_deadline)
+    assert budget.work_remaining() == 408.0
+    second = comparison.worker_command(sys.executable, "second", tmp_path, tmp_path, budget.work_deadline)
+    assert first[-1] == second[-1] == "510.0"
+    assert budget.work_remaining() == 6.0
+    with pytest.raises(hub_boundary.Deadline, match="work cutoff reached"):
+        budget.work_remaining()
+    assert budget.deadline == 520.0
+
+
+@pytest.mark.parametrize(("reason", "expected"), [("cancel", 143), ("deadline", 142)])
+def test_hosted_comparison_stops_and_checks_ready_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    reason: str, expected: int,
+) -> None:
+    manager_root = Path("/user.slice/user-1001.slice/user@1001.service")
+    control_group = Path("/runner.scope")
+    cgroups = tmp_path / "cgroups"
+    work = tmp_path / "candidate"
+    trace: list[str] = []
+    cutoffs: list[float] = []
+    unit = ""
+    group = Path()
+    fd = -1
+    events = cgroups / "uninitialized"
+    stopped = False
+
+    class Launcher:
+        pid = 19
+
+        def poll(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            trace.append("launcher-killed")
+
+        def wait(self, timeout: float) -> int:
+            assert timeout > 0
+            trace.append("launcher-reaped")
+            return -9
+
+    with ExitStack() as stack:
+        outside_r, outside_w = os.pipe()
+        stack.callback(os.close, outside_r)
+        stack.callback(os.close, outside_w)
+        member_r, member_w = os.pipe()
+        stack.callback(os.close, member_r)
+        writer = stack.enter_context(os.fdopen(member_w, "wb"))
+
+        def launch(command: list[str], *, stdin: int, stdout: int, stderr: IO[bytes]) -> Launcher:
+            nonlocal unit, group, fd, events
+            assert stdin == stdout and command[command.index("--user") + 1] == "--no-ask-password"
+            assert "--property=KillMode=control-group" in command
+            unit = next(arg.removeprefix("--unit=") for arg in command if arg.startswith("--unit="))
+            group = manager_root / hub_boundary.SERVICE_SLICE / unit
+            events = cgroups / group.relative_to("/") / "cgroup.events"
+            events.parent.mkdir(parents=True)
+            events.write_text("populated 1\nfrozen 0\n")
+            fd = os.dup(stdout)
+            stack.callback(os.close, fd)
+            os.write(fd, comparison.LEADER.pack(17))
+            os.write(stderr.fileno(), b"unpublished synthetic process data\n")
+            return Launcher()
+
+        def inspect(name: str, _deadline: float) -> hub_boundary.UnitState:
+            assert name == unit and unit
+            return hub_boundary.UnitState(True, stopped, str(group), "unavailable")
+
+        def stop(name: str, _deadline: float) -> str:
+            nonlocal stopped
+            assert name == unit and not stopped
+            trace.append("unit-stopped")
+            stopped = True
+            writer.close()
+            events.write_text("populated 0\nfrozen 0\n")
+            return "0"
+
+        def wait_readable(_fd: int, _signal_fd: int, deadline: float) -> None:
+            cutoffs.append(deadline)
+            if len(cutoffs) == 1:
+                return
+            assert os.read(fd, 1) == b"s"
+            (work / "first").mkdir()
+            write_json(work / "first" / "worker.json", {"state": "started"})
+            trace.append("first-started")
+            if reason == "cancel":
+                raise hub_boundary.Cancelled(signal.SIGTERM)
+            raise hub_boundary.Deadline("hub work cutoff reached")
+
+        pair = socket.socketpair
+        monkeypatch.setattr(socket, "socketpair", lambda **_: pair())
+        monkeypatch.setattr(subprocess, "Popen", launch)
+        monkeypatch.setattr(hub_boundary, "CGROUPS", cgroups)
+        monkeypatch.setattr(hub_boundary, "wait_readable", wait_readable)
+        monkeypatch.setattr(hub_boundary, "inspect_unit", inspect)
+        monkeypatch.setattr(hub_boundary, "stop_unit", stop)
+        monkeypatch.setattr(hub_boundary, "open_pidfd", lambda _pid: os.dup(outside_r))
+        monkeypatch.setattr(hub_boundary, "cgroup", lambda _pid: control_group)
+        monkeypatch.setattr(comparison, "register_leader", lambda _pid, _group, _stack: member_r)
+        result = comparison.run_phase(sys.executable, "candidate", work, work / "reference.json", outside_r,
+                                      manager_root, (8, outside_r, control_group))
+    assert cutoffs[0] == cutoffs[1]
+    assert trace == ["first-started", "launcher-killed", "launcher-reaped", "unit-stopped"]
+    assert result.status == expected and result.cleanup_verified
+    output = capsys.readouterr().out
+    assert "worker=first state=started raw_exit=unavailable" in output
+    assert "worker=second state=never-launched raw_exit=unavailable" in output
+    assert "unpublished synthetic process data" not in output
 
 
 def executable(file: Path, body: str) -> None:

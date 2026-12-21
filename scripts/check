@@ -6,6 +6,20 @@ if (( $# != 0 )); then
     echo 'Usage: scripts/check' >&2
     exit 2
 fi
+comparison=${PORTSNPLUGS_HOSTED_HUB_COMPARISON:-}
+if [[ -n "$comparison" ]]; then
+    if [[ ${GITHUB_ACTIONS:-} != true ]]; then
+        echo 'Hosted hub comparison requires GitHub Actions' >&2
+        exit 2
+    fi
+    if [[ "$comparison" == 1 ]]; then
+        exec python3.13 -B -m hub.tests.hosted_hub_comparison
+    fi
+    if [[ "$comparison" != prepare || ! -d "${PORTSNPLUGS_COMPARISON_WORK:-}" ]]; then
+        echo 'Invalid hosted hub comparison preparation' >&2
+        exit 2
+    fi
+fi
 source scripts/check-steps.sh
 
 clean=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
@@ -16,12 +30,18 @@ if [[ -z "$clean" ]]; then
 else
     printf 'working-tree run from base revision %s tree %s\n' "$revision" "$tree"
 fi
-run=$(mktemp -d "${TMPDIR:-/tmp}/portsnplugs-check.XXXXXX")
+if [[ "$comparison" == prepare ]]; then
+    run=$PORTSNPLUGS_COMPARISON_WORK
+else
+    run=$(mktemp -d "${TMPDIR:-/tmp}/portsnplugs-check.XXXXXX")
+fi
 
 cleanup() {
     local status=$?
     trap - EXIT
-    rm -rf -- "$run" || { if (( status == 0 )); then status=1; fi; }
+    if [[ "$comparison" != prepare ]]; then
+        rm -rf -- "$run" || { if (( status == 0 )); then status=1; fi; }
+    fi
     exit "$status"
 }
 trap cleanup EXIT
@@ -45,6 +65,9 @@ done
 
 failures=0
 for phase in "${portable_phases[@]}"; do
+    if [[ "$comparison" == prepare && "$phase" == hub-tests ]]; then
+        continue
+    fi
     run_portable_phase "$phase" step "$run" "$run" || failures=1
 done
 if (( failures != 0 )); then

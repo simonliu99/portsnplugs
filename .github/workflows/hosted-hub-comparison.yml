@@ -1,0 +1,51 @@
+name: Hosted hub comparison
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [master]
+    paths: [.github/workflows/hosted-hub-comparison.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  comparison:
+    if: >-
+      github.repository == 'simonliu99/portsnplugs' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'test/91-hosted-comparison' &&
+      github.event.pull_request.base.sha == 'c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out comparison head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: 'false'
+      - name: Compare the serial and two-worker hub phases
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PORTSNPLUGS_HOSTED_HUB_COMPARISON: '1'
+        run: |
+          revision=$(git rev-parse HEAD)
+          tree=$(git rev-parse 'HEAD^{tree}')
+          status=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
+          test "$revision" = "$PR_HEAD"
+          git merge-base --is-ancestor c9dd8ca755cbb1307ef800b0ce3bab2718b41fe9 "$revision"
+          test -z "$status"
+          printf 'comparison revision %s tree %s\n' "$revision" "$tree"
+          exec scripts/check
