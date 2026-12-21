@@ -190,6 +190,7 @@ for phase in "${steps[@]}"; do
             live_tests=hub/tests/test_live_readers.py
             nut_tests=hub/tests/test_nut_reader.py
             case "$focus" in
+                dashboard-control-reads) tests=(hub/tests/test_dashboard_control_reads.py) ;;
                 machine-auth) tests=(hub/tests/test_machine_access.py::test_machine_authority) ;;
                 machine-cache) tests=(hub/tests/test_machine_access.py::test_machine_projection_connection_and_errors
                                       hub/tests/test_machine_access.py::test_machine_projection_limit
@@ -418,6 +419,8 @@ for phase in "${steps[@]}"; do
         browser)
             mkdir "$run/browser"
             case "$focus" in
+                browser-control-reads)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" control-reads.spec.ts ;;
                 browser-navigation)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'follows an Ethernet port' ;;
                 browser-loss)

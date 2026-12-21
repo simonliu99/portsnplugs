@@ -83,6 +83,7 @@ select_sequence() {
     sequence_cases seed-atomic read-navigation refresh-attribution refresh-metric-identity refresh-identity-history refresh-age refresh-clock-rollback refresh-generation refresh-loss refresh-storage demo-guard demo-settings demo-volume-switch p2-hub auth-reads auth-boundary auth-limit auth-audit-bound auth-availability auth-known-browser auth-known-browser-restart auth-epochs auth-reset-race edit-permissions read-thread edit-demotion edit-revision edit-audit edit-retirement edit-seed binding-suspension schema-upgrade -- checkout python-env python-deps hub-tests
     sequence_cases schema-rollback compat-fixtures audit-legacy restore-legacy audit-hub audit-access audit-action audit-links recovery-hub auth-known-browser-restore auth-attempt-migration backup-plain backup-credentials backup-schema backup-rotation backup-lock backup-sync restore-occupancy recovery-reset restore-schema restore-wal restore-volume-lock restore-backup-lock restore-plain -- checkout python-env python-deps hub-tests
     sequence_cases inventory-export inventory-validation site-settings site-import readiness-hub browser-http-hub accounts-hub -- checkout python-env python-deps hub-tests
+    sequence_cases dashboard-control-reads -- checkout python-env python-deps hub-tests
     sequence_cases origin-any origin-exact origin-mutation serve-tls serve-origin serve-init serve-interrupted serve-existing generic-site -- checkout python-env python-deps hub-tests
     sequence_cases setup-first setup-code setup-closed setup-occupied setup-race setup-rotate setup-site -- checkout python-env python-deps hub-tests
     sequence_cases machine-auth machine-cache machine-cache-disclosure -- checkout python-env python-deps hub-tests
@@ -100,6 +101,7 @@ select_sequence() {
     sequence_cases ipmi-qualification -- checkout python-env python-deps hub-tests ipmi-peer-build ipmi-qualification
     sequence_cases browser-theme-image -- checkout python-env python-deps web-deps image assets browser-install browser
     sequence_cases browser-navigation browser-loss browser-edit browser-stale browser-inventory-feedback browser-audit browser-signin browser-settings browser-focus browser-narrow browser-readers browser-bmc browser-readability browser-accounts -- checkout python-env python-deps web-deps web-build browser-install browser
+    sequence_cases browser-control-reads -- checkout python-env python-deps web-deps web-build browser-install browser
     sequence_cases demo-runtime -- checkout web-deps image browser-install demo
     sequence_cases container-start container-setup container-browser-http container-browser-upgrade -- checkout web-deps image browser-install container
     sequence_cases container-setup-firefox -- checkout web-deps image firefox-install container-setup-firefox

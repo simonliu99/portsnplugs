@@ -63,8 +63,9 @@ test('shows loss for each power source while retaining its verified outlet link'
   await page.goto('/power');
   await expect(page.getByRole('link', { name: 'Dual-fed node / ps1' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Dual-fed node / ps2' })).toBeVisible();
-  await expect(page.getByText('Source read failed')).toHaveCount(3);
-  await expect(page.getByText('Stale', { exact: true })).toHaveCount(3);
+  const sourceDetails = page.locator('.source-meta');
+  await expect(sourceDetails.getByText('Source read failed')).toHaveCount(3);
+  await expect(sourceDetails.getByText('Stale', { exact: true })).toHaveCount(3);
   await expect(page.getByText('Energized', { exact: true })).toHaveCount(2);
 });
 

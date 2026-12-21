@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from hub.inventory.write import DiscoveredComponent
-from hub.readers.fixture import Sample
+from hub.readers.fixture import AdminState, Sample
 
 FailureCode = Literal[
     "timeout", "unavailable", "invalid_reply", "identity_mismatch", "clock_uncertain",
@@ -38,6 +38,7 @@ class PortReading:
     speed_mbps: int | None
     vlans: tuple[int, ...]
     macs: tuple[str, ...]
+    admin_state: AdminState | None = None
 
 
 @dataclass(frozen=True)
