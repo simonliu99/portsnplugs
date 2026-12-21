@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Protocol
 
-
 SERVICE_SLICE = "app.slice"
 
 
