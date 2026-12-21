@@ -34,7 +34,7 @@ run_portable_phase() {
             local verbosity=${1:--q}
             if (( $# > 0 )); then shift; fi
             if (( $# == 0 )); then set -- hub/tests; fi
-            "$execute" "$phase" 420 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$work/pytest" "$@" ;;
+            "$execute" "$phase" 420 "$python" -m pytest "$verbosity" --durations=0 --durations-min=0 --basetemp "$work/pytest" "$@" ;;
         *) printf 'Unknown portable phase %s\n' "$phase" >&2; return 2 ;;
     esac
 }
