@@ -3,16 +3,20 @@
 portable_phases=(hub-lint hub-types web-lint web-types api-types bash-statements hub-tests)
 
 run_portable_phase() {
-    local phase=$1 execute=$2 run=$3
-    local python="$run/venv/bin/python"
+    local phase=$1 execute=$2 run=$3 work=$4
+    local python="$work/venv/bin/python"
     local hub_sources=(hub scripts/check_dependency_advisories.py scripts/dependency_licenses.py scripts/image-inputs deploy/debian/install.py
-        scripts/check_bash_statements.py deploy/tests/bash_statements.py
+        scripts/check_bash_statements.py scripts/sequence_evidence.py deploy/tests/bash_statements.py
         scripts/release_check.py deploy/tests/release_check.py)
-    shift 3
+    shift 4
     case "$phase" in
-        python-env) "$execute" "$phase" 45 python3.13 -m venv "$run/venv" ;;
+        python-env) "$execute" "$phase" 45 python3.13 -m venv "$work/venv" ;;
         python-deps) "$execute" "$phase" 180 "$python" -m pip install --no-deps -r hub/requirements-dev.lock ;;
-        web-deps) "$execute" "$phase" 180 npm --prefix web ci --no-audit --no-fund ;;
+        web-deps)
+            "$execute" "$phase" 180 bash -ec '
+                npm --prefix web ci --no-audit --no-fund
+                exec node scripts/check-playwright-browsers.cjs
+            ' ;;
         hub-lint)
             "$execute" "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml "${hub_sources[@]}" ;;
         hub-types)
@@ -26,12 +30,12 @@ run_portable_phase() {
                 web/node_modules/.bin/openapi-typescript "$2/schema.json" --output "$2/api.generated.ts"
                 diff -u web/src/api.generated.ts "$2/api.generated.ts"
             ' api-types "$python" "$run" ;;
-        bash-statements) "$execute" "$phase" 150 "$python" -m deploy.tests.bash_statements --run "$run/bash-statements" ;;
+        bash-statements) "$execute" "$phase" 150 "$python" -m deploy.tests.bash_statements --run "$work/bash-statements" ;;
         hub-tests)
             local verbosity=${1:--q}
             if (( $# > 0 )); then shift; fi
             if (( $# == 0 )); then set -- hub/tests; fi
-            "$execute" "$phase" 420 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$run/pytest" "$@" ;;
+            "$execute" "$phase" 420 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$work/pytest" "$@" ;;
         *) printf 'Unknown portable phase %s\n' "$phase" >&2; return 2 ;;
     esac
 }
