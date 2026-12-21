@@ -94,7 +94,8 @@ def test_hosted_comparison_collection_and_reports(tmp_path: Path, capsys: pytest
     ("missing-id", "collection-order-or-coverage"),
     ("duplicate-id", "collection-duplicate"),
     ("missing-teardown", "protocol-incomplete"),
-    ("duplicate-report", "protocol-order-or-duplicate"),
+    ("duplicate-setup", "protocol-phase-invalid"),
+    ("replayed-node", "protocol-order-or-duplicate"),
 ])
 def test_hosted_comparison_refuses_invalid_evidence(tmp_path: Path, mutation: str, failure: str) -> None:
     first = "hub/tests/test_inventory_http.py::test_first"
@@ -103,14 +104,19 @@ def test_hosted_comparison_refuses_invalid_evidence(tmp_path: Path, mutation: st
     collection = {"missing-id": [first], "duplicate-id": [first, first]}.get(mutation, nodes)
     write_json(tmp_path / "collection.json", collection)
     write_json(tmp_path / "session.json", {"exit": 0, "ledger_seconds": 0.01})
-    records = [(node, phase, "passed", 0.01) for node in nodes for phase in ("setup", "call", "teardown")]
+    phases = ("setup", "call", "teardown")
+    records = [(node, phase, "passed", 0.01) for node in nodes for phase in phases]
     if mutation == "missing-teardown":
         records.pop()
-    if mutation == "duplicate-report":
+    if mutation == "duplicate-setup":
         records.insert(1, records[0])
+    if mutation == "replayed-node":
+        first_node_end = len(phases)
+        records[first_node_end:first_node_end] = records[:first_node_end]
     (tmp_path / "outcomes.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
-    with pytest.raises(EvidenceError, match=failure):
+    with pytest.raises(EvidenceError) as rejection:
         read_ledger(tmp_path, nodes, "serial", False)
+    assert str(rejection.value) == failure
 
 
 def test_hosted_comparison_workers_share_cutoff(tmp_path: Path) -> None:
