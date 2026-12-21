@@ -363,9 +363,13 @@ def scan(scanner: Path, root: Path, run: Path, canary: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", required=True, type=Path, help="new absolute run directory")
-    run = parser.parse_args().run
+    parser.add_argument("--tool-dir", type=Path, help="absolute work directory for the scanner binary")
+    args = parser.parse_args()
+    run = args.run
     if not run.is_absolute():
         parser.error("--run must be an absolute path")
+    if args.tool_dir is not None and not args.tool_dir.is_absolute():
+        parser.error("--tool-dir must be an absolute path")
 
     version, scalibr = "unavailable", "unavailable"
     fetched = "unavailable"
@@ -374,7 +378,7 @@ def main() -> int:
         zone = ZoneInfo(PACIFIC)
         run.mkdir(mode=0o700)
         run = run.resolve()
-        scanner = download_scanner(run)
+        scanner = download_scanner(args.tool_dir or run)
         version, scalibr = scanner_versions(scanner)
         canary = run / "canary" / "requirements.txt"
         canary.parent.mkdir()
