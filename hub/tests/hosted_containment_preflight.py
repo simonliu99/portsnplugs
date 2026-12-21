@@ -224,7 +224,7 @@ def settle_case(
         if members:
             verify_empty(events, members)
         else:
-            verify_cgroup_empty(events)
+            verify_cgroup_empty(events.parent / "absent-unit" / "cgroup.events")
     except CASE_ERRORS as exc:
         problems.append(f"kernel:{failure_label(exc)}")
 

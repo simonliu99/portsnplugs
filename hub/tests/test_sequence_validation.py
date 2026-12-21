@@ -99,6 +99,7 @@ def test_preflight_workflow_checks_actual_history(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("scenario", "stage", "error", "cleanup", "stop"), [
     ("startup-unacknowledged", "startup", "readiness absent", "unproven", "not-requested"),
     ("startup-delayed", "startup", "readiness absent", "verified", "not-requested"),
+    ("startup-delayed-populated", "startup", "readiness absent", "unproven", "not-requested"),
     ("launcher-timeout", "launcher-wait", "TimeoutExpired", "verified", "not-requested"),
     ("launcher-reap-timeout", "launcher-wait", "TimeoutExpired", "verified", "not-requested"),
     ("premature-member", "stop", "worker member exited before outcome", "verified", "not-requested"),
@@ -114,7 +115,6 @@ def test_preflight_preserves_failure_and_checks_cleanup(
     outside_group = Path("/runner.slice/control.scope")
     cgroups = tmp_path / "cgroups"
     unit = ""
-    events: Path
     active = False
     ever_started = False
     killed = False
@@ -125,19 +125,26 @@ def test_preflight_preserves_failure_and_checks_cleanup(
     writers: list[int] = []
     close = os.close
 
+    def unit_events() -> Path:
+        assert unit, "launcher has not supplied a unit"
+        return cgroups / manager_root.relative_to("/") / preflight.SERVICE_SLICE / unit / "cgroup.events"
+
     def activate() -> None:
         nonlocal active, ever_started
+        events = unit_events()
         active = ever_started = True
         events.parent.mkdir(parents=True)
         events.write_text("populated 1\nfrozen 0\n")
 
     def deactivate() -> None:
         nonlocal active
+        events = unit_events()
         active = False
         for fd in writers:
             close(fd)
         writers.clear()
-        events.write_text("populated 0\nfrozen 0\n")
+        if scenario != "startup-delayed-populated":
+            events.write_text("populated 0\nfrozen 0\n")
 
     class FakeLauncher:
         def poll(self) -> int | None:
@@ -162,7 +169,7 @@ def test_preflight_preserves_failure_and_checks_cleanup(
                     assert scenario == "premature-member" and not active and stops == 1
                     os.write(diagnostic_fd, b"Finished with result: success\n"
                                             b"Main processes terminated with: code=killed/status=TERM\n")
-            elif scenario == "startup-delayed":
+            elif scenario in ("startup-delayed", "startup-delayed-populated"):
                 activate()
             rc = -9 if killed else 0
             return rc
@@ -173,10 +180,9 @@ def test_preflight_preserves_failure_and_checks_cleanup(
         stack.callback(close, outside_write)
 
         def launch(command: list[str], *, stdin: int, stdout: int, stderr: IO[bytes]) -> FakeLauncher:
-            nonlocal unit, events, diagnostic_fd
+            nonlocal unit, diagnostic_fd
             assert stdin == stdout
             unit = next(arg.removeprefix("--unit=") for arg in command if arg.startswith("--unit="))
-            events = cgroups / manager_root.relative_to("/") / preflight.SERVICE_SLICE / unit / "cgroup.events"
             diagnostic_fd = stderr.fileno()
             stack.callback(close, os.dup(stdout))
             if not scenario.startswith("startup-"):
@@ -198,7 +204,7 @@ def test_preflight_preserves_failure_and_checks_cleanup(
                 deactivate()
                 return subprocess.CompletedProcess(args, 0, b"")
             assert args[:2] == ("show", "--all")
-            group = str(Path("/") / events.parent.relative_to(cgroups)) if active else ""
+            group = str(Path("/") / unit_events().parent.relative_to(cgroups)) if active else ""
             fields = (f"ActiveState={'active' if active else 'inactive'}\nControlGroup={group}\n"
                       f"Job=\nResult=success\nTransient={'yes' if ever_started else 'no'}\n")
             return subprocess.CompletedProcess(args, 0, fields.encode())
@@ -255,6 +261,11 @@ def test_preflight_preserves_failure_and_checks_cleanup(
     assert "private synthetic marker" not in output
     if scenario == "startup-unacknowledged":
         assert stops == 0 and "unit-activation-was-not-acknowledged" in output
+        assert not unit_events().parent.exists()
+    if scenario == "startup-delayed-populated":
+        assert stops == 1 and not active and unit_events().read_text() == "populated 1\nfrozen 0\n"
+        assert " recovery_stop_exit=0 " in output
+        assert " cleanup_detail=kernel:cgroup-still-populated" in output
     if scenario == "launcher-timeout":
         assert killed and launcher_waits == 2 and "launcher_exit=-9" in output
     if scenario == "launcher-reap-timeout":
