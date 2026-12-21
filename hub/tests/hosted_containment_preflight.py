@@ -179,6 +179,8 @@ def register_worker(
     message = channel.recv(READY.size)
     require(len(message) == READY.size, "worker readiness missing")
     leader, ordinary, detached, terminal, port = READY.unpack(message)
+    if not isinstance(port, int):
+        raise PreflightFailure("invalid worker listener port")
     pids = (leader, ordinary, detached, terminal)
     require(len(set(pids)) == len(pids), "invalid worker member list")
     for pid in pids:
@@ -217,7 +219,8 @@ def preflight_case(case: str, root: Path, signal_fd: int, deadline: float,
         channel, peer = socket.socketpair(type=socket.SOCK_SEQPACKET)
         stack.enter_context(channel)
         stack.enter_context(peer)
-        launcher = subprocess.Popen(command, stdin=peer, stdout=peer, stderr=diagnostics)
+        peer_fd = peer.fileno()
+        launcher = subprocess.Popen(command, stdin=peer_fd, stdout=peer_fd, stderr=diagnostics)
         peer.close()
         events = None
         completed = False
@@ -310,9 +313,9 @@ def apply_outcome(case: str, channel: socket.socket, signal_fd: int,
 
 def read_main_status(diagnostics: IO[bytes]) -> bytes:
     diagnostics.seek(0)
-    matches = MAIN_STATUS.findall(diagnostics.read(16 * 1024))
+    matches = list(MAIN_STATUS.finditer(diagnostics.read(16 * 1024)))
     require(len(matches) == 1, "main outcome unavailable")
-    code, status = matches[0]
+    code, status = matches[0].groups(b"")
     return code + b"/status=" + status
 
 
