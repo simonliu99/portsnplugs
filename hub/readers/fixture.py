@@ -57,6 +57,7 @@ def demo_seed(demo: str) -> bytes:
 
 class PortSample(StrictModel):
     id: ID
+    admin_state: Literal["up", "down", "testing"] | None = None
     speed_mbps: NonNegativeInt | None = None
     vlans: tuple[Annotated[int, Field(ge=1, le=4094)], ...] = ()
     macs: tuple[Annotated[str, Field(pattern=r"^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$")], ...] = ()
