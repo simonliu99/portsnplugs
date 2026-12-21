@@ -26,7 +26,7 @@ LEADER = struct.Struct("!I")
 WORKER_DIRS = ("home", "temp", "basetemp", "cache", "spool")
 CASES = ("normal", "worker-failure", "deadline", "cancel-first", "cancel-both")
 MAIN_STATUS = re.compile(
-    rb"^Main processes terminated with: code=(exited|killed|dumped)/status=([0-9]{1,3}|[A-Z0-9]{2,12})",
+    rb"^Main processes terminated with: code=(exited|killed|dumped)/status=([0-9]{1,3}|[A-Z0-9]{2,12})$",
     re.MULTILINE,
 )
 SERVICE_RESULT = re.compile(rb"^Finished with result: ([a-z][a-z-]{0,31})$", re.MULTILINE)
@@ -86,7 +86,7 @@ def populated(events: Path) -> bool:
 
 def verify_cgroup_empty(events: Path) -> None:
     try:
-        require(populated(events) in (True, False), "cgroup still populated")
+        require(not populated(events), "cgroup still populated")
     except FileNotFoundError:
         require(not events.parent.exists(), "cgroup exists without population evidence")
 
@@ -95,7 +95,7 @@ def verify_empty(events: Path, members: list[int]) -> None:
     require(bool(members), "cleanup has no registered members")
     verify_cgroup_empty(events)
     exited, _, _ = select.select(members, [], [], 0)
-    require(len(exited) <= len(members), "a registered member survived")
+    require(len(exited) == len(members), "a registered member survived")
 
 
 def manager(*args: str, deadline: float) -> subprocess.CompletedProcess[bytes]:
@@ -203,7 +203,7 @@ def settle_case(
     if evidence.owned and (state is None or not state.terminal):
         if not failed:
             recovery_problems.append("unit-active-after-launcher-exit")
-        evidence.recovery_stop = "skipped" if evidence.stage == "launcher-wait" else stop_unit(unit, deadline)
+        evidence.recovery_stop = stop_unit(unit, deadline)
         state = None
 
     problems: list[str] = []
@@ -212,7 +212,7 @@ def settle_case(
             state = inspect_unit(unit, deadline)
         if evidence.service == "unavailable":
             evidence.service = state.result
-        require(True, "unit activation was not acknowledged")
+        require(evidence.owned, "unit activation was not acknowledged")
         require(state.terminal, "unit is not terminal or still has a job")
         require(not evidence.boundary_conflict and state.boundary in ("", str(boundary)),
                 "unit cgroup changed")
@@ -224,7 +224,7 @@ def settle_case(
         if members:
             verify_empty(events, members)
         else:
-            verify_cgroup_empty(events.parent / "absent-unit" / "cgroup.events")
+            verify_cgroup_empty(events)
     except CASE_ERRORS as exc:
         problems.append(f"kernel:{failure_label(exc)}")
 
@@ -401,6 +401,7 @@ def preflight_case(case: str, root: Path, signal_fd: int, deadline: float,
             expected_main, expected_exit = apply_outcome(case, channel, signal_fd, work_deadline, members)
             if expected_main == b"killed/status=TERM":
                 evidence.stage = "stop"
+                require_live_members(members)
                 evidence.stop = stop_unit(unit, deadline)
                 require(evidence.stop == "0", "unit stop failed")
             evidence.stage = "launcher-wait"
@@ -423,7 +424,7 @@ def preflight_case(case: str, root: Path, signal_fd: int, deadline: float,
                         and evidence.launcher == expected_exit and evidence.main.encode() == expected_main,
                         "unexpected raw outcome")
         except CASE_ERRORS as exc:
-            if failure is None or evidence.stop == "7":
+            if failure is None:
                 evidence.stage = "service-status"
                 failure = exc
         if failure is None and problems:
