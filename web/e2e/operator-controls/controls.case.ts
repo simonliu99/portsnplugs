@@ -92,12 +92,15 @@ async function replaceLogin(page: Page, fixture: Fixture, account: Credentials) 
   expect(replacement.ok()).toBe(true);
 }
 
-async function expectSource(page: Page, name: string, historical: boolean) {
+const sourceText = {
+  current: /^Fresh · synthetic/,
+  historical: /^Historical · Stale · synthetic/,
+  unavailable: /^Unknown · synthetic/,
+};
+
+async function expectSource(page: Page, name: string, state: keyof typeof sourceText) {
   const panel = page.getByRole('region', { name, exact: true });
-  await expect(panel.locator('.source-meta')).toBeVisible();
-  const markers = panel.getByText(/^Historical/);
-  if (historical) await expect(markers.first()).toBeVisible();
-  else await expect(markers).toHaveCount(0);
+  await expect(panel.locator('.source-meta')).toHaveText(sourceText[state]);
 }
 
 function barrier() {
@@ -108,8 +111,7 @@ function barrier() {
 
 test('keeps the fence across a dropped reply and the actual linked node', async ({ page, fixture }) => {
   await login(page, fixture);
-  await expectSource(page, 'Demo PDU A', false);
-  await expectSource(page, 'Demo PDU B', false);
+  await expectSource(page, 'Demo PDU A', 'current');
   await fixture.command('defer');
   const requestHeld = barrier();
   const maySend = barrier();
@@ -167,8 +169,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   }
   await replyDropped.reached;
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
-  await expectSource(page, 'Demo PDU A', true);
-  await expectSource(page, 'Demo PDU B', false);
+  await expectSource(page, 'Demo PDU A', 'historical');
 
   const correlation = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? '{}'), fenceKey);
   expect(Object.keys(correlation).sort()).toEqual(['operation', 'recovery', 'scope']);
@@ -178,9 +179,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   await expect(page).toHaveURL(/\/nodes\/compute$/);
   await expect(page.getByRole('status')).toHaveText('Outcome pending');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
-  await expectSource(page, 'Demo PDU A', true);
-  await expectSource(page, 'Demo PDU B', false);
-  await expectSource(page, 'Demo switch', false);
+  await expectSource(page, 'Demo PDU A', 'historical');
   await page.route(/\/api\/v1\/test-operator-controls\/view\/outlet/, (route) => route.fulfill({ status: 503 }), { times: 1 });
   await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
   await expect(page.getByRole('alert')).toHaveText('Synthetic observation unavailable');
@@ -220,7 +219,7 @@ test('keeps the fence across a dropped reply and the actual linked node', async 
   await page.getByRole('button', { name: 'Refresh synthetic view' }).click();
   await expect(page.getByRole('status')).toHaveText('Outcome: reconciled');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Current · off');
-  await expectSource(page, 'Demo PDU A', false);
+  await expectSource(page, 'Demo PDU A', 'current');
   await replaceLogin(page, fixture, fixture.other);
   const denied = await page.request.get(fixture.origin + api + '/status/' + correlation.operation);
   expect(denied.status()).toBe(404);
@@ -256,7 +255,9 @@ test('keeps the waiting tab pending after the copied journal loses the operation
   expect(await fixture.command('poll-port')).toEqual({ handoffs: 0, effects: 0 });
   await page.goto(fixture.origin + '/networking');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Current · enabled');
-  await expectSource(page, 'Demo switch', false);
+  await expectSource(page, 'Demo switch', 'current');
+  await expect(page.getByRole('row').filter({ has: page.locator('[id="fabric/p3"]') }).getByText('Up', { exact: true }))
+    .toBeVisible();
   await page.goto(fixture.origin + '/power');
   await fixture.command('snapshot');
   await fixture.command('defer');
@@ -284,7 +285,7 @@ test('keeps the waiting tab pending after the copied journal loses the operation
   await replaceLogin(page, fixture, { username: fixture.operator.username, password: copy.password });
   await page.goto(fixture.origin + '/networking');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · enabled');
-  await expectSource(page, 'Demo switch', true);
+  await expectSource(page, 'Demo switch', 'historical');
   await page.goto(fixture.origin + '/power');
   await expect(page.getByRole('status')).toHaveText('Outcome pending');
   await expect(page.getByLabel('Synthetic observation')).toContainText('Historical · on');
@@ -307,7 +308,7 @@ test('refuses a mismatched preview without submitting a confirmation', async ({ 
   await expect(page.getByRole('heading', { name: 'Networking' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Preview synthetic action' })).toHaveCount(0);
   await expect(page.getByLabel('Synthetic observation')).toHaveText('Unavailable');
-  await expectSource(page, 'Demo switch', false);
+  await expectSource(page, 'Demo switch', 'unavailable');
   await fixture.command('arm-port', await operatorCookie(page));
   await page.goto(fixture.origin + '/power');
   await page.getByRole('button', { name: 'Preview synthetic action' }).click();

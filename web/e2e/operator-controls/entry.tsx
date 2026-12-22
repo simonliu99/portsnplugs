@@ -141,20 +141,31 @@ function Screen() {
   const current = observation?.quality === 'current' && (!pending || correlated);
   const historical = !current && Boolean(observation?.state);
   const sourceQuality: Schema['SourceState']['quality'] = current ? 'fresh' : observation?.state ? 'stale' : 'unknown';
+  function observedSource(asset: string, kind: 'pdu' | 'switch', sampledAt: string | null) {
+    return {
+      id: 'synthetic-' + scope, asset_id: asset, kind, mode: 'synthetic', capability: 'fixture',
+      identity: current ? 'verified' : 'unknown', quality: sourceQuality, provenance: null,
+      reason: null, sample_at: sampledAt, collected_at: sampledAt, last_attempt_at: sampledAt, failure: null,
+    } satisfies Schema['SourceState'];
+  }
   const pdus = view?.pdus.map((pdu) => pdu.asset.id === 'strip-a' && observation ? ({
     ...pdu,
-    observation: {
-      id: 'synthetic-outlet', asset_id: pdu.asset.id, kind: 'pdu', mode: 'synthetic', capability: 'fixture',
-      identity: current ? 'verified' : 'unknown', quality: sourceQuality, provenance: null,
-      reason: null, sample_at: observation.sampled_at, collected_at: observation.sampled_at,
-      last_attempt_at: observation.sampled_at, failure: null,
-    } satisfies Schema['SourceState'],
+    observation: observedSource(pdu.asset.id, 'pdu', observation.sampled_at),
     banks: pdu.banks.map((bank) => ({ ...bank, outlets: bank.outlets.map((outlet) => outlet.id === 'o1' ? ({
       ...outlet,
       energized: { value: observation.state === 'on' ? true : observation.state === 'off' ? false : null,
         unit: null, reason: null },
     }) : outlet) })),
   }) : pdu);
+  const switches = view?.switches.map((device) => scope === 'port' && device.asset.id === 'fabric' && observation ? ({
+    ...device,
+    observation: observedSource(device.asset.id, 'switch', observation.sampled_at),
+    ports: device.ports.map((port) => port.id === 'p3' ? ({
+      ...port,
+      admin_state: { value: observation.state === 'enabled' ? 'up' as const
+        : observation.state === 'disabled' ? 'down' as const : null, unit: null, reason: null },
+    }) : port),
+  }) : device);
 
   return (
     <main>
@@ -168,12 +179,10 @@ function Screen() {
         {current ? 'Current' : historical ? 'Historical' : 'Unavailable'}
         {observation?.state && <> · {observation.state} · <ObservationTime value={observation.sampled_at} now={Date.now()} /></>}
       </p>
-      {scope === 'outlet' && pdus?.map((pdu) => (
-        <PowerStrips key={pdu.asset.id} pdus={[pdu]} historical={historical && pdu.asset.id === 'strip-a'}
-          fromNode={Boolean(node)} />
-      ))}
-      {(scope === 'port' || node) && view && <Switches switches={view.switches}
-        historical={historical && scope === 'port'} fromNode={Boolean(node)} />}
+      {(scope === 'outlet' || node) && pdus &&
+        <PowerStrips pdus={pdus} historical={historical} fromNode={Boolean(node)} />}
+      {(scope === 'port' || node) && switches &&
+        <Switches switches={switches} historical={historical} fromNode={Boolean(node)} />}
       {draft && opener.current && (
         <AppDialog open title="Confirm synthetic action" opener={opener.current}
           onOpenChange={(open) => { if (!open) setDraft(null); }}
