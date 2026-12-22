@@ -6,7 +6,8 @@ run_portable_phase() {
     local phase=$1 execute=$2 run=$3 work=$4
     local python="$work/venv/bin/python"
     local hub_sources=(hub scripts/check_dependency_advisories.py scripts/dependency_licenses.py scripts/image-inputs deploy/debian/install.py
-        scripts/check_bash_statements.py scripts/sequence_evidence.py deploy/tests/bash_statements.py)
+        scripts/check_bash_statements.py scripts/sequence_evidence.py deploy/tests/bash_statements.py
+        scripts/release_check.py deploy/tests/release_check.py)
     shift 4
     case "$phase" in
         python-env) "$execute" "$phase" 45 python3.13 -m venv "$work/venv" ;;
@@ -34,7 +35,7 @@ run_portable_phase() {
             local verbosity=${1:--q}
             if (( $# > 0 )); then shift; fi
             if (( $# == 0 )); then set -- hub/tests; fi
-            "$execute" "$phase" 420 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$work/pytest" "$@" ;;
+            "$execute" "$phase" 900 "$python" -m pytest "$verbosity" --durations=3 --basetemp "$work/pytest" "$@" ;;
         *) printf 'Unknown portable phase %s\n' "$phase" >&2; return 2 ;;
     esac
 }

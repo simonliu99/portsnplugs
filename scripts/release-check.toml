@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "pp-canary"
+regex = '''release-check-canary-[0-9]{32}'''

@@ -157,7 +157,8 @@ def test_registered_promotion_failure_keeps_phase_evidence_outside_archive(
     promotion = checkout / "deploy/tests/image-promotion.sh"
     promotion.parent.mkdir(parents=True)
     shutil.copy(ROOT / "deploy/tests/image-promotion.sh", promotion)
-    result = run("git", "add", "deploy", cwd=checkout, env=env)
+    shutil.copy(ROOT / "scripts/sequence-python", checkout / "scripts/sequence-python")
+    result = run("git", "add", "deploy", "scripts/sequence-python", cwd=checkout, env=env)
     assert result.returncode == 0, result.stderr
     result = run(
         "git", "-c", "user.email=sequence@example.invalid", "-c", "user.name=Sequence tests",
@@ -168,7 +169,7 @@ def test_registered_promotion_failure_keeps_phase_evidence_outside_archive(
     shim = Path(env["SEQUENCE_TEST_SHIM"])
     with shim.open("a") as script:
         script.write(
-            '\nif sys.argv[1:3] == ["step", "image-promotion"]:\n'
+            '\nif sys.argv[1] == "step" and sys.argv[2] in {"host-python", "image-promotion"}:\n'
             '    import subprocess\n'
             '    with Path(sys.argv[4]).open("w") as phase_log:\n'
             '        sys.exit(subprocess.call(sys.argv[6:], stdout=phase_log, stderr=phase_log))\n'
@@ -189,6 +190,10 @@ case "$*" in
 esac
 """)
     executable(bin_dir / "python3", """#!/bin/sh
+if [ "$1" = "-I" ]; then
+    printf '%s\\n' 'cpython 3.13.0'
+    exit 0
+fi
 case "$2" in
     http://127.0.0.1:49152/v2/) exit 0 ;;
     */image-promotion-stage.tar)
@@ -198,6 +203,7 @@ case "$2" in
     *) exit 80 ;;
 esac
 """)
+    (bin_dir / "python3.13").symlink_to("python3")
     result = run("scripts/sequence", "--case", "image-promotion", cwd=checkout, env=env)
     run_dir = tmp_path / "out/sequence"
     assert "controlled promotion consumer refusal" in (run_dir / "image-promotion.log").read_text()
@@ -376,6 +382,33 @@ def test_readback_refuses_incomplete_or_mismatched_evidence(tmp_path: Path, brea
             evidence.check_run(run_dir, SHA, TREE, phases)
     else:
         evidence.check_run(run_dir, SHA, TREE, phases)
+
+
+@pytest.mark.parametrize(("last", "passes"), [
+    pytest.param("release-check cases: 1 passed, 0 failed", True, id="positive-count"),
+    pytest.param("", False, id="empty-log"),
+    pytest.param("release-check cases: 0 passed, 0 failed", False, id="zero-passing"),
+])
+def test_release_check_readback_requires_passing_cases(tmp_path: Path, last: str, passes: bool) -> None:
+    phases = evidence.sequence_phases("release-check")
+    assert phases == ["checkout", "host-python", "python-env", "release-check"]
+    last_lines = ["Source gitlinks 0", "CPython 3.13", "Python environment ready", last]
+    summary = [f"revision {SHA} tree {TREE}", "load fixture"]
+    for phase, line in zip(phases, last_lines, strict=True):
+        (tmp_path / f"{phase}.log").write_text(f"{line}\n" if line else "")
+        (tmp_path / f"{phase}.time").write_text("real 1.0\nuser 1.0\nsys 0.0\n")
+        summary.append(f"{phase} exit=0 wall=1s last={line}")
+    (tmp_path / "summary.txt").write_text("\n".join([*summary, "steps: 4/4 completed", "result: ok", ""]))
+
+    if passes:
+        evidence.check_run(tmp_path, SHA, TREE, phases)
+    else:
+        with pytest.raises(ValueError, match="^release-check: missing passing case count$"):
+            evidence.check_run(tmp_path, SHA, TREE, phases)
+
+
+def test_full_selector_includes_release_check() -> None:
+    assert "release-check" in evidence.sequence_phases("full")
 
 
 def test_raw_archive_cap(tmp_path: Path) -> None:

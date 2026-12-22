@@ -64,6 +64,7 @@ project="pn-$(basename "$run" | tr -cd 'a-z0-9' | cut -c1-25)-$$"
 image="portsnplugs:$project"
 container=
 completed=0
+deploy_entered=0
 # The deploy step's exact Compose project; any resource left in it fails the run.
 deploy_fallback() {
     local label="label=com.docker.compose.project=$project-deploy" kind id listing found=0 left=0 failed=0
@@ -98,7 +99,7 @@ cleanup() {
     rc=$?
     trap - EXIT
     if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || rc=1; fi
-    if [[ " ${steps[*]} " == *" deploy "* ]]; then deploy_fallback || rc=1; fi
+    if (( deploy_entered )); then deploy_fallback || rc=1; fi
     if [[ -e "$run/image-id" ]]; then
         docker image rm "$image" >/dev/null || rc=1
         local images
@@ -153,10 +154,16 @@ for phase in "${steps[@]}"; do
         checkout)
             step "$phase" 15 scripts/check-source
             grep -Fx 'Source gitlinks 0' "$run/$phase.log" | tee -a "$summary" ;;
+        host-python)
+            step "$phase" 15 scripts/sequence-python "$work"
+            IFS= read -r -d '' PORTSNPLUGS_SEQUENCE_PYTHON < "$work/host-python.path"
+            export PORTSNPLUGS_SEQUENCE_PYTHON PATH="$work/host-bin:$PATH" ;;
         dependency-advisories)
             advisory_work=()
             if (( registered )); then advisory_work=(--tool-dir "$work"); fi
             check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ${advisory_work[@]+"${advisory_work[@]}"} ;;
+        release-check)
+            check "$phase" 900 "$python" -m deploy.tests.release_check --run "$work/release-check" ;;
         python-env|python-deps|web-deps) run_portable_phase "$phase" step "$run" "$work" ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
         runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
@@ -190,6 +197,7 @@ for phase in "${steps[@]}"; do
             live_tests=hub/tests/test_live_readers.py
             nut_tests=hub/tests/test_nut_reader.py
             case "$focus" in
+                dashboard-control-reads) tests=(hub/tests/test_dashboard_control_reads.py) ;;
                 machine-auth) tests=(hub/tests/test_machine_access.py::test_machine_authority) ;;
                 machine-cache) tests=(hub/tests/test_machine_access.py::test_machine_projection_connection_and_errors
                                       hub/tests/test_machine_access.py::test_machine_projection_limit
@@ -223,6 +231,7 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py) ;;
+                sequence-python) tests=(hub/tests/test_sequence_python.py) ;;
                 sequence-validation) tests=(hub/tests/test_sequence_validation.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
                 inventory-export) tests=(hub/tests/test_export.py) ;;
@@ -281,9 +290,24 @@ for phase in "${steps[@]}"; do
                 refresh-generation) tests=(hub/tests/test_refresh.py::test_late_result_cannot_cross_generation) ;;
                 auth-reads) tests=(hub/tests/test_auth.py::test_every_api_read_requires_session) ;;
                 auth-boundary) tests=(hub/tests/test_auth.py::test_login_logout_boundary) ;;
-                auth-limit) tests=(hub/tests/test_auth.py::test_rate_limits_persist_and_share_unknown_bucket) ;;
+                auth-limit)
+                    tests=(
+                        hub/tests/test_auth.py::test_rate_limits_persist_per_shard
+                        hub/tests/test_auth.py::test_ordinary_shard_rows_stay_bounded
+                        hub/tests/test_auth.py::test_spent_absent_group_preserves_other_absent_allowance
+                        hub/tests/test_auth.py::test_login_failure_response_parity
+                        hub/tests/test_auth.py::test_login_failure_verifier_work
+                        hub/tests/test_auth.py::test_login_ineligible_device_uses_ordinary_lane
+                        hub/tests/test_auth.py::test_first_refusal_audit_fault_rolls_back
+                        hub/tests/test_auth.py::test_browser_signin_names_use_distinct_groups
+                    ) ;;
                 auth-audit-bound) tests=(hub/tests/test_auth.py::test_throttled_attempts_write_one_audit_event_per_bucket_per_window) ;;
-                auth-availability) tests=(hub/tests/test_auth.py::test_sign_in_survives_failures_on_every_other_account) ;;
+                auth-availability)
+                    tests=(
+                        hub/tests/test_auth.py::test_sign_in_survives_failures_on_every_other_account
+                        hub/tests/test_auth.py::test_blind_names_cannot_block_fresh_sign_in
+                        hub/tests/test_auth.py::test_fresh_sign_in_succeeds_with_own_group_budget
+                    ) ;;
                 auth-known-browser)
                     tests=(
                         hub/tests/test_auth.py::test_known_browser_signs_in_while_its_account_is_locked_out
@@ -291,7 +315,11 @@ for phase in "${steps[@]}"; do
                     ) ;;
                 auth-known-browser-restart) tests=(hub/tests/test_auth.py::test_known_browser_survives_restart) ;;
                 auth-epochs) tests=(hub/tests/test_auth.py::test_sessions_revoke_or_expire) ;;
-                auth-reset-race) tests=(hub/tests/test_auth.py::test_reset_between_verification_and_session_publication) ;;
+                auth-reset-race)
+                    tests=(
+                        hub/tests/test_auth.py::test_reset_between_verification_and_session_publication
+                        hub/tests/test_auth.py::test_login_rechecks_verifier_and_recovery_before_session
+                    ) ;;
                 edit-permissions) tests=(hub/tests/test_inventory_http.py::test_mounted_inventory_write_matrix) ;;
                 read-thread) tests=(hub/tests/test_inventory_http.py::test_read_snapshot_survives_worker_thread_handoff) ;;
                 edit-demotion) tests=(hub/tests/test_inventory_http.py::test_real_cli_demotion_at_writer_lock) ;;
@@ -400,11 +428,13 @@ for phase in "${steps[@]}"; do
                     tests=(
                         hub/tests/test_backup.py::test_restore_revokes_known_browser
                         hub/tests/test_auth.py::test_known_browser_survives_restart
+                        hub/tests/test_backup.py::test_restored_shard_limits_apply_before_expiry
                     ) ;;
                 auth-attempt-migration)
                     tests=(
                         hub/tests/test_backup.py::test_v7_login_attempts_migrate_on_open_and_restore
                         hub/tests/test_backup.py::test_known_browser_cookie_is_stale_after_reupgrade
+                        hub/tests/test_backup.py::test_pre_shard_limits_on_start_and_restore
                     ) ;;
                 backup-plain|restore-wal) tests=(hub/tests/test_backup.py::test_plain_backup_copies_online) ;;
                 backup-credentials) tests=(hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential
@@ -428,6 +458,8 @@ for phase in "${steps[@]}"; do
         browser)
             mkdir "$run/browser"
             case "$focus" in
+                browser-control-reads)
+                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" control-reads.spec.ts ;;
                 browser-navigation)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'follows an Ethernet port' ;;
                 browser-loss)
@@ -459,7 +491,7 @@ for phase in "${steps[@]}"; do
                 browser-narrow)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'opens More on a narrow screen|keeps mobile navigation editor-only' ;;
                 *)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" ;;
+                    check "$phase" 630 "$python" -m hub.tests.browser "$run/browser" ;;
             esac ;;
         control-browser-build)
             step "$phase" 120 npm --prefix web run build -- --config e2e/operator-controls/vite.config.ts \
@@ -474,6 +506,7 @@ for phase in "${steps[@]}"; do
             check "$phase" 360 deploy/tests/operator-controls.sh "$image" "$run" "$project" "$python" ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;
         deploy)
+            deploy_entered=1
             check "$phase" 240 deploy/tests/deploy.sh "$image" "$run" "$project"
             deploy_fallback || failures=1
             # Only a case that reached up checks the port; a preflight refusal leaves the holder alone.
