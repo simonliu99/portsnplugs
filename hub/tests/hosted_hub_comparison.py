@@ -45,7 +45,7 @@ class Budget:
 
     @property
     def work_deadline(self) -> float:
-        return self.deadline
+        return self.deadline + 1
 
     def work_remaining(self) -> float:
         seconds = self.work_deadline - self.clock()
