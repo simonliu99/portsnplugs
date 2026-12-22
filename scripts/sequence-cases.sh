@@ -64,7 +64,7 @@ sequence_cases() {
 }
 
 select_sequence() {
-    sequence_cases '' -- checkout dependency-advisories python-env python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-arm64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke
+    sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-arm64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke
     sequence_cases source-check -- checkout
     sequence_cases portable-checks -- checkout python-env python-deps web-deps "${portable_phases[@]}"
     sequence_cases hub-lint -- checkout python-env python-deps hub-lint
@@ -73,6 +73,7 @@ select_sequence() {
     sequence_cases dependency-advisories-policy -- checkout python-env python-deps hub-tests
     sequence_cases web-checks -- checkout web-deps web-lint web-types
     sequence_cases api-contract -- checkout python-env python-deps web-deps api-types
+    sequence_cases release-check -- checkout python-env release-check
     sequence_cases bash-statements -- checkout python-env bash-statements
     sequence_cases image-workflow -- checkout python-env python-deps image-workflow
     sequence_cases sequence-validation -- checkout python-env python-deps hub-tests

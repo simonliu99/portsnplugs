@@ -162,6 +162,8 @@ for phase in "${steps[@]}"; do
             advisory_work=()
             if (( registered )); then advisory_work=(--tool-dir "$work"); fi
             check "$phase" 220 python3.13 scripts/check_dependency_advisories.py --run "$run/osv" ${advisory_work[@]+"${advisory_work[@]}"} ;;
+        release-check)
+            check "$phase" 900 "$python" -m deploy.tests.release_check --run "$work/release-check" ;;
         python-env|python-deps|web-deps) run_portable_phase "$phase" step "$run" "$work" ;;
         image-workflow) check "$phase" 90 "$python" deploy/tests/image-workflow.py "$run" ;;
         runtime-policy) check "$phase" 60 python3.13 deploy/tests/runtime-policy-cases.py "$run" ;;
