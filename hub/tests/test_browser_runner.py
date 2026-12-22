@@ -35,6 +35,7 @@ from hub.tests import browser
 assert signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
 state = Path(sys.argv[1])
 send = os.killpg
+terminated = []
 def checked(group, number):
     if number:
         try:
@@ -42,11 +43,17 @@ def checked(group, number):
         except ChildProcessError:
             (state / "unreserved").touch()
     send(group, number)
+    if number == signal.SIGTERM:
+        terminated.append(group)
 os.killpg = checked
 def grace():
-    end = time.monotonic() + 10
-    while not (state / "acknowledged").exists() and time.monotonic() < end:
+    if not terminated:
+        return
+    while not (state / "acknowledged").exists():
         time.sleep(0.02)
+    if sys.argv[3] == "1":
+        os.kill(os.getpid(), signal.SIGTERM)
+        (state / "signaled").touch()
 started = time.monotonic()
 clock = lambda: time.monotonic() if (state / "ready").exists() else started
 HOOK
@@ -119,7 +126,6 @@ class Links:
 class Suite:
     def __init__(self, state: Path, limit: float, resist: bool, signal_during_grace: bool = False, hook: str = "") -> None:
         self.state = state
-        self.signal_during_grace = signal_during_grace
         self.links = Links()
         self.events = self.links.events
         (state / "bin").mkdir()
@@ -129,8 +135,8 @@ class Suite:
         npm.chmod(0o755)
         self.runner = subprocess.Popen(
             ["perl", "-e", '$SIG{CHLD} = "IGNORE"; exec @ARGV or die "exec: $!"',
-             sys.executable, "-c", DRIVER.replace("HOOK", hook), str(state), str(limit)], cwd=ROOT,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+             sys.executable, "-c", DRIVER.replace("HOOK", hook), str(state), str(limit),
+             str(int(signal_during_grace))], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             env=dict(os.environ, PATH=f"{state / 'bin'}:{os.environ['PATH']}", PYTHONWARNINGS="ignore",
                      RUNNER_TEST_PORT=str(self.links.port), RUNNER_TEST_RESIST=str(int(resist))),
         )
@@ -141,11 +147,8 @@ class Suite:
             self.links.read()
             if {"ready launcher", "ready member"} <= set(self.events):
                 (self.state / "ready").touch()
-            acknowledged = self.state / "acknowledged"
-            if {"term launcher", "term member"} <= set(self.events) and not acknowledged.exists():
-                if self.signal_during_grace:
-                    self.runner.send_signal(signal.SIGTERM)
-                acknowledged.touch()
+            if {"term launcher", "term member"} <= set(self.events):
+                (self.state / "acknowledged").touch()
             if self.runner.poll() is not None and not self.links.selector.select(1):
                 break
         return set(wanted) <= set(self.events)
@@ -176,18 +179,19 @@ def test_timeout_kills_a_suite_that_survives_termination(start: list[Suite], tmp
     code, last = suite.finish()
     assert (code, last) == (124, "Browser suite timed out after 0.2 seconds")
     assert {"term launcher", "term member"} <= set(suite.events)
+    assert (tmp_path / "signaled").exists(), "the runner was not signaled during grace"
 
 
 def test_signaled_runner_stops_the_suite(start: list[Suite], tmp_path: Path) -> None:
     start.append(suite := Suite(tmp_path, 600, True))
-    assert suite.until("ready launcher", "ready member")
+    assert suite.until("ready launcher", "ready member"), f"suite did not start: {suite.events}"
     suite.runner.send_signal(signal.SIGTERM)
     assert suite.finish() == (143, "Browser suite stopped by signal 15")
 
 
 def test_launcher_exit_keeps_its_code_and_stops_the_rest(start: list[Suite], tmp_path: Path) -> None:
     start.append(suite := Suite(tmp_path, 600, False))
-    assert suite.until("ready launcher", "ready member")
+    assert suite.until("ready launcher", "ready member"), f"suite did not start: {suite.events}"
     suite.links.roles["launcher"].sendall(b"x")
     assert suite.finish() == (3, "")
     assert "launched with SIGCHLD ignored" not in suite.events
@@ -202,7 +206,7 @@ def test_signal_before_launch_starts_nothing(start: list[Suite], tmp_path: Path)
 
 def test_signal_recorded_with_launcher_exit_wins(start: list[Suite], tmp_path: Path) -> None:
     start.append(suite := Suite(tmp_path, 600, False, hook=SIGNAL_ON_LAUNCHER_EXIT))
-    assert suite.until("ready launcher", "ready member")
+    assert suite.until("ready launcher", "ready member"), f"suite did not start: {suite.events}"
     suite.links.roles["launcher"].sendall(b"0")
     assert suite.finish() == (143, "Browser suite stopped by signal 15")
     assert (tmp_path / "observed").exists(), "the launcher's exit was not observed"
