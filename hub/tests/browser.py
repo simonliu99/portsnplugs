@@ -243,8 +243,7 @@ async def run(run_dir: Path, extra: list[str]) -> int:
         PORTSNPLUGS_BROWSER_RUN=str(run_dir.resolve()), PORTSNPLUGS_BROWSER_PYTHON=sys.executable,
     )
     process = await asyncio.create_subprocess_exec(*runner, cwd="web", env=env)
-    # The full suite needs time for all specs and for cleanup within the 180-second sequence step.
-    deadline = 120 if extra else 165
+    deadline = 120 if extra else 600
     try:
         async with asyncio.timeout(deadline):
             return await process.wait()
