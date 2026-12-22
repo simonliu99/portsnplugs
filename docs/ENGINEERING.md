@@ -43,6 +43,12 @@ The read-only `.switchboard/probe` reports observations in `out/probe/capabiliti
 
 For a registered job, retrieve its `job.json` and `out/sequence/` with `run-queue artifacts`. Run `python3.13 scripts/sequence_evidence.py` with the job and sequence paths and the expected revision and tree recorded at submission. For a merge job include the submitted base and merge inputs. Use the `--case` value for a focused job. The verifier checks the successful job, exact sequence identity, ordered phase evidence, and required reports. For current Mac jobs, provide the saved `run-queue result` receipt with `--local-result` and the local sequence directory with `--run`. To measure the default layout locally, provide the complete output root with `--out`. Switchboard caps that tree at 1 GiB of regular files and 100 MiB compressed. Linux qualification requires retrieving the artifacts for both the full head and merge jobs.
 
+## Browser suite cleanup
+
+`hub/tests/browser.py` runs the Chromium suite in its own session and process group. After the suite's time limit, a signal to the runner, or the launcher's own exit, every process in that group is gone, or the last line says some may still be running and the run exits nonzero. Chromium has its own group and normally exits with Playwright, so a frozen Chromium may be left running. A job's stop signals reach only the runner on the Mac worker and in a direct run, so the suite is also left running when the runner is frozen, gets SIGKILL, or reaches the sequence step's own limit.
+
+The runner watches the launcher with `WNOWAIT`, which leaves it unreaped and reserves its group number until the last real signal is sent. In `hub/tests/test_browser_runner.py`, each fake suite process holds a connection to the test. End of file on it shows the process is gone, and closing it makes the process exit, so no case signals a recorded process ID.
+
 ## Focused checks
 
 Use `--case` for a focused run with the same cleanliness rules. The sequence builds and installs the prerequisites of its selected case.
