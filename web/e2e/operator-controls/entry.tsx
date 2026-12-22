@@ -139,6 +139,7 @@ function Screen() {
   const correlated = closed && result.boundary !== null && observation?.sample_boundary !== null
     && observation?.sample_boundary !== undefined && observation.sample_boundary >= result.boundary;
   const current = observation?.quality === 'current' && (!pending || correlated);
+  const historical = !current && Boolean(observation?.state);
   const sourceQuality: Schema['SourceState']['quality'] = current ? 'fresh' : observation?.state ? 'stale' : 'unknown';
   const pdus = view?.pdus.map((pdu) => pdu.asset.id === 'strip-a' && observation ? ({
     ...pdu,
@@ -164,11 +165,15 @@ function Screen() {
       {error && <p role="alert">{error}</p>}
       {pending && <p role="status">{closed ? 'Outcome: ' + result.outcome : 'Outcome pending'}</p>}
       <p aria-label="Synthetic observation">
-        {current ? 'Current' : observation?.state ? 'Historical' : 'Unavailable'}
+        {current ? 'Current' : historical ? 'Historical' : 'Unavailable'}
         {observation?.state && <> · {observation.state} · <ObservationTime value={observation.sampled_at} now={Date.now()} /></>}
       </p>
-      {(scope === 'outlet' || node) && pdus && <PowerStrips pdus={pdus} fromNode={Boolean(node)} />}
-      {(scope === 'port' || node) && view && <Switches switches={view.switches} fromNode={Boolean(node)} />}
+      {scope === 'outlet' && pdus?.map((pdu) => (
+        <PowerStrips key={pdu.asset.id} pdus={[pdu]} historical={historical && pdu.asset.id === 'strip-a'}
+          fromNode={Boolean(node)} />
+      ))}
+      {(scope === 'port' || node) && view && <Switches switches={view.switches}
+        historical={historical && scope === 'port'} fromNode={Boolean(node)} />}
       {draft && opener.current && (
         <AppDialog open title="Confirm synthetic action" opener={opener.current}
           onOpenChange={(open) => { if (!open) setDraft(null); }}

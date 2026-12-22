@@ -74,6 +74,8 @@ async def serve(directory: Path, static: Path) -> None:
                     peer.auto_effect = False
                 case "poll":
                     assert await asyncio.to_thread(harness.observations.poll, OUTLET)
+                case "poll-port":
+                    assert await asyncio.to_thread(harness.observations.poll, PORT)
                 case "settle":
                     peer.settle(peer.handoffs[-1], apply=True)
                     await asyncio.to_thread(harness.attest, command["token"], OUTLET, "off")
