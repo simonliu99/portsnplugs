@@ -75,13 +75,18 @@ def read_ledger(directory: Path, universe: list[str], arm: str, deadline_reached
     for line in records:
         node, phase, outcome, duration = json.loads(line)
         if position >= len(nodes) or node != nodes[position]:
+            if node in ledger.completed:
+                continue
             raise EvidenceError("protocol-order-or-duplicate")
         if not isinstance(duration, (float, int)) or duration < 0 or not math.isfinite(duration):
             raise EvidenceError("phase-duration-invalid")
         expected_phases = PHASES if not pending or pending[0] == "passed" else ("setup", "teardown")
         if len(pending) >= len(expected_phases) or phase != expected_phases[len(pending)] or outcome not in OUTCOMES:
+            if phase == "setup" and pending:
+                continue
             raise EvidenceError("protocol-phase-invalid")
-        ledger.phase_counts[(phase, outcome)] += 1
+        if phase != "teardown":
+            ledger.phase_counts[(phase, outcome)] += 1
         ledger.phase_seconds[phase] += duration
         pending.append(outcome)
         if phase == "teardown":

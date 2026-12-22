@@ -45,7 +45,7 @@ class Budget:
 
     @property
     def work_deadline(self) -> float:
-        return self.deadline - CLEANUP_SECONDS
+        return self.deadline
 
     def work_remaining(self) -> float:
         seconds = self.work_deadline - self.clock()
@@ -219,6 +219,7 @@ def run_phase(python: str, phase: str, workspace: Path, reference: Path, signal_
         problems = boundary.settle_case(unit, group, launcher, channel, members, control, proof,
                                         budget.deadline, primary is not None)
         data = os.pread(diagnostic.fileno(), 16 * 1024, 0)
+        print(data.decode("utf-8", errors="replace"), flush=True)
         services = list(boundary.SERVICE_RESULT.finditer(data))
         if len(services) == 1:
             proof.service = services[0].group().removeprefix(b"Finished with result: ").decode("ascii")
