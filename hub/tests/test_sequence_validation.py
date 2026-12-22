@@ -7,6 +7,7 @@ import subprocess
 import sys
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from typing import IO
 
 import pytest
@@ -230,6 +231,161 @@ def test_hosted_comparison_stops_and_checks_ready_unit(
     assert "worker=first state=started raw_exit=unavailable" in output
     assert "worker=second state=never-launched raw_exit=unavailable" in output
     assert "unpublished synthetic process data" not in output
+
+
+@pytest.mark.parametrize("event", [
+    "complete", "reference-deadline", "serial-deadline", "candidate-deadline",
+    "reference-cancel", "serial-cancel", "candidate-cancel", "outside-cancel",
+])
+def test_hosted_comparison_commits_terminal_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], event: str,
+) -> None:
+    first = "hub/tests/test_inventory_http.py::test_first"
+    second = "hub/tests/test_inventory_write.py::test_second"
+    selections = {"reference": [first, second], "serial": [first, second], "first": [first], "second": [second]}
+    manager_root = Path("/user.slice/user-1001.slice/user@1001.service")
+    outside_group = Path("/runner.scope")
+    cgroups = tmp_path / "cgroups"
+    cgroups.mkdir()
+    (cgroups / "cgroup.controllers").touch()
+    now = 100.0
+    cutoff = 0.0
+    signal_write = -1
+    peer_fd = -1
+    phase = ""
+    unit_path = Path()
+    settled: list[str] = []
+    waits: list[float] = []
+
+    def wakeup(fd: int) -> int:
+        nonlocal signal_write
+        old, signal_write = signal_write, fd
+        return old
+
+    class Outside:
+        pid = 8
+
+        def terminate(self) -> None:
+            if event == "outside-cancel":
+                os.write(signal_write, bytes([signal.SIGTERM]))
+
+        def wait(self, timeout: float) -> int:
+            assert timeout == 2
+            return -signal.SIGTERM
+
+    class Launcher:
+        pid = 19
+
+        def wait(self, timeout: float) -> int:
+            assert timeout > 0
+            return 0
+
+    def launch(command: list[str], *, stdin: int, stdout: int, stderr: IO[bytes] | int) -> Launcher | Outside:
+        nonlocal phase, unit_path, cutoff, peer_fd
+        if command[0] == sys.executable:
+            assert command[-1] == "import signal; signal.pause()"
+            return Outside()
+        phase, directory = command[-4:-2]
+        unit = next(arg.removeprefix("--unit=") for arg in command if arg.startswith("--unit="))
+        unit_path = manager_root / hub_boundary.SERVICE_SLICE / unit
+        cutoff = now + 420
+        assert stdin == stdout and float(command[-1]) == cutoff - 10
+        peer_fd = os.dup(stdout)
+        stack.callback(os.close, peer_fd)
+        os.write(peer_fd, comparison.LEADER.pack(17))
+        for role in ("first", "second") if phase == "candidate" else (phase,):
+            work = Path(directory) / role
+            work.mkdir()
+            write_json(work / "worker.json", {"state": "exited", "exit": 0})
+            write_json(work / "collection.json", selections[role])
+            write_json(work / "session.json", {"exit": 0, "ledger_seconds": 0.01})
+            (work / "outcomes.jsonl").write_text("".join(
+                json.dumps((node, step, "passed", 0.01)) + "\n"
+                for node in selections[role] for step in ("setup", "call", "teardown")
+            ))
+        return Launcher()
+
+    def ready(_fd: int, _signal_fd: int, deadline: float) -> None:
+        waits.append(deadline)
+        if len(waits) % 2 == 0:
+            assert os.read(peer_fd, 1) == b"s"
+
+    def settle(
+        _unit: str, group: Path, _launcher: Launcher, _channel: socket.socket, members: list[int],
+        _control: tuple[int, int, Path], proof: hub_boundary.CaseEvidence, deadline: float, failed: bool,
+    ) -> list[str]:
+        nonlocal now
+        assert not failed and proof.owned and proof.launcher == 0 and group == unit_path and members
+        assert deadline == cutoff and waits[-2:] == [cutoff - 10] * 2
+        proof.cleanup = "verified"
+        settled.append(phase)
+        if event == f"{phase}-cancel":
+            os.write(signal_write, bytes([signal.SIGTERM]))
+        if event == "reference-deadline" and phase == "reference":
+            now = cutoff
+        return []
+
+    def account(role: str, ledger: comparison.WorkerLedger) -> None:
+        nonlocal now
+        report_ledger(role, ledger)
+        if (event, role) in (("serial-deadline", "serial"), ("candidate-deadline", "second")):
+            now = cutoff
+
+    with ExitStack() as stack:
+        outside_r, outside_w = os.pipe()
+        stack.callback(os.close, outside_r)
+        stack.callback(os.close, outside_w)
+        pair = socket.socketpair
+        budget = comparison.Budget
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setenv("ImageOS", "ubuntu24")
+        monkeypatch.setenv("ImageVersion", "123.4")
+        monkeypatch.setattr(comparison, "sys", SimpleNamespace(platform="linux", executable=sys.executable))
+        monkeypatch.setattr(os, "pidfd_open", lambda _pid: os.dup(outside_r), raising=False)
+        monkeypatch.setattr(comparison.tempfile, "tempdir", str(tmp_path))
+        monkeypatch.setattr(comparison.signal, "set_wakeup_fd", wakeup)
+        monkeypatch.setattr(comparison.signal, "signal", lambda *_: hub_boundary.record_signal)
+        clock = SimpleNamespace(monotonic=lambda: now)
+        monkeypatch.setattr(comparison, "time", clock)
+        monkeypatch.setattr(hub_boundary, "time", clock)
+        monkeypatch.setattr(comparison, "Budget", lambda started: budget(started, lambda: now))
+        monkeypatch.setattr(comparison, "report_ledger", account)
+        monkeypatch.setattr(socket, "socketpair", lambda **_: pair())
+        monkeypatch.setattr(subprocess, "Popen", launch)
+        monkeypatch.setattr(subprocess, "run", lambda args, **_: subprocess.CompletedProcess(args, 0))
+        monkeypatch.setattr(hub_boundary, "CGROUPS", cgroups)
+        monkeypatch.setattr(hub_boundary, "manager", lambda *args, **_: subprocess.CompletedProcess(
+            args, 0, os.fsencode(manager_root), b"",
+        ))
+        monkeypatch.setattr(hub_boundary, "wait_readable", ready)
+        monkeypatch.setattr(hub_boundary, "inspect_unit", lambda *_: hub_boundary.UnitState(
+            True, False, str(unit_path), "unavailable",
+        ))
+        monkeypatch.setattr(hub_boundary, "populated", lambda _: True)
+        monkeypatch.setattr(hub_boundary, "cgroup", lambda _: outside_group)
+        monkeypatch.setattr(hub_boundary, "open_pidfd", lambda _: os.dup(outside_r))
+        monkeypatch.setattr(hub_boundary, "settle_case", settle)
+        monkeypatch.setattr(comparison, "register_leader", lambda _pid, _group, _: 17)
+        exit_code = comparison.main()
+
+    output = capsys.readouterr().out
+    assert ("parity=true" in output) == (event == "complete")
+    assert exit_code == (0 if event in ("complete", "serial-deadline") else 1)
+    if event.startswith("reference-") or event == "serial-cancel":
+        assert settled == (["reference"] if event.startswith("reference-") else ["reference", "serial"])
+    else:
+        assert settled == ["reference", "serial", "candidate"]
+    assert f"comparison_exit={exit_code} " in output
+    if event.endswith("-deadline"):
+        assert f"phase={event.removesuffix('-deadline')} exit=142 " in output
+    if event.endswith("-cancel") and event != "outside-cancel":
+        assert f"phase={event.removesuffix('-cancel')} exit=143 " in output
+    if event == "serial-deadline":
+        assert "serial_censored=true candidate_censored=false parity=false" in output
+    if event == "candidate-deadline":
+        assert "serial_censored=false candidate_censored=true parity=false" in output
+    if event == "outside-cancel":
+        assert "comparison_exit=1 error=cancellation-signal=15 " in output
 
 
 def executable(file: Path, body: str) -> None:

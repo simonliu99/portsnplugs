@@ -55,11 +55,21 @@ class Budget:
 
 
 @dataclass(frozen=True)
+class ComparisonCounts:
+    reference: int
+    serial_complete: int
+    candidate_complete: int
+    shared_complete: int
+    disagreements: int
+
+
+@dataclass(frozen=True)
 class PhaseResult:
     status: int
     cleanup_verified: bool
     seconds: float
     serial: WorkerLedger | None
+    counts: ComparisonCounts | None = None
 
 
 def roles(phase: str) -> tuple[str, ...]:
@@ -155,28 +165,26 @@ def emit_worker_state(phase: str, workspace: Path) -> bool:
     return passed
 
 
-def reconcile_candidate(status: int, first: WorkerLedger, second: WorkerLedger, serial: WorkerLedger,
-                        serial_status: int, universe: list[str]) -> int:
+def reconcile_candidate(first: WorkerLedger, second: WorkerLedger, serial: WorkerLedger,
+                        universe: list[str]) -> ComparisonCounts:
     if first.completed.keys() & second.completed.keys():
         raise EvidenceError("partitions-overlap")
     combined = first.completed | second.completed
     common = combined.keys() & serial.completed.keys()
     disagreements = sum(combined[node] != serial.completed[node] for node in common)
-    complete = len(combined) == len(universe) and status == 0
-    parity = complete and serial_status == 0 and len(common) == len(universe) and not disagreements
-    print(f"comparison reference={len(universe)} serial_complete={len(serial.completed)} "
-          f"candidate_complete={len(combined)} shared_complete={len(common)} disagreements={disagreements} "
-          f"serial_censored={str(serial_status == 142).lower()} "
-          f"candidate_censored={str(status == 142).lower()} parity={str(parity).lower()}", flush=True)
-    return status if status else int(not complete or disagreements > 0)
+    return ComparisonCounts(len(universe), len(serial.completed), len(combined), len(common), disagreements)
+
+
+def check_cancellation(signal_fd: int) -> None:
+    if select.select([signal_fd], [], [], 0)[0]:
+        raise boundary.Cancelled(os.read(signal_fd, 1)[0])
 
 
 def run_phase(python: str, phase: str, workspace: Path, reference: Path, signal_fd: int,
               manager_root: Path, control: tuple[int, int, Path], universe: list[str] | None = None,
               serial: PhaseResult | None = None) -> PhaseResult:
     budget = Budget(time.monotonic())
-    if select.select([signal_fd], [], [], 0)[0]:
-        raise boundary.Cancelled(os.read(signal_fd, 1)[0])
+    check_cancellation(signal_fd)
     workspace.mkdir()
     unit = f"portsnplugs-comparison-{uuid.uuid4().hex}.service"
     group = manager_root / boundary.SERVICE_SLICE / unit
@@ -229,61 +237,83 @@ def run_phase(python: str, phase: str, workspace: Path, reference: Path, signal_
 
     workers_ok = emit_worker_state(phase, workspace)
     cleanup_ok = proof.cleanup == "verified"
-    if isinstance(primary, boundary.Deadline):
-        status = 142
-    elif isinstance(primary, boundary.Cancelled):
-        status = 128 + primary.signum
-    elif primary is not None or not cleanup_ok or problems or not workers_ok:
-        status = 1
-    else:
-        status = 0
+    workers_complete = primary is None and cleanup_ok and not problems and workers_ok
     serial_ledger = None
+    counts = None
     if cleanup_ok and universe is not None:
         try:
             boundary.remaining(budget.deadline)
-            ledgers = {role: read_ledger(workspace / role, universe, role, status != 0) for role in roles(phase)}
+            ledgers = {role: read_ledger(workspace / role, universe, role, not workers_complete)
+                       for role in roles(phase)}
             for role, ledger in ledgers.items():
                 report_ledger(role, ledger)
             serial_ledger = ledgers.get("serial")
             if phase == "candidate":
                 if serial is None or serial.serial is None:
                     raise EvidenceError("serial-ledger-missing")
-                status = reconcile_candidate(status, ledgers["first"], ledgers["second"],
-                                             serial.serial, serial.status, universe)
-            boundary.remaining(budget.deadline)
+                counts = reconcile_candidate(ledgers["first"], ledgers["second"], serial.serial, universe)
         except FAILURES as exc:
             if primary is None:
                 proof.stage = "reconciliation"
                 primary = exc
-            if isinstance(exc, boundary.Deadline):
-                status = 142
-            elif status == 0:
-                status = 1
-    elapsed = budget.clock() - budget.started
+
+    finished = budget.clock()
+    if not isinstance(primary, boundary.Cancelled):
+        try:
+            check_cancellation(signal_fd)
+        except boundary.Cancelled as exc:
+            proof.stage = "finalization"
+            primary = exc
+    if primary is None and finished >= budget.deadline:
+        proof.stage = "finalization"
+        primary = boundary.Deadline("hub phase cutoff reached")
+    if isinstance(primary, boundary.Cancelled):
+        status = 128 + primary.signum
+    elif isinstance(primary, boundary.Deadline):
+        status = 142
+    elif primary is not None or not workers_complete:
+        status = 1
+    elif counts is not None and (counts.candidate_complete != counts.reference or counts.disagreements):
+        status = 1
+    else:
+        status = 0
+    elapsed = finished - budget.started
     print(f"phase={phase} exit={status} wall={elapsed:.3f} stage={proof.stage} "
           f"error={boundary.failure_label(primary) if primary is not None else 'none'} "
           f"launcher_exit={proof.launcher} service={proof.service} main={proof.main} "
           f"recovery_stop_exit={proof.recovery_stop} cleanup={proof.cleanup} "
           f"cleanup_detail={','.join(problems) if problems else 'none'}", flush=True)
-    return PhaseResult(status, cleanup_ok, elapsed, serial_ledger)
+    return PhaseResult(status, cleanup_ok, elapsed, serial_ledger, counts)
 
 
-def compare(python: str, work: Path, signal_fd: int, manager_root: Path, control: tuple[int, int, Path]) -> int:
+def compare(python: str, work: Path, signal_fd: int, manager_root: Path,
+            control: tuple[int, int, Path]) -> tuple[PhaseResult, PhaseResult] | None:
     reference = work / "reference-phase" / "reference" / "collection.json"
     universe_result = run_phase(python, "reference", work / "reference-phase", reference,
                                 signal_fd, manager_root, control)
-    if universe_result.status != 0:
-        return 1
+    if universe_result.status != 0 or not universe_result.cleanup_verified:
+        return None
     universe = read_nodeids(reference)
     print(f"reference_cases={len(universe)} comparison_order=serial,candidate caches=isolated os_cache=shared",
           flush=True)
     serial_phase = work / "serial-phase"
     serial = run_phase(python, "serial", serial_phase, reference, signal_fd, manager_root, control, universe)
     if not serial.cleanup_verified or serial.status not in (0, 142) or serial.serial is None:
-        return 1
+        return None
     candidate_phase = work / "candidate-phase"
     candidate = run_phase(python, "candidate", candidate_phase, reference, signal_fd, manager_root, control,
                           universe, serial)
+    return serial, candidate
+
+
+def report_comparison(serial: PhaseResult, candidate: PhaseResult) -> int:
+    counts = candidate.counts
+    if counts is not None:
+        parity = serial.status == candidate.status == 0 and counts.shared_complete == counts.reference
+        print(f"comparison reference={counts.reference} serial_complete={counts.serial_complete} "
+              f"candidate_complete={counts.candidate_complete} shared_complete={counts.shared_complete} "
+              f"disagreements={counts.disagreements} serial_censored={str(serial.status == 142).lower()} "
+              f"candidate_censored={str(candidate.status == 142).lower()} parity={str(parity).lower()}", flush=True)
     print(f"timing serial_seconds={serial.seconds:.3f} candidate_seconds={candidate.seconds:.3f}", flush=True)
     return int(candidate.status != 0 or not candidate.cleanup_verified)
 
@@ -303,36 +333,39 @@ def main() -> int:
                          and ".." not in manager_root.parts, "user service manager unavailable")
         print(f"image=ubuntu24/{image} phase_budget={PHASE_SECONDS} cleanup_reserve={CLEANUP_SECONDS}", flush=True)
         with ExitStack() as stack:
-            work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="portsnplugs-comparison-")))
-            dependencies = work / "dependencies"
-            dependencies.mkdir()
-            prepared = subprocess.run(["scripts/check"], check=False, timeout=720, env={
-                **os.environ, "PORTSNPLUGS_HOSTED_HUB_COMPARISON": "prepare",
-                "PORTSNPLUGS_COMPARISON_WORK": str(dependencies),
-            })
-            boundary.require(prepared.returncode == 0, f"portable preparation exit={prepared.returncode}")
-            print(f"comparison_preparation_seconds={time.monotonic() - started:.3f}", flush=True)
-            signal_fd, write_fd = os.pipe()
-            stack.callback(os.close, signal_fd)
-            stack.callback(os.close, write_fd)
-            os.set_blocking(write_fd, False)
-            stack.callback(signal.set_wakeup_fd, signal.set_wakeup_fd(write_fd))
-            for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-                stack.callback(signal.signal, signum, signal.signal(signum, boundary.record_signal))
-            control = subprocess.Popen([sys.executable, "-I", "-B", "-c", "import signal; signal.pause()"],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            try:
-                handle = boundary.open_pidfd(control.pid)
-                stack.callback(os.close, handle)
-                outside = (control.pid, handle, boundary.cgroup(control.pid))
-                result = compare(str(dependencies / "venv/bin/python"), work, signal_fd, manager_root, outside)
-            finally:
-                control.terminate()
-                control_exit = control.wait(timeout=2)
-                print(f"outside_control_exit={control_exit}", flush=True)
-                boundary.require(control_exit == -signal.SIGTERM, "outside control terminated unexpectedly")
-        print(f"comparison_exit={result} source_check_seconds={time.monotonic() - started:.3f}", flush=True)
-        return result
+            with tempfile.TemporaryDirectory(prefix="portsnplugs-comparison-") as directory:
+                work = Path(directory)
+                dependencies = work / "dependencies"
+                dependencies.mkdir()
+                prepared = subprocess.run(["scripts/check"], check=False, timeout=720, env={
+                    **os.environ, "PORTSNPLUGS_HOSTED_HUB_COMPARISON": "prepare",
+                    "PORTSNPLUGS_COMPARISON_WORK": str(dependencies),
+                })
+                boundary.require(prepared.returncode == 0, f"portable preparation exit={prepared.returncode}")
+                print(f"comparison_preparation_seconds={time.monotonic() - started:.3f}", flush=True)
+                signal_fd, write_fd = os.pipe()
+                stack.callback(os.close, signal_fd)
+                stack.callback(os.close, write_fd)
+                os.set_blocking(write_fd, False)
+                stack.callback(signal.set_wakeup_fd, signal.set_wakeup_fd(write_fd))
+                for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                    stack.callback(signal.signal, signum, signal.signal(signum, boundary.record_signal))
+                control = subprocess.Popen([sys.executable, "-I", "-B", "-c", "import signal; signal.pause()"],
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    handle = boundary.open_pidfd(control.pid)
+                    stack.callback(os.close, handle)
+                    outside = (control.pid, handle, boundary.cgroup(control.pid))
+                    phases = compare(str(dependencies / "venv/bin/python"), work, signal_fd, manager_root, outside)
+                finally:
+                    control.terminate()
+                    control_exit = control.wait(timeout=2)
+                    print(f"outside_control_exit={control_exit}", flush=True)
+                    boundary.require(control_exit == -signal.SIGTERM, "outside control terminated unexpectedly")
+            check_cancellation(signal_fd)
+            result = report_comparison(*phases) if phases is not None else 1
+            print(f"comparison_exit={result} source_check_seconds={time.monotonic() - started:.3f}", flush=True)
+            return result
     except FAILURES as exc:
         label = str(exc) if isinstance(exc, EvidenceError) else boundary.failure_label(exc)
         print(f"comparison_exit=1 error={label} source_check_seconds={time.monotonic() - started:.3f}", flush=True)
