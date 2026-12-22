@@ -67,7 +67,7 @@ def read_ledger(directory: Path, universe: list[str], arm: str, deadline_reached
     if nodes != expected:
         raise EvidenceError("collection-order-or-coverage")
     records = rows.read_text(encoding="utf-8").splitlines(keepends=True) if rows.exists() else []
-    if records and not records[-1].endswith("\n") and deadline_reached:
+    if records and not records[-1].endswith("\n"):
         records.pop()
         ledger.truncated = True
     pending: list[str] = []
@@ -76,7 +76,7 @@ def read_ledger(directory: Path, universe: list[str], arm: str, deadline_reached
         node, phase, outcome, duration = json.loads(line)
         if position >= len(nodes) or node != nodes[position]:
             raise EvidenceError("protocol-order-or-duplicate")
-        if not isinstance(duration, (float, int)) or duration < 0 or not math.isfinite(duration):
+        if type(duration) not in (float, int) or duration < 0 or not math.isfinite(duration):
             raise EvidenceError("phase-duration-invalid")
         expected_phases = PHASES if not pending or pending[0] == "passed" else ("setup", "teardown")
         if len(pending) >= len(expected_phases) or phase != expected_phases[len(pending)] or outcome not in OUTCOMES:
@@ -91,10 +91,16 @@ def read_ledger(directory: Path, universe: list[str], arm: str, deadline_reached
     ledger.incomplete = len(nodes) - len(ledger.completed)
     if not deadline_reached and (ledger.incomplete or ledger.truncated):
         raise EvidenceError("protocol-incomplete")
+    if not deadline_reached and any(ledger.phase_counts[phase, "failed"] for phase in PHASES):
+        raise EvidenceError("protocol-failed")
     session = directory / "session.json"
     if session.is_file():
-        value = json.loads(session.read_text(encoding="utf-8"))["ledger_seconds"]
-        if not isinstance(value, (float, int)) or not math.isfinite(value) or value < 0:
+        outcome = json.loads(session.read_text(encoding="utf-8"))
+        exit_code = outcome["exit"]
+        if type(exit_code) is not int or (not deadline_reached and exit_code != 0):
+            raise EvidenceError("session-exit-invalid")
+        value = outcome["ledger_seconds"]
+        if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
             raise EvidenceError("ledger-overhead-invalid")
         ledger.overhead = float(value)
     elif not deadline_reached:

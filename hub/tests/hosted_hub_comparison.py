@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import select
 import signal
 import socket
@@ -21,7 +20,6 @@ from hub.tests.hosted_hub_evidence import (
     EvidenceError,
     WorkerLedger,
     read_ledger,
-    read_nodeids,
     report_ledger,
     write_json,
 )
@@ -38,10 +36,11 @@ FAILURES = boundary.CASE_ERRORS + (EvidenceError, ValueError, KeyError)
 class Budget:
     started: float
     clock: Callable[[], float] = time.monotonic
+    seconds: int = PHASE_SECONDS
 
     @property
     def deadline(self) -> float:
-        return self.started + PHASE_SECONDS
+        return self.started + self.seconds
 
     @property
     def work_deadline(self) -> float:
@@ -68,8 +67,7 @@ class PhaseResult:
     status: int
     cleanup_verified: bool
     seconds: float
-    serial: WorkerLedger | None
-    counts: ComparisonCounts | None = None
+    ledgers: dict[str, WorkerLedger]
 
 
 def roles(phase: str) -> tuple[str, ...]:
@@ -131,15 +129,14 @@ def execute_unit(phase: str, workspace: Path, reference: Path, cutoff: float) ->
     return 0 if all(code == 0 for code in results) else 1
 
 
-def unit_command(python: str, phase: str, workspace: Path, reference: Path, unit: str,
-                 budget: Budget) -> list[str]:
+def unit_command(root: Path, child: list[str], unit: str, budget: Budget) -> list[str]:
     return [
         "/usr/bin/env", "LC_ALL=C", "systemd-run", "--user", "--no-ask-password", "--pipe", "--wait",
         "--collect", "--expand-environment=no", f"--unit={unit}", f"--slice={boundary.SERVICE_SLICE}",
         "--service-type=exec", "--property=KillMode=control-group", "--property=TimeoutStartSec=3s",
         "--property=TimeoutStopSec=2s", f"--property=RuntimeMaxSec={budget.work_remaining():.6f}s",
-        f"--working-directory={ROOT}", "/usr/bin/env", "-i", "LC_ALL=C.UTF-8", f"PATH={os.environ['PATH']}",
-        python, "-B", "-m", MODULE, "unit", phase, str(workspace), str(reference), str(budget.work_deadline),
+        f"--working-directory={root}", "/usr/bin/env", "-i", "LC_ALL=C.UTF-8", f"PATH={os.environ['PATH']}",
+        *child,
     ]
 
 
@@ -180,16 +177,15 @@ def check_cancellation(signal_fd: int) -> None:
         raise boundary.Cancelled(os.read(signal_fd, 1)[0])
 
 
-def run_phase(python: str, phase: str, workspace: Path, reference: Path, signal_fd: int,
-              manager_root: Path, control: tuple[int, int, Path], universe: list[str] | None = None,
-              serial: PhaseResult | None = None) -> PhaseResult:
-    budget = Budget(time.monotonic())
+def run_phase(root: Path, child: list[str], phase: str, workspace: Path, signal_fd: int,
+              manager_root: Path, control: tuple[int, int, Path], budget: Budget,
+              universe: list[str] | None = None) -> PhaseResult:
     check_cancellation(signal_fd)
     workspace.mkdir()
     unit = f"portsnplugs-comparison-{uuid.uuid4().hex}.service"
     group = manager_root / boundary.SERVICE_SLICE / unit
     events = boundary.CGROUPS / group.relative_to("/") / "cgroup.events"
-    command = unit_command(python, phase, workspace, reference, unit, budget)
+    command = unit_command(root, child, unit, budget)
     proof = boundary.CaseEvidence()
     primary: Exception | None = None
     members: list[int] = []
@@ -235,23 +231,17 @@ def run_phase(python: str, phase: str, workspace: Path, reference: Path, signal_
         except boundary.PreflightFailure:
             proof.main = "unavailable"
 
-    workers_ok = emit_worker_state(phase, workspace)
+    workers_ok = phase == "prepare" or emit_worker_state(phase, workspace)
     cleanup_ok = proof.cleanup == "verified"
     workers_complete = primary is None and cleanup_ok and not problems and workers_ok
-    serial_ledger = None
-    counts = None
+    ledgers: dict[str, WorkerLedger] = {}
     if cleanup_ok and universe is not None:
         try:
             boundary.remaining(budget.deadline)
-            ledgers = {role: read_ledger(workspace / role, universe, role, not workers_complete)
-                       for role in roles(phase)}
-            for role, ledger in ledgers.items():
+            for role in roles(phase):
+                ledger = read_ledger(workspace / role, universe, role, not workers_complete)
+                ledgers[role] = ledger
                 report_ledger(role, ledger)
-            serial_ledger = ledgers.get("serial")
-            if phase == "candidate":
-                if serial is None or serial.serial is None:
-                    raise EvidenceError("serial-ledger-missing")
-                counts = reconcile_candidate(ledgers["first"], ledgers["second"], serial.serial, universe)
         except FAILURES as exc:
             if primary is None:
                 proof.stage = "reconciliation"
@@ -273,8 +263,6 @@ def run_phase(python: str, phase: str, workspace: Path, reference: Path, signal_
         status = 142
     elif primary is not None or not workers_complete:
         status = 1
-    elif counts is not None and (counts.candidate_complete != counts.reference or counts.disagreements):
-        status = 1
     else:
         status = 0
     elapsed = finished - budget.started
@@ -283,101 +271,16 @@ def run_phase(python: str, phase: str, workspace: Path, reference: Path, signal_
           f"launcher_exit={proof.launcher} service={proof.service} main={proof.main} "
           f"recovery_stop_exit={proof.recovery_stop} cleanup={proof.cleanup} "
           f"cleanup_detail={','.join(problems) if problems else 'none'}", flush=True)
-    return PhaseResult(status, cleanup_ok, elapsed, serial_ledger, counts)
+    return PhaseResult(status, cleanup_ok, elapsed, ledgers)
 
-
-def compare(python: str, work: Path, signal_fd: int, manager_root: Path,
-            control: tuple[int, int, Path]) -> tuple[PhaseResult, PhaseResult] | None:
-    reference = work / "reference-phase" / "reference" / "collection.json"
-    universe_result = run_phase(python, "reference", work / "reference-phase", reference,
-                                signal_fd, manager_root, control)
-    if universe_result.status != 0 or not universe_result.cleanup_verified:
-        return None
-    universe = read_nodeids(reference)
-    print(f"reference_cases={len(universe)} comparison_order=serial,candidate caches=isolated os_cache=shared",
-          flush=True)
-    serial_phase = work / "serial-phase"
-    serial = run_phase(python, "serial", serial_phase, reference, signal_fd, manager_root, control, universe)
-    if not serial.cleanup_verified or serial.status not in (0, 142) or serial.serial is None:
-        return None
-    candidate_phase = work / "candidate-phase"
-    candidate = run_phase(python, "candidate", candidate_phase, reference, signal_fd, manager_root, control,
-                          universe, serial)
-    return serial, candidate
-
-
-def report_comparison(serial: PhaseResult, candidate: PhaseResult) -> int:
-    counts = candidate.counts
-    if counts is not None:
-        parity = serial.status == candidate.status == 0 and counts.shared_complete == counts.reference
-        print(f"comparison reference={counts.reference} serial_complete={counts.serial_complete} "
-              f"candidate_complete={counts.candidate_complete} shared_complete={counts.shared_complete} "
-              f"disagreements={counts.disagreements} serial_censored={str(serial.status == 142).lower()} "
-              f"candidate_censored={str(candidate.status == 142).lower()} parity={str(parity).lower()}", flush=True)
-    print(f"timing serial_seconds={serial.seconds:.3f} candidate_seconds={candidate.seconds:.3f}", flush=True)
-    return int(candidate.status != 0 or not candidate.cleanup_verified)
-
-
-def main() -> int:
-    started = time.monotonic()
-    try:
-        image = os.environ.get("ImageVersion", "")
-        boundary.require(sys.platform == "linux" and hasattr(os, "pidfd_open") and os.getuid() != 0
-                         and os.environ.get("GITHUB_ACTIONS") == "true", "unprivileged hosted Linux required")
-        boundary.require(os.environ.get("ImageOS") == "ubuntu24" and re.fullmatch(r"[0-9.]+", image) is not None,
-                         "Ubuntu 24.04 runner image unavailable")
-        boundary.require((boundary.CGROUPS / "cgroup.controllers").is_file(), "cgroup v2 required")
-        manager = boundary.manager("show", "--property=ControlGroup", "--value", deadline=started + 10)
-        manager_root = Path(os.fsdecode(manager.stdout).strip())
-        boundary.require(manager.returncode == 0 and manager_root.is_absolute() and len(manager_root.parts) > 1
-                         and ".." not in manager_root.parts, "user service manager unavailable")
-        print(f"image=ubuntu24/{image} phase_budget={PHASE_SECONDS} cleanup_reserve={CLEANUP_SECONDS}", flush=True)
-        with ExitStack() as stack:
-            with tempfile.TemporaryDirectory(prefix="portsnplugs-comparison-") as directory:
-                work = Path(directory)
-                dependencies = work / "dependencies"
-                dependencies.mkdir()
-                prepared = subprocess.run(["scripts/check"], check=False, timeout=720, env={
-                    **os.environ, "PORTSNPLUGS_HOSTED_HUB_COMPARISON": "prepare",
-                    "PORTSNPLUGS_COMPARISON_WORK": str(dependencies),
-                })
-                boundary.require(prepared.returncode == 0, f"portable preparation exit={prepared.returncode}")
-                print(f"comparison_preparation_seconds={time.monotonic() - started:.3f}", flush=True)
-                signal_fd, write_fd = os.pipe()
-                stack.callback(os.close, signal_fd)
-                stack.callback(os.close, write_fd)
-                os.set_blocking(write_fd, False)
-                stack.callback(signal.set_wakeup_fd, signal.set_wakeup_fd(write_fd))
-                for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-                    stack.callback(signal.signal, signum, signal.signal(signum, boundary.record_signal))
-                control = subprocess.Popen([sys.executable, "-I", "-B", "-c", "import signal; signal.pause()"],
-                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                try:
-                    handle = boundary.open_pidfd(control.pid)
-                    stack.callback(os.close, handle)
-                    outside = (control.pid, handle, boundary.cgroup(control.pid))
-                    phases = compare(str(dependencies / "venv/bin/python"), work, signal_fd, manager_root, outside)
-                finally:
-                    control.terminate()
-                    control_exit = control.wait(timeout=2)
-                    print(f"outside_control_exit={control_exit}", flush=True)
-                    boundary.require(control_exit == -signal.SIGTERM, "outside control terminated unexpectedly")
-            check_cancellation(signal_fd)
-            result = report_comparison(*phases) if phases is not None else 1
-            print(f"comparison_exit={result} source_check_seconds={time.monotonic() - started:.3f}", flush=True)
-            return result
-    except FAILURES as exc:
-        label = str(exc) if isinstance(exc, EvidenceError) else boundary.failure_label(exc)
-        print(f"comparison_exit=1 error={label} source_check_seconds={time.monotonic() - started:.3f}", flush=True)
-        return 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 6 and sys.argv[1] in ("unit", "worker"):
-        function = execute_unit if sys.argv[1] == "unit" else execute_worker
-        try:
-            sys.exit(function(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]), float(sys.argv[5])))
-        except FAILURES as error:
-            print(boundary.failure_label(error), file=sys.stderr)
-            sys.exit(1)
-    sys.exit(main())
+    if len(sys.argv) != 6 or sys.argv[1] not in ("unit", "worker"):
+        sys.exit(2)
+    function = execute_unit if sys.argv[1] == "unit" else execute_worker
+    try:
+        sys.exit(function(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]), float(sys.argv[5])))
+    except FAILURES as error:
+        print(boundary.failure_label(error), file=sys.stderr)
+        sys.exit(1)
