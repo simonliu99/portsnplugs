@@ -354,7 +354,7 @@ def test_oversized_datagram_is_discarded(monkeypatch: pytest.MonkeyPatch) -> Non
         requests.append(sim.open_request(ACCOUNT, packet))
         return [bytes(snmp.DATAGRAM_LIMIT + 1), valid(requests[-1])]
 
-    async def run() -> tuple[snmp.Binding, ...]:
+    async def run() -> tuple[snmp.Binding, ...] | str:
         loop = asyncio.get_running_loop()
         receive = loop.sock_recv
 
@@ -373,11 +373,12 @@ def test_oversized_datagram_is_discarded(monkeypatch: pytest.MonkeyPatch) -> Non
                 target = Target("::1", peer.getsockname()[1], SentryOptions())
                 async with usm.connect(target, user()) as client:
                     return await client.get((NAME,))
+            except ReaderFailure as error:
+                return error.code
             finally:
                 await stop(serving)
 
-    row, = asyncio.run(run())
-    assert row.value == b"synthetic"
+    assert asyncio.run(run()) == (snmp.Binding(NAME, ber.OCTETS, b"synthetic"),)
     assert received[0] == 65_508 and len(received) == 2 and len(requests) == 1
 
 
