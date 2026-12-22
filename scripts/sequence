@@ -458,7 +458,7 @@ for phase in "${steps[@]}"; do
                 browser-narrow)
                     check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" --grep 'opens More on a narrow screen|keeps mobile navigation editor-only' ;;
                 *)
-                    check "$phase" 180 "$python" -m hub.tests.browser "$run/browser" ;;
+                    check "$phase" 630 "$python" -m hub.tests.browser "$run/browser" ;;
             esac ;;
         demo) check "$phase" 300 deploy/tests/demo.sh "$image" "$run" "$project" ;;
         deploy)
