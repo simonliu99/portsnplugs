@@ -5,6 +5,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from hub.tests import hosted_hub_boundary as hub_boundary
 from hub.tests import hosted_hub_comparison as comparison
 from hub.tests.hosted_hub_evidence import (
     EvidenceError,
+    WorkerLedger,
     read_ledger,
     read_nodeids,
     report_ledger,
@@ -325,7 +327,7 @@ def test_hosted_comparison_commits_terminal_outcome(
             now = cutoff
         return []
 
-    def account(role: str, ledger: comparison.WorkerLedger) -> None:
+    def account(role: str, ledger: WorkerLedger) -> None:
         nonlocal now
         report_ledger(role, ledger)
         if (event, role) in (("serial-deadline", "serial"), ("candidate-deadline", "second")):
@@ -342,9 +344,9 @@ def test_hosted_comparison_commits_terminal_outcome(
         monkeypatch.setenv("ImageVersion", "123.4")
         monkeypatch.setattr(comparison, "sys", SimpleNamespace(platform="linux", executable=sys.executable))
         monkeypatch.setattr(os, "pidfd_open", lambda _pid: os.dup(outside_r), raising=False)
-        monkeypatch.setattr(comparison.tempfile, "tempdir", str(tmp_path))
-        monkeypatch.setattr(comparison.signal, "set_wakeup_fd", wakeup)
-        monkeypatch.setattr(comparison.signal, "signal", lambda *_: hub_boundary.record_signal)
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        monkeypatch.setattr(signal, "set_wakeup_fd", wakeup)
+        monkeypatch.setattr(signal, "signal", lambda *_: hub_boundary.record_signal)
         clock = SimpleNamespace(monotonic=lambda: now)
         monkeypatch.setattr(comparison, "time", clock)
         monkeypatch.setattr(hub_boundary, "time", clock)
