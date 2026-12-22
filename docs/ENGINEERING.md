@@ -8,12 +8,14 @@ Run the worker checks and merge gate as Switchboard local jobs using the project
 
 The full sequence checks dependency advisories, installs the Python and web lockfiles, builds the image, checks its pinned build inputs and replays the publish workflow's promotion step against a local registry, extracts its assets for the browser harness, checks hub and web lint and types, and checks generated API types. It then runs the hub tests, Chromium UI tests, staged demo upgrade and startup cases, the generic HTTPS container cases, the packaged Firefox setup and sign-in smoke case, the shipped-file deploy case on host port 8443, the authenticated demo browser check, packaged recovery, the Compose inventory export and seed round trip, the packaged live snapshot check, the readers cases against Debian's NUT and net-snmp servers, the staged portability cases, and the deployment guide smoke checks. The migration and staged upgrade tests load legacy volumes from `fixtures/compat/`. The summary records the exact revision, tree, time, exit codes, and each suite's final count. Compare the first line with the revision and tree recorded at submission.
 
+Before approving a migration that adds a SQLite trigger or constraint, check production writes, compatibility fixture SQL, and test setup SQL against the proposed schema. If test setup needs to change, preserve the behavioral assertions it enables.
+
 ## Sequence run layout
 
 - **Run directory.** Pass a fresh absolute path with `scripts/sequence --run <directory>`. When the worker provides `RUN_QUEUE_OUT` and the invocation omits `--run`, the default is `$RUN_QUEUE_OUT/sequence`. The sequence rejects relative paths and uses `mkdir` to create the directory, so the parent must exist and the run directory must be new.
 - **Queue shim.** The sequence uses the executable absolute `RUN_QUEUE_BIN` supplied by the worker for its job membership check, plan, and steps. On macOS, an unset variable selects the existing agent-workflow wrapper in the user's checkout.
 - **Run root.** Each step writes `<step>.log` for output and `<step>.time` for `time -p` timing directly under the run root. Steps can also place artifact files and directories there, such as `browser/`, `osv/`, `image-inputs/`, `container-*/`, `portability-*/`, `readers*/`, `image-id`, `api.generated.ts`, and `schema.json`. The sequence uses one run directory without nested sequence runs.
-- **Registered-job work directory.** When the run uses the worker's default layout, the venv, downloaded browsers, pytest working files, downloaded scanner and parser, Go caches, and temporary staged-image archive live in a private work directory beside `out/`. Logs, timings, reports, and the summary stay under `out/sequence/`. The wrapper removes that work directory on normal exit and catchable termination.
+- **Registered-job work directory.** When the run uses the worker's default layout, the venv, downloaded browsers, pytest working files, downloaded scanner and parser, synthetic release-check working files, Go caches, and temporary staged-image archive live in a private work directory beside `out/`. Logs, timings, reports, and the summary stay under `out/sequence/`. The wrapper removes that work directory on normal exit and catchable termination.
 - **Summary header.** Before any step, `summary.txt` starts with `revision <commit> tree <tree>` for the checkout the run builds. The second line is `load <uptime output>`.
 - **First steps.** The full sequence and every `--case` start with `checkout`. A run that reaches its first step records a `checkout exit=… wall=…` row in `summary.txt` and writes regular `checkout.log` and `checkout.time` files at the run root. Selections that use host Python run `host-python` next and require CPython 3.13. The step tries `python3.13` on the job's `PATH` first, then `python3`. It records the chosen absolute path and version or stops the run before installs, Docker or case work. Both command names use the chosen interpreter for the rest of the sequence, including when creating the run's virtual environment.
 - **Step rows.** Each step appends `<step> exit=<rc> wall=<s>s last=<last line of the log>` to `summary.txt`, followed by its timing lines.
@@ -39,6 +41,8 @@ The serving image builds explicitly for `linux/arm64`. The full sequence checks 
 
 Use `scripts/sequence --list-cases` to obtain the full plan and focused case list for task review. Its columns are case name, ordered phases, and required capabilities. The full sequence uses the `full` row. The other rows correspond to `--case` values and include their prerequisite phases.
 
+When changing Linux worker prerequisites or probe coverage, trace the selected sequence phases into their nested runners and cases. Distinguish commands run on the worker host from commands run inside containers.
+
 The read-only `.switchboard/probe` reports observations in `out/probe/capabilities.tsv` after Switchboard grants the probe task. It checks the Linux distribution, job toolchain, host `shasum`, Docker and builder facts, browser prerequisites, and the current port listener state. It reports the locked Chromium headless shell and Firefox versions and build revisions from `web/playwright-browsers.tsv`. The web dependency phase compares those pins with the package's browser manifest after the locked npm install. Use the probe results to select candidates for the full jobs. Actual builds and execution establish platform support and browser launches. Worker configuration and full qualification establish port isolation.
 
 For a registered job, retrieve its `job.json` and `out/sequence/` with `run-queue artifacts`. Run `python3.13 scripts/sequence_evidence.py` with the job and sequence paths and the expected revision and tree recorded at submission. For a merge job include the submitted base and merge inputs. Use the `--case` value for a focused job. The verifier checks the successful job, exact sequence identity, ordered phase evidence, and required reports. For current Mac jobs, provide the saved `run-queue result` receipt with `--local-result` and the local sequence directory with `--run`. To measure the default layout locally, provide the complete output root with `--out`. Switchboard caps that tree at 1 GiB of regular files and 100 MiB compressed. Linux qualification requires retrieving the artifacts for both the full head and merge jobs.
@@ -54,6 +58,7 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 - Run the hub workspace's lint or type checks with `hub-lint` or `hub-types`.
 - Use `bash-statements` to check Bash source with the pinned parser and its fixture controls. The check discovers regular Git files with an absolute Bash shebang, `/usr/bin/env bash`, or `/usr/bin/env -S bash`, including nonignored untracked files in a working-tree run. Handle each `[[ ]]` or `(( ))` status explicitly in a condition, an AND or OR list that consumes it, or as the direct final statement of a function. The check excludes POSIX shell files, symlinks, gitlinks, comments, heredoc bodies, quoted scripts and runtime-generated code. POSIX `test` and `[ ]`, arithmetic expansions, and arithmetic `for` headers are outside its rule. It requires curl and HTTPS access to GitHub release assets.
 - Claim the Docker resource for `container-setup-firefox`, which installs the locked Firefox build and verifies first-account setup, sign-in, and session restoration after reloading the packaged HTTPS site.
+- Run `release-check` with a cached, pinned Gitleaks archive. It checks synthetic Git histories, both scan passes, owner term dispositions, receipts, and the documented push block.
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.
 - Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its steps against a synthetic registry, attestation store and verifier, from staging by digest through attestation, verification and promotion. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision, source, and license labels. Every sequence selection that builds the image checks those labels.
 - Claim Docker resources for `dependency-licenses`. It checks the installed notices and project license as the staged ARM64 image's serving user and compares the exported ARM64 and AMD64 reports with the committed audit. The full sequence runs these checks too. Run the offline policy tests with `dependency-license-policy`.
@@ -117,3 +122,179 @@ scripts/dependency-licenses render-audit --amd64 "$RUN/dependency-licenses/linux
 ```
 
 Set `RUN` to the absolute path of the completed report export. Run `dependency-licenses` and the full sequence on the pushed revision containing the updated audit.
+
+## Release check
+
+Use Python 3.13 and the platform's Gitleaks 8.30.1 tarball from the [Gitleaks release](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1). Save the archive in scratch before running the check. Set `GITLEAKS_ARCHIVE` to its absolute path for the owner commands and pass `PORTSNPLUGS_GITLEAKS_ARCHIVE` with the same value in the local sequence job's environment. Both entry points verify the platform's pinned SHA-256 before extraction, then verify the executable reports 8.30.1. An omitted archive argument selects the same platform archive under the `portsnplugs` directory in `$XDG_CACHE_HOME` or `$HOME/.cache`.
+
+Pause agent pushes to the public repository and close the release pull request and any other open pull requests before taking the snapshot. GitHub can update pull request refs as branches move. Keep the pause through postflight. The coordinator approves the digest of a clean owner-mode receipt for the release pull request's merge commit. This procedure precedes the tag push, which starts the publishing workflow. Refs can change between preflight and the push. Postflight detects drift after publishing has started. A user with tag ruleset bypass can publish outside this procedure.
+
+### Prepare the owner term file
+
+```sh
+set -eu
+checks="$HOME/portsnplugs-checks/62"
+umask 077
+mkdir -p "$checks"
+[ -f "$checks/owner-terms.txt" ] || { echo "create $checks/owner-terms.txt, one private literal per line" >&2; exit 2; }
+chmod 600 "$checks/owner-terms.txt"
+```
+
+The term file and dispositions stay outside Git worktrees and have mode `0600`. Write one literal per line with at least three characters and no blank lines. The checker strips spaces, tabs, and carriage returns at line ends. It folds ASCII letter case for matching and hashes the stripped terms in order with LF separators. A change to the terms or their order requires another review. The check matches raw bytes, including content covered by an approved scanner gap.
+
+### Check the release candidate
+
+Run from the checkout at the candidate commit. Set `VERSION` to the release tag name.
+
+```sh
+set -eu
+umask 077
+version="${VERSION:?set VERSION, for example v0.1.0}"
+checks="$HOME/portsnplugs-checks/62"
+checkout=$(git rev-parse --show-toplevel)
+git -C "$checkout" rev-parse -q --verify "refs/tags/$version" >/dev/null || git -C "$checkout" tag -a "$version" -m "$version"
+run=$(mktemp -d "$checks/$version.XXXXXX")
+rc=0
+perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 1200 python3.13 "$checkout/scripts/release_check.py" check --tag "$version" --terms "$checks/owner-terms.txt" --dispositions "$checks/owner-dispositions.tsv" --run "$run" --scanner-archive "${GITLEAKS_ARCHIVE:?set GITLEAKS_ARCHIVE to the cached archive}" || rc=$?
+echo "run $run"
+if [ -f "$run/receipt.txt" ]; then shasum -a 256 "$run/receipt.txt"; fi
+exit "$rc"
+```
+
+The check exits 0 for clean, 1 for findings, and 2 for an incomplete or refused run. Share the validated receipt and its digest with the coordinator. Keep the run path and the `private` directory local. That directory can contain paths, ref names, raw Git output and scanner diagnostics. The transient `release-check-` directory is removed after child processes are reaped. A hard kill can leave it behind.
+
+Review `terms-private.tsv` when dispositions are missing or the term digest changes. Start `owner-dispositions.tsv` with the exact line from `terms-header.txt`. Add tab-separated rows with the kind and one-based term line, followed by the fields below and a class of `public-by-design`, `owner-accepted-exposure`, or `false-positive`.
+
+| Kind | Fields after the term line | Scope |
+| --- | --- | --- |
+| `content` | Blob ID, path, introducing commit ID | The exact introduction |
+| `content-reuse` | Blob ID, path | All introductions of those bytes at that path |
+| `path` | Full path | The tree path |
+| `ref` | Full ref name | The ref, including a candidate tag |
+| `commit` | Commit ID | The commit object |
+| `tag` | Tag object ID | The annotated tag object |
+| `identity` | No additional fields | The term inside a parsed Git identity |
+
+A name has object line zero. Other locations report their LF-delimited line in the raw object. The private location file gives the term line, kind, object, line, introducing commit, path or ref, and disposition status. Keep this file private even when it contains names that include the matched literal.
+
+### Publish the approved tag
+
+Run on macOS after the coordinator approves the receipt digest. Set `RUN` to the owner-local check directory and `RECEIPT_SHA256` to the approved digest. Git authenticates to the fixed HTTPS origin with the credential already stored in the macOS keychain.
+
+```sh
+set -eu
+umask 077
+run="${RUN:?set RUN to the check run directory}"
+approved="${RECEIPT_SHA256:?set RECEIPT_SHA256 to the digest the coordinator approved}"
+checkout=$(git rev-parse --show-toplevel)
+dest=https://github.com/simonliu99/portsnplugs.git
+perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 python3.13 "$checkout/scripts/release_check.py" confirm --stage pre --run "$run" --receipt-sha256 "$approved"
+[ "$(grep -c '' "$run/push-input.txt")" = 1 ] || { echo "push input has the wrong form" >&2; exit 2; }
+handoff=$(cat "$run/push-input.txt")
+printf '%s\n' "$handoff" | grep -Eqx 'tag v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4} object [0-9a-f]{40}' || { echo "push input has the wrong form" >&2; exit 2; }
+version=${handoff#tag }; version=${version%% *}
+tag_object=${handoff##* }
+push_dir=$(mktemp -d)
+trap 'rm -rf "$push_dir"' EXIT
+trap 'rm -rf "$push_dir"; exit 2' HUP INT TERM
+mkdir "$push_dir/home"
+isolated() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 env -i HOME="$push_dir/home" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@" || exit $?; }
+isolated init -q --bare --template= "$push_dir/push.git"
+isolated -C "$push_dir/push.git" fetch -q --no-tags "$checkout" "refs/tags/${version}:refs/tags/${version}"
+[ "$(isolated -C "$push_dir/push.git" rev-parse "refs/tags/$version")" = "$tag_object" ] || { echo "local tag differs from the receipt" >&2; exit 2; }
+isolated -C "$push_dir/push.git" remote add public "$dest"
+config=$(isolated -C "$push_dir/push.git" config --list --show-scope) || { echo "push config has a non-local scope" >&2; exit 2; }
+scopes=$(printf '%s\n' "$config" | cut -f1 | sort -u)
+[ "$scopes" = local ] || { echo "push config has a non-local scope" >&2; exit 2; }
+endpoint=$(isolated -C "$push_dir/push.git" remote get-url --push public)
+[ "$endpoint" = "$dest" ] || { echo "push endpoint differs from the public repository" >&2; exit 2; }
+isolated -c credential.helper= -c credential.https://github.com.helper=osxkeychain -c http.followRedirects=false -C "$push_dir/push.git" push --no-follow-tags public "${tag_object}:refs/tags/${version}"
+perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 python3.13 "$checkout/scripts/release_check.py" confirm --stage post --run "$run" --receipt-sha256 "$approved"
+cat "$run/confirm.txt"
+```
+
+The temporary bare repository uses an empty Git configuration environment, disables HTTP redirects, and checks the effective HTTPS push URL before transfer. It fetches only the candidate tag from the local checkout, verifies the approved object ID, and supplies exactly that ID in the push refspec. The isolated Git function exits explicitly with Git's failure status so zsh runs the EXIT cleanup. The push uses Git's default TLS verification and refuses to replace a conflicting remote tag. An SSH workflow would require a separate review of the pinned GitHub host keys, strict host-key checking, fixed host, disabled proxies and ambient client configuration, and an explicit identity.
+
+Retry a failed or interrupted push by rerunning the whole publish block. Preflight accepts its own existing line for the receipt and the same tag already at the destination. If postflight reports `readback-drift`, run a new check from the tagged commit. After the coordinator approves the new receipt, run both confirmation stages without pushing. A stale unpublished local tag can be recreated at current master after `tag-peel` or `head-not-master`. Stop for coordinator review if the same name is already published at another object or an endpoint guard refuses. If a snapshot drifts before publishing, take a new snapshot and obtain a new approval.
+
+### Records and coverage
+
+The receipt uses ten LF-terminated lines in order.
+
+| Line | Fields |
+| --- | --- |
+| `revision` | Commit and tree IDs, production or test mode |
+| `candidate` | Tag name and object ID, or `none` for both, and whether the tag was already published |
+| `remote` | Fixed HTTPS origin, snapshot ref count and canonical listing SHA-256 |
+| `scanner` | Gitleaks version, archive SHA-256 and the four policy file SHA-256 values |
+| `coverage` | Commits, annotated tags, trees, blobs, introductions, merge introductions, typed names, snapshot refs, exports, cleared gaps, approved local links and unresolved gaps |
+| `canaries` | Expected and observed counts |
+| `secrets` | Total findings, excepted, unexcepted, path-rule, name findings, unused exceptions and identity emails |
+| `terms` | Owner or none, term lines, locations, dispositioned and undispositioned |
+| `time` | Pacific timestamp with PST or PDT |
+| `result` | Clean and exit 0, finding and exit 1, or incomplete with a reason code and exit 2 |
+
+Counts are decimal with up to nine digits. Object IDs use 40 lowercase hex characters and digests use 64. The tag has three numeric components of one to four digits, prefixed with `v`. A clean receipt has zero unexcepted, path-rule, name and undispositioned term findings. Its canary counts both equal the export count and its ref counts match. It has zero unresolved gaps. A finding receipt has at least one of those findings. The secret finding total equals the sum of the excepted, unexcepted, path-rule and name counts. The term location total equals the sum of dispositioned and undispositioned counts.
+
+Release acceptance requires the approved receipt SHA-256 and a `confirm.txt` with exactly two lines from that run. Both confirmation lines contain the stage, receipt SHA-256, tag object ID, `result ok exit 0` and a Pacific timestamp. The postflight line also records `case fresh` or `case published-before-check` and `drift 0`. The preflight writes the verified tag name and object as `tag <version> object <id>` in `push-input.txt`.
+
+| Input | Coverage and evidence |
+| --- | --- |
+| Blobs and commits | A typed reachable-object inventory reconciles with the NUL-delimited combined diff walk. Synthetic controls cover merge-only additions, identical restored blobs and pull refs. |
+| Trees and names | Visited trees reconcile with the inventory, with tests for empty subtrees, unsafe entries, and separate path and ref names. |
+| Annotated tags | The snapshot's annotated tags and the candidate object are scanned. Preflight and postflight bind the tag, peeled commit, tree and exact ref listing to the approved receipt. |
+| Whole-input scanning | Each wrapper at or below 99,000 bytes is one export. Each applicable pass must return its final-line canary. Synthetic long-span controls cover the pinned cross-line rules and long single-line findings. |
+| Historical npm origins | The tree walk selects every version at `web/package-lock.json` across the checked ref snapshot, regardless of size. The checker classifies each distinct regular blob once and uses the combined-diff introductions for finding locations. |
+| Path rules | Constructed basenames preserve the five path-rule classes. Path-only findings still apply when a content gap clears the bytes for scanning. |
+| Terms | Owner literals match raw bytes of in-scope blobs, commits and tags, plus every typed name. Blob matches are expanded to each introduction. |
+| Push isolation | The documented block is replayed in zsh against synthetic repositories to check endpoint and scope refusal, exact object transfer, cleanup and retry. |
+
+A scanner gap needs a hand-reviewed row in `scripts/release-check-gaps.tsv` for the exact kind, object ID, introducing commit ID or `-` for a commit or tag object, and issue. The scanner gap kinds are `binary`, `lfs`, `gitlink`, and `oversize`. For an oversized npm lockfile, review the dependency versions, resolved origins and any URL userinfo before approving its `oversize` row.
+
+A lockfile must be a regular blob containing strict UTF-8 JSON, an integer `lockfileVersion` of `3`, and a `packages` object with object values. Duplicate decoded keys, non-JSON numeric constants and non-Boolean package `link` flags make an input unsupported. Explicit `resolved` values require a string beginning with `https://registry.npmjs.org/` and no URL userinfo. Each nonroot package with `link: true` counts as one finding unless it qualifies under the reviewed historical exception. Other `resolved` fields remain independently subject to the registry check.
+
+D62-3 approves one `local-link` entry in blob `5aa3494b2387fa4563382ee2e5b5dfa800ed73af`, introduced only at `web/package-lock.json` in `e77d56e4c3cc13ee919493df1f15250f08c6a754`. The exact `#62` disposition covers `node_modules/@simonliu99/core` with Boolean `link: true` and literal target `vendor/core`. An inherited merge preserves that introduction set. A copy, restoration or merge that selects the same bytes with a mode different from both parents adds an introduction and invalidates the exception. The receipt counts the approved link separately. Approve scanner size gaps independently for every introduction that needs one.
+
+The empty package key may omit `resolved` as root metadata. D62-4 approves the seven exact omissions below. The local descriptor supplies the target for the reviewed link. The six bundled children belong to the explicitly resolved public-registry `@tailwindcss/oxide-wasm32-wasi` archive. Each child's exact fallback name and version also parse as a named registry version. The checker uses the reviewed blob and key pairs directly.
+
+| Blob | Exact package key | Reviewed source |
+| --- | --- | --- |
+| `5aa3494b2387fa4563382ee2e5b5dfa800ed73af` | `vendor/core` | Concrete local descriptor |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core` | `@emnapi/core@1.11.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/runtime` | `@emnapi/runtime@1.11.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/wasi-threads` | `@emnapi/wasi-threads@1.2.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@napi-rs/wasm-runtime` | `@napi-rs/wasm-runtime@1.2.2` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@tybys/wasm-util` | `@tybys/wasm-util@0.10.3` |
+| `3ae81260316ddc549e4c878afd05a2128969bd86` | `node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/tslib` | `tslib@2.8.1` |
+
+For every other nonroot non-link entry, omitting `resolved` makes the version unsupported. Changing the bytes, including formatting, requires explicit supported resolutions or a new owner-approved disposition and checker review for each retained omission in that blob. The receipt binds the checker to the reviewed revision and tree and binds the TSV to `gaps-sha256`.
+
+The receipt counts each unresolved lockfile origin once per blob as an unexcepted finding. The owner's `private/findings.tsv` expands each origin to every introduction of that blob. Each `lockfile-origin` row carries the blob ID, introducing commit and path, with the usual owner-term path redaction. These rows use pass, line and column zero and a dash for the scanner rule. They omit the raw resolution value. Several origins at the same introduction can produce identical location rows.
+
+An unreadable or unsupported lockfile version causes exit 2 with `lockfile-content`, including binary and LFS content and a symlink, directory or gitlink at the lockfile path. A scanner gap clears only the applicable export requirement. The owner term pass still scans raw in-scope object bytes covered by a gap. Missing Git objects retain their `missing-object` refusal.
+
+The checker records gap counts before an unresolved binary, LFS or size gap blocks export preparation. Within that branch, `lockfile-content` takes precedence when pending, and the receipt records zero exports and canaries. When export can proceed, failures in either scanner pass or the owner term pass retain their own refusal reasons and the counts reached so far. After those passes finish, a pending `lockfile-content` takes precedence over a pending `gitlink`. Either takes precedence over findings. The historical gitlink at the path reviewed in issue #63 retains its exact scanner gap disposition.
+
+Exceptions in `scripts/release-check-exceptions.tsv` bind a rule, object ID, line and column to a reviewed class. Path, ref and path-rule findings cannot use that file. Author, committer and tagger email matches inside parsed identity addresses are counted separately. The check excludes image layers, the registry, hosted logs and artifacts, historical gitlink target contents and encoded owner literals. A Gitleaks MIME skip refuses the release with `canary-missing`. That refusal has no gap row form. A scanner pin change requires review of the default rule families, path rules, archive detection and all archive pins.
+
+### Scanner maintenance
+
+The checker writes complete records to temporary files before replacing the destination. It starts each child in its own process session and defers interrupt handling until it registers the child. Cleanup signals the process group even if its leader has already exited.
+
+The two Git `cat-file` batches and `diff-tree --stdin` read from private temporary files in the transient work directory. The checker rewinds each request before launch and closes its copy of the file after launch while the child drains the request through stdin.
+
+The project configuration copies five path-scoped rules from Gitleaks 8.30.1. [Freemius](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L598), [Terraform](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2333), [Kubernetes](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2443), [NuGet](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2665), [PKCS #12](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml#L2724)
+
+The commit and tag identity check accounts for Gitleaks anchoring columns at the preceding newline for wrapped lines. Each synthetic case uses its own repository and run directory. The ignore-file control uses the real second-pass report to verify the fingerprint with the export root in the path before testing suppression. The MIME, inline allowance, and output isolation controls also run the real scanner.
+
+### Refusal codes
+
+| Area | Codes |
+| --- | --- |
+| Invocation and inputs | `usage`, `run-dir`, `checkout-dirty`, `platform`, `scanner-digest`, `scanner-version`, `exceptions-format`, `gaps-format` |
+| Snapshot and objects | `endpoint`, `clone`, `snapshot-mismatch`, `shallow`, `grafts`, `replace-ref`, `ref-target`, `tag-target`, `missing-object`, `diff-framing`, `inventory-mismatch`, `tree-inventory-mismatch`, `unsafe-name`, `tree-mode` |
+| Candidate | `tag-missing`, `tag-lightweight`, `tag-name`, `tag-peel`, `head-not-master`, `head-not-in-snapshot`, `tag-published-mismatch` |
+| Scan | `binary`, `lfs`, `gitlink`, `oversize`, `lockfile-content`, `scanner-exit`, `scanner-report`, `unknown-export`, `canary-missing`, `canary-count`, `ambiguous-coordinates` |
+| Owner data | `terms-format`, `terms-empty`, `terms-mode`, `terms-worktree`, `dispositions-missing`, `dispositions-format`, `terms-changed` |
+| Process and output | `unsafe-output`, `interrupted`, `internal` |
+| Confirm | `receipt-digest`, `receipt-format`, `receipt-invariant`, `receipt-not-release`, `remote`, `snapshot-hash`, `local-tag`, `confirm-exists`, `confirm-sequence`, `snapshot-drift`, `readback-tag`, `readback-drift` |
