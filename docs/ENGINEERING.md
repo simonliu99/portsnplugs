@@ -29,7 +29,7 @@ The Worker run entry in the [project block](../AGENTS.md) lists the paths whose 
 
 - `docs-smoke` reads the deployment, engineering and contributor guides, and no sequence step reads `AGENTS.md`. `README.md` takes the full sequence because the image build also checks its license grant.
 - Hub test files import helpers from each other, so a changed test file runs the whole hub suite through `portable-checks`. Shared helpers such as `hub/tests/browser.py`, `hub/tests/support.py` and `hub/tests/sim/` take the full sequence because the Chromium or Docker steps also use them.
-- Browser specs in `web/e2e` and `web/src` take the full sequence because several spec files open each page and no focused case runs the whole Chromium suite. Hub runtime code takes it because the Chromium and container steps run that code.
+- `web/src` takes the full sequence because several browser specs open each page and no focused case runs the whole Chromium suite. The browser specs in `web/e2e` also take the full sequence, which keeps the table short. Hub runtime code takes it because the Chromium and container steps run that code.
 
 Update the table in the same pull request as any change to the cases or coverage it relies on.
 
