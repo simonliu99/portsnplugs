@@ -7,7 +7,7 @@ from hashlib import file_digest
 import tarfile
 from pathlib import Path
 
-BASE = "cb4d5efb4c082c6cf4f2467e6e7f222690db2ae6"
+BASE = "ea214805fd0578ca517a3a33b9264683c05e54fc"
 PROJECTION = """
 import json
 import sys
@@ -87,7 +87,7 @@ def main(run: Path, static: Path) -> None:
         assert assets
         for asset in assets:
             assert b"test-operator-controls" not in asset.read_bytes()
-    print(f"4 baseline controls passed at {BASE}: stock routes and OpenAPI, migrations, generated types, Vite graph")
+    print(f"4 baseline cases passed at {BASE}: stock routes and OpenAPI, migrations, generated types, Vite graph")
 
 
 if __name__ == "__main__":
