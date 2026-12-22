@@ -1554,7 +1554,7 @@ export interface components {
             /** Last Attempt At */
             last_attempt_at: string | null;
             /** Failure */
-            failure: ("timeout" | "unavailable" | "invalid_reply" | "identity_mismatch" | "clock_uncertain" | "too_large" | "auth_failed" | "refused" | "unsupported" | "reader_error" | "certificate_unconfirmed" | "certificate_mismatch" | "credential_missing") | null;
+            failure: ("timeout" | "unavailable" | "invalid_reply" | "identity_mismatch" | "clock_uncertain" | "too_large" | "auth_failed" | "refused" | "unsupported" | "reader_error" | "certificate_unconfirmed" | "certificate_mismatch" | "credential_missing" | "engine_time") | null;
             /** Reason Code */
             reason_code: ("certificate_mismatch" | "identity_mismatch" | "time_uncertain" | "awaiting_observation" | "read_failed" | "capture_time_unknown" | "expired") | null;
         };
