@@ -4,7 +4,7 @@ Ports and Plugs supports packaged fixture transports and transport-free live sit
 
 Use `scripts/check` for the same locked installs, lint, type checks, generated API comparison, Bash statement check, and hub tests as the maintainer sequence. The portable pull request workflow invokes that runner. See the [contributor guide](../CONTRIBUTING.md) for source prerequisites and when to run the maintainer sequence on contributions.
 
-Run the worker sequence and merge gate as Switchboard local jobs using the project block in AGENTS.md. Use a single token for the job purpose, such as `issue-2-worker-sequence`. The run verifies there are no gitlinks in the clean pushed checkout or the recorded clean merge checkout before building. Give each current Mac local job a fresh absolute `--run` directory. Reserve the checkout until its run has finished.
+Run the worker checks and merge gate as Switchboard local jobs using the project block in AGENTS.md. The gate is always the full sequence, on the merge tree of one pull request or of a train of two to four. Use a single token for the job purpose, such as `issue-2-worker-sequence`. The run verifies there are no gitlinks in the clean pushed checkout or the recorded clean merge checkout before building. Give each current Mac local job a fresh absolute `--run` directory. Reserve the checkout until its run has finished.
 
 The full sequence checks dependency advisories, installs the Python and web lockfiles, builds the image, checks its pinned build inputs and replays the publish workflow's promotion step against a local registry, extracts its assets for the browser harness, checks hub and web lint and types, and checks generated API types. It then runs the hub tests, Chromium UI tests, staged demo upgrade and startup cases, the generic HTTPS container cases, the packaged Firefox setup and sign-in smoke case, the shipped-file deploy case on host port 8443, the authenticated demo browser check, packaged recovery, the Compose inventory export and seed round trip, the packaged live snapshot check, the readers cases against Debian's NUT and net-snmp servers, the staged portability cases, and the deployment guide smoke checks. The migration and staged upgrade tests load legacy volumes from `fixtures/compat/`. The summary records the exact revision, tree, time, exit codes, and each suite's final count. Compare the first line with the revision and tree recorded at submission.
 
@@ -22,6 +22,16 @@ The full sequence checks dependency advisories, installs the Python and web lock
 - **Stage receipts.** The workflow's `scripts/lead-stage` writes a separate receipt directory for job results. It holds `<job id>.json`, `<job id>.json.err`, and its own `summary.txt`. The receipt summary starts with the workflow checkout's revision and tree, records a successful job as `job <id> passed exit 0`, and ends with `stage result <rc> members <n>`. The receipt has no sequence step logs or `steps:` and `result:` lines.
 
 Update this section in the same pull request whenever `scripts/sequence` changes these conventions.
+
+## Worker selection
+
+The Worker run entry in the [project block](../AGENTS.md) lists the paths whose worker run uses focused cases and the steps left to the merge gate. Every other change takes the full sequence. The table follows what the tests cover:
+
+- `docs-smoke` reads the deployment, engineering and contributor guides, and no sequence step reads `AGENTS.md`. `README.md` takes the full sequence because the image build also checks its license grant.
+- Hub test files import helpers from each other, so a changed test file runs the whole hub suite through `portable-checks`. Shared helpers such as `hub/tests/browser.py`, `hub/tests/support.py` and `hub/tests/sim/` take the full sequence because the Chromium or Docker steps also use them.
+- `web/src` takes the full sequence because several browser specs open each page and no focused case runs the whole Chromium suite. The browser specs in `web/e2e` also take the full sequence, which keeps the table short. Hub runtime code takes it because the Chromium and container steps run that code.
+
+Update the table in the same pull request as any change to the cases or coverage it relies on.
 
 ## Linux worker qualification
 
