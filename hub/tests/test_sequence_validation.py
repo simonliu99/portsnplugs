@@ -415,7 +415,7 @@ def test_full_selector_includes_release_check() -> None:
     ("control-browser", "  4 passed (21.5s)", "  4 failed"),
     ("control-baseline", f"4 baseline cases passed at {SHA}: stock routes", f"Baseline compared at {SHA}"),
     ("control-containment", "2 cases passed: packaged demo and live HTTPS isolation", "0 cases passed"),
-])
+], ids=("browser", "baseline", "containment"))
 def test_control_readback_requires_passing_cases(tmp_path: Path, phase: str, passing: str, uncounted: str) -> None:
     phases = evidence.sequence_phases(phase)
     assert phases[-1] == phase
@@ -424,7 +424,8 @@ def test_control_readback_requires_passing_cases(tmp_path: Path, phase: str, pas
         run_dir.mkdir()
         summary = [f"revision {SHA} tree {TREE}", "load fixture"]
         for name in phases:
-            line = {"checkout": "Source gitlinks 0", "hub-tests": "7 passed in 1.00s", phase: last}.get(name, "ready")
+            counted = "1 case passed" if name in evidence.CASE_PHASES else "ready"
+            line = {"checkout": "Source gitlinks 0", phase: last}.get(name, counted)
             (run_dir / f"{name}.log").write_text(f"{line}\n")
             (run_dir / f"{name}.time").write_text("real 1.0\nuser 1.0\nsys 0.0\n")
             summary.append(f"{name} exit=0 wall=1s last={line}")
