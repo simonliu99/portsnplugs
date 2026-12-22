@@ -1504,7 +1504,7 @@ def term_input(f: Fixture, label: str) -> None:
     assert TERM.decode() not in f.output.lower()
 
 
-@case("R1", "R2a", "R2b", "R2c", "R2d", "R2e", "R2f", "R2g", "R3", "R4", "R5", "R6",
+@case("R1", "R2a", "R2b", "R2c", "R2d", "R2e", "R2f", "R2g", "R2h", "R3", "R4", "R5", "R6",
       "R7", "R8", "R9", "R10", "R12", "R13", "R14", "R15", "R17", "R18", "R19", "R20",
       "R22a", "R22b")
 def confirmation(f: Fixture, label: str) -> None:
@@ -1542,6 +1542,17 @@ def confirmation(f: Fixture, label: str) -> None:
         old, new = replacements[label]
         assert original.count(old) == 1
         f.receipt().write_text(original.replace(old, new, 1))
+        f.confirm(2, "receipt-invariant")
+    elif label == "R2h":
+        altered = original
+        for old, new in (("findings 0 excepted 0 unexcepted 0", "findings 1 excepted 0 unexcepted 1"),
+                         ("result clean reason none exit 0", "result finding reason none exit 0")):
+            assert altered.count(old) == 1
+            altered = altered.replace(old, new)
+        edited = rc.parse_receipt(altered.encode(), "receipt-format")
+        assert [edited[key] for key in ("findings", "excepted", "unexcepted", "result", "reason", "exit")] == [
+            "1", "0", "1", "finding", "none", "0"]
+        f.receipt().write_text(altered)
         f.confirm(2, "receipt-invariant")
     elif label == "R3":
         altered = original.replace("mode test", "mode production").replace(f.remote.as_uri(), rc.PUBLIC_URL)
