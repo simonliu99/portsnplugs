@@ -278,9 +278,24 @@ for phase in "${steps[@]}"; do
                 refresh-generation) tests=(hub/tests/test_refresh.py::test_late_result_cannot_cross_generation) ;;
                 auth-reads) tests=(hub/tests/test_auth.py::test_every_api_read_requires_session) ;;
                 auth-boundary) tests=(hub/tests/test_auth.py::test_login_logout_boundary) ;;
-                auth-limit) tests=(hub/tests/test_auth.py::test_rate_limits_persist_and_share_unknown_bucket) ;;
+                auth-limit)
+                    tests=(
+                        hub/tests/test_auth.py::test_rate_limits_persist_per_shard
+                        hub/tests/test_auth.py::test_ordinary_shard_rows_stay_bounded
+                        hub/tests/test_auth.py::test_spent_absent_group_preserves_other_absent_allowance
+                        hub/tests/test_auth.py::test_login_failure_response_parity
+                        hub/tests/test_auth.py::test_login_failure_verifier_work
+                        hub/tests/test_auth.py::test_login_ineligible_device_uses_ordinary_lane
+                        hub/tests/test_auth.py::test_first_refusal_audit_fault_rolls_back
+                        hub/tests/test_auth.py::test_browser_signin_names_use_distinct_groups
+                    ) ;;
                 auth-audit-bound) tests=(hub/tests/test_auth.py::test_throttled_attempts_write_one_audit_event_per_bucket_per_window) ;;
-                auth-availability) tests=(hub/tests/test_auth.py::test_sign_in_survives_failures_on_every_other_account) ;;
+                auth-availability)
+                    tests=(
+                        hub/tests/test_auth.py::test_sign_in_survives_failures_on_every_other_account
+                        hub/tests/test_auth.py::test_blind_names_cannot_block_fresh_sign_in
+                        hub/tests/test_auth.py::test_fresh_sign_in_succeeds_with_own_group_budget
+                    ) ;;
                 auth-known-browser)
                     tests=(
                         hub/tests/test_auth.py::test_known_browser_signs_in_while_its_account_is_locked_out
@@ -288,7 +303,11 @@ for phase in "${steps[@]}"; do
                     ) ;;
                 auth-known-browser-restart) tests=(hub/tests/test_auth.py::test_known_browser_survives_restart) ;;
                 auth-epochs) tests=(hub/tests/test_auth.py::test_sessions_revoke_or_expire) ;;
-                auth-reset-race) tests=(hub/tests/test_auth.py::test_reset_between_verification_and_session_publication) ;;
+                auth-reset-race)
+                    tests=(
+                        hub/tests/test_auth.py::test_reset_between_verification_and_session_publication
+                        hub/tests/test_auth.py::test_login_rechecks_verifier_and_recovery_before_session
+                    ) ;;
                 edit-permissions) tests=(hub/tests/test_inventory_http.py::test_mounted_inventory_write_matrix) ;;
                 read-thread) tests=(hub/tests/test_inventory_http.py::test_read_snapshot_survives_worker_thread_handoff) ;;
                 edit-demotion) tests=(hub/tests/test_inventory_http.py::test_real_cli_demotion_at_writer_lock) ;;
@@ -397,11 +416,13 @@ for phase in "${steps[@]}"; do
                     tests=(
                         hub/tests/test_backup.py::test_restore_revokes_known_browser
                         hub/tests/test_auth.py::test_known_browser_survives_restart
+                        hub/tests/test_backup.py::test_restored_shard_limits_apply_before_expiry
                     ) ;;
                 auth-attempt-migration)
                     tests=(
                         hub/tests/test_backup.py::test_v7_login_attempts_migrate_on_open_and_restore
                         hub/tests/test_backup.py::test_known_browser_cookie_is_stale_after_reupgrade
+                        hub/tests/test_backup.py::test_pre_shard_limits_on_start_and_restore
                     ) ;;
                 backup-plain|restore-wal) tests=(hub/tests/test_backup.py::test_plain_backup_copies_online) ;;
                 backup-credentials) tests=(hub/tests/test_backup.py::test_plain_backup_and_restore_preserve_reader_credential
