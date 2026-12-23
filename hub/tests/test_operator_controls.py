@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from hub.app import create_app
@@ -35,7 +36,16 @@ from hub.tests.operator_controls.peer import (
     Timeline,
 )
 from hub.tests.readers import query
-from hub.tests.support import ORIGIN, Account, TestClock, login, provision, seeded
+from hub.tests.support import (
+    INVENTORY,
+    ORIGIN,
+    Account,
+    TestClock,
+    login,
+    provision,
+    seeded,
+    write_headers,
+)
 from hub.tests.test_accounts import account_row, call, snapshot
 from hub.tests.test_machine_access import bearer, issue
 
@@ -914,7 +924,6 @@ def test_operator_reader_writer_order(tmp_path: Path, mutation: str, before_admi
     from hub.readers.device import Found
     from hub.readers.device import Target as ReaderTarget
     from hub.tests.readers import READERS, SITE_ID, reader_site
-    from hub.tests.support import INVENTORY, write_headers
 
     database, site = reader_site(tmp_path / "live")
     clock = TestClock()
@@ -1046,8 +1055,6 @@ def test_operator_late_reconciliation_cannot_close_later_hold(controls: Case) ->
 
 
 def test_operator_stop_disposition_precedes_next_reservation(controls: Case) -> None:
-    from fastapi import HTTPException
-
     peer = controls.peer
     peer.auto_effect = False
     with controls.run() as (harness, client):
@@ -1140,8 +1147,6 @@ def test_operator_stale_view_snapshot_cannot_inhibit_admission(controls: Case) -
 
 
 def test_operator_recovery_requires_same_ownership_interval(controls: Case, tmp_path: Path) -> None:
-    from fastapi import HTTPException
-
     copy = tmp_path / "recovery-copy.db"
     peer = controls.peer
     peer.auto_effect = False
@@ -1245,8 +1250,6 @@ def test_operator_stale_or_failed_verification_stays_held(controls: Case, fault:
 
 
 def test_operator_reconciliation_owns_the_hold_until_result_drains(controls: Case) -> None:
-    from fastapi import HTTPException
-
     peer = controls.peer
     peer.auto_effect = False
     with controls.run() as (harness, client):
@@ -1276,3 +1279,168 @@ def test_operator_reconciliation_owns_the_hold_until_result_drains(controls: Cas
         final = attempt(controls.database, next_proof["operation"])
         assert final["terminal_event"] is None and status(client, next_proof).json()["outcome"] == "held"
         assert len(peer.handoffs) == 2 and len(peer.effects) == 1
+
+
+def test_operator_handoff_is_inside_the_writer_and_stop_guard(controls: Case) -> None:
+    with controls.run() as (harness, client), closing(TestClient(client.app, base_url=ORIGIN)) as other:
+        login(other, controls.other)
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        seen: list[tuple[str, bool]] = []
+
+        def writer_free() -> bool:
+            try:
+                with closing(connect(controls.database, timeout=0)) as conn, transaction(conn, write=True):
+                    return True
+            except sqlite3.OperationalError:
+                return False
+
+        def stop_guard_free() -> bool:
+            free = controls.custody.lock.acquire(blocking=False)
+            if free:
+                controls.custody.lock.release()
+            return free
+
+        with ThreadPoolExecutor(max_workers=1) as elsewhere:
+            def at_handoff(_receipt: Receipt) -> None:
+                seen.append(("handoff writer", writer_free()))
+                seen.append(("handoff stop guard", elsewhere.submit(stop_guard_free).result(WAIT)))
+
+            def at_response(_receipt: Receipt) -> None:
+                seen.append(("response writer", writer_free()))
+                seen.append(("response read", other.get("/api/v1/power").status_code == 200))
+
+            controls.peer.before_handoff, controls.peer.before_response = at_handoff, at_response
+            assert confirm(client, security, proof).json() == {"outcome": "verified"}
+        assert seen == [
+            ("handoff writer", False), ("handoff stop guard", False), ("response writer", True), ("response read", True),
+        ]
+
+
+@pytest.mark.parametrize("purpose", ("verify", "reconcile"))
+def test_operator_custody_lost_during_settlement_keeps_hold(controls: Case, purpose: ReadPurpose) -> None:
+    peer = controls.peer
+    peer.auto_effect = purpose == "verify"
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+
+        def lose(current: ReadPurpose, _reading: Reading) -> None:
+            if current == purpose:
+                controls.custody.recovery_available = False
+
+        peer.after_read = lose
+        assert confirm(client, security, proof).json() == {"outcome": "held"}
+        if purpose == "reconcile":
+            peer.settle(peer.handoffs[0], apply=True)
+            harness.attest(cookie(client), OUTLET, "off")
+            assert reconcile(client, security, proof).status_code == 409
+        assert attempt(controls.database, proof["operation"])["terminal_event"] is None
+        assert len(peer.handoffs) == 1
+
+
+def test_operator_unsent_hold_reconciles_as_no_send(controls: Case) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        harness.fault = fail_at("after-reservation-commit", CommitLost())
+        assert confirm(client, security, proof).json() == {"outcome": "held"}
+        harness.fault = no_fault
+        harness.attest(cookie(client), OUTLET, "off")
+        assert reconcile(client, security, proof).json() == {"outcome": "no-send"}
+        assert status(client, proof).json()["outcome"] == "no-send"
+        no_handoff(controls.peer)
+
+
+@pytest.mark.parametrize("target", (OUTLET, PORT))
+def test_operator_open_hold_refuses_another_arm(controls: Case, target: Target) -> None:
+    controls.peer.auto_effect = False
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        assert confirm(client, security, proof).json() == {"outcome": "held"}
+        with pytest.raises(HTTPException, match="Synthetic action unavailable"):
+            arm(harness, client, target, "on" if target == OUTLET else "disabled")
+        with closing(connect(controls.database)) as conn, pytest.raises(sqlite3.IntegrityError, match="test_control_only_hold"):
+            with transaction(conn, write=True):
+                conn.execute("CREATE TEMP TABLE copied AS SELECT * FROM test_control_attempt")
+                conn.execute("UPDATE copied SET operation = ?, attempt_event = (SELECT min(id) FROM audit_events)", ("0" * 32,))
+                conn.execute("INSERT INTO test_control_attempt SELECT * FROM copied")
+        assert len(controls.peer.handoffs) == 1
+
+
+def test_operator_inhibited_view_is_not_current(controls: Case) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        assert harness.observations.poll(PORT)
+        assert view(client, PORT)["observation"]["quality"] == "current"
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+
+        def damage(stage: str) -> None:
+            if stage == "before-writer":
+                with closing(connect(controls.database)) as conn, transaction(conn, write=True):
+                    conn.execute("UPDATE test_control_observation SET boundary = boundary + 1 WHERE scope = 'outlet'")
+
+        harness.fault = damage
+        assert confirm(client, security, proof).json() == {"outcome": "unknown"}
+        shown = view(client, PORT)
+        assert shown["observation"]["quality"] == shown["sources"]["port"]["quality"] == "historical"
+        no_handoff(controls.peer)
+
+
+def test_operator_arm_deadline_bounds_a_fresh_proof(controls: Case) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, PORT, "disabled")
+        controls.ticks[0] = 55
+        proof = preview(client, security)
+
+        def expire(stage: str) -> None:
+            if stage == "before-writer":
+                controls.ticks[0] = 60
+
+        harness.fault = expire
+        assert confirm(client, security, proof).json() == {"outcome": "no-send"}
+        no_handoff(controls.peer)
+
+
+def test_operator_remap_fences_cached_and_held_polls(controls: Case) -> None:
+    with controls.run() as (harness, client), closing(TestClient(client.app, base_url=ORIGIN)) as other:
+        controls.enroll(harness, client)
+        admin = login(other, controls.other)
+        assert harness.observations.poll(PORT)
+        assert view(client, PORT)["observation"]["quality"] == "current"
+        held = Barrier()
+        controls.peer.after_read = lambda _purpose, _reading: held.hold()
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            late = workers.submit(harness.observations.poll, PORT)
+            try:
+                held.arrived()
+                ended = other.patch(
+                    INVENTORY + "/links/network-compute", headers=write_headers(other, admin), json={"end": True},
+                )
+                assert ended.status_code == 200, ended.text
+                assert view(client, PORT)["observation"]["quality"] == "historical"
+            finally:
+                held.release.set()
+            assert late.result(WAIT) is False
+        controls.peer.after_read = lambda _purpose, _reading: None
+        assert harness.observations.poll(PORT)
+        assert view(client, PORT)["observation"]["quality"] == "current"
+
+
+@pytest.mark.parametrize(
+    ("answered", "authenticated"), ((replace(OUTLET, peer="wrong"), True), (NEIGHBOR_OUTLET, True), (OUTLET, False)),
+    ids=("wrong-peer", "neighbor", "unauthenticated"),
+)
+def test_operator_misattributed_poll_is_refused(controls: Case, answered: Target, authenticated: bool) -> None:
+    with controls.run() as (harness, client):
+        controls.enroll(harness, client)
+        controls.peer.answers["poll"] = (answered, "off", authenticated)
+        assert not harness.observations.poll(OUTLET)
+        assert view(client, OUTLET)["observation"]["quality"] == "unavailable"
