@@ -68,11 +68,12 @@ class Observations:
             return False
         if not any(target.scope in aliases(pin.scope) for pin in self.custody.commissioned):
             return True
-        reviewed = conn.execute(
-            "SELECT recovery = reviewed_recovery FROM test_control_context WHERE singleton = 1",
-        ).fetchone()
+        stored = conn.execute("SELECT review FROM test_control_context WHERE singleton = 1").fetchone()
         with self.custody.lock:
-            return bool(reviewed and reviewed[0] and self.custody.reviewed == self.owner)
+            return bool(
+                stored and stored["review"] and stored["review"] == self.custody.review
+                and self.custody.reviewed == self.owner
+            )
 
     def view(self, conn: sqlite3.Connection, target: Target) -> Observation:
         row = row_for(conn, target.scope)

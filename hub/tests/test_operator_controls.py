@@ -1228,6 +1228,46 @@ def test_operator_view_spanning_recovery_remains_historical(controls: Case, tmp_
         assert view(browser, OUTLET)["observation"]["quality"] == "current"
 
 
+@pytest.mark.parametrize("shown", (PORT, NEIGHBOR_PORT, OUTLET, NEIGHBOR_OUTLET), ids=lambda target: target.scope)
+def test_operator_returning_owner_keeps_earlier_view_historical(controls: Case, tmp_path: Path, shown: Target) -> None:
+    target = PORT if shown.attribute == "admin" else OUTLET
+    before: Direction = "enabled" if target == PORT else "on"
+    desired: Direction = "disabled" if target == PORT else "off"
+    copy, custody = tmp_path / "other-volume.db", controls.custody
+    with controls.run() as (first, client):
+        controls.enroll(first, client)
+        assert first.observations.poll(target) and first.observations.poll(shown)
+        journal.snapshot(controls.database, copy)
+        with controls.run(database=copy, candidate=first.context[0]) as (second, browser):
+            security = controls.enroll(second, browser)
+            custody.retire(first.owner)
+            assert custody.claim(second.owner, fresh=False)
+            second.recover(custody.commissioned)
+            arm(second, browser, target, desired)
+            assert confirm(browser, security, preview(browser, security)).json() == {"outcome": "verified"}
+            late = Barrier()
+            first.fault = lambda stage: late.hold() if stage == "after-view-snapshot" else None
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                reading = workers.submit(view, client, shown)
+                try:
+                    late.arrived()
+                    custody.retire(second.owner)
+                    assert custody.claim(first.owner, fresh=False)
+                    first.recover(custody.commissioned)
+                finally:
+                    late.release.set()
+                earlier = reading.result(WAIT)
+        first.fault = no_fault
+        assert earlier["sources"][target.scope]["state"] == before
+        assert (earlier["observation"]["quality"], earlier["sources"][target.scope]["quality"]) == ("historical",) * 2
+        assert view(client, shown)["observation"]["quality"] == "historical"
+        assert first.observations.poll(target) and first.observations.poll(shown)
+        fresh = view(client, shown)
+        assert (fresh["observation"]["quality"], fresh["sources"][target.scope]["quality"]) == ("current",) * 2
+        assert fresh["sources"][target.scope]["state"] == desired
+        assert len(controls.peer.handoffs) == len(controls.peer.effects) == 1
+
+
 @pytest.mark.parametrize("fault", ("stale", "failed"))
 def test_operator_stale_or_failed_verification_stays_held(controls: Case, fault: str) -> None:
     def interrupt(purpose: ReadPurpose, _proof: Reading) -> None:

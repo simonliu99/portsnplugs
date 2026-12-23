@@ -82,6 +82,7 @@ class Custody:
         self.commissioning = token_hex(16)
         self.owner: str | None = None
         self.reviewed: str | None = None
+        self.review: str | None = None
         self.version = 0
         self.recovery_available = True
         self.clock_trusted = True
@@ -95,14 +96,18 @@ class Custody:
                 return False
             self.owner = owner
             if fresh and not self.ledger:
-                self.reviewed = owner
+                self.approve_review(owner, token_hex(16))
             return True
+
+    def approve_review(self, owner: str, review: str) -> None:
+        with self.lock:
+            self.reviewed, self.review = owner, review
 
     def retire(self, owner: str) -> None:
         with self.lock:
             if self.owner == owner:
                 self.invalidate()
-                self.owner = self.reviewed = None
+                self.owner = self.reviewed = self.review = None
 
     def invalidate(self) -> None:
         with self.lock:

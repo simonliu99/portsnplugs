@@ -144,7 +144,7 @@ class Harness:
         if self.fresh:
             with self.writer() as conn, self.custody.lock:
                 if self.custody.reviewed == self.owner:
-                    conn.execute("UPDATE test_control_context SET reviewed_recovery = recovery")
+                    conn.execute("UPDATE test_control_context SET review = ?", (self.custody.review,))
 
     def check_context(self, conn: sqlite3.Connection) -> None:
         self.auth.store.verify_site(conn)
@@ -581,12 +581,13 @@ class Harness:
                     boundary=boundary,
                 )
                 conn.execute("UPDATE test_control_observation SET boundary = ? WHERE blocked = 0", (boundary,))
-                conn.execute("UPDATE test_control_context SET reviewed_recovery = recovery")
+                review = token_hex(16)
+                conn.execute("UPDATE test_control_context SET review = ?", (review,))
             with self.custody.lock:
                 if self.custody.owner != self.owner or self.custody.version != version:
                     raise conflict("Synthetic custody changed during recovery")
                 self.custody.gaps.update(lost)
-                self.custody.reviewed = self.owner
+                self.custody.approve_review(self.owner, review)
                 self.inhibited = False
         finally:
             with self.custody.lock:

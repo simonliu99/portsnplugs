@@ -25,7 +25,7 @@ CREATE TABLE test_control_context (
     site TEXT NOT NULL,
     stock_generation TEXT NOT NULL,
     recovery TEXT NOT NULL,
-    reviewed_recovery TEXT
+    review TEXT
 ) STRICT;
 
 CREATE TABLE test_control_grant (
