@@ -25,6 +25,8 @@ Before approving a migration that adds a SQLite trigger or constraint, check pro
 
 Update this section in the same pull request whenever `scripts/sequence` changes these conventions.
 
+When a change adds a sequence step, state in this guide any file, variable or service the step needs beyond the locked installs. If the step runs counted cases, add it to `CASE_PHASES` in `scripts/sequence_evidence.py` so that readback refuses a log with no passing count. Before submitting a merge gate, compare the `full` row of `scripts/sequence --list-cases` in the merge checkout with the one on `origin/master`, and supply what each added step needs.
+
 ## Worker selection
 
 The Worker run entry in the [project block](../AGENTS.md) lists the paths whose worker run uses focused cases and the steps left to the merge gate. Every other change takes the full sequence. The table follows what the tests cover:
