@@ -1,13 +1,13 @@
 #!/bin/bash
 # Definitions shared by the portable runner and the maintainer sequence.
-portable_phases=(hub-lint hub-types web-lint web-types api-types bash-statements hub-tests)
+portable_phases=(file-sizes hub-lint hub-types web-lint web-types api-types bash-statements hub-tests)
 
 run_portable_phase() {
     local phase=$1 execute=$2 run=$3 work=$4
     local python="$work/venv/bin/python"
     local hub_sources=(hub scripts/check_dependency_advisories.py scripts/dependency_licenses.py scripts/image-inputs deploy/debian/install.py
         scripts/check_bash_statements.py scripts/sequence_evidence.py deploy/tests/bash_statements.py
-        scripts/release_check.py deploy/tests/release_check.py deploy/tests/release_check_processes.py
+        scripts/check_file_sizes.py scripts/release_check.py deploy/tests/release_check.py deploy/tests/release_check_processes.py
         deploy/tests/release_check_runner.py)
     shift 4
     case "$phase" in
@@ -18,6 +18,7 @@ run_portable_phase() {
                 npm --prefix web ci --no-audit --no-fund
                 exec node scripts/check-playwright-browsers.cjs
             ' ;;
+        file-sizes) "$execute" "$phase" 120 "$python" -m scripts.check_file_sizes ;;
         hub-lint)
             "$execute" "$phase" 60 "$python" -m ruff check --config hub/pyproject.toml "${hub_sources[@]}" ;;
         hub-types)
@@ -27,8 +28,7 @@ run_portable_phase() {
         web-types) "$execute" "$phase" 60 npm --prefix web run typecheck ;;
         api-types)
             "$execute" "$phase" 90 bash -eo pipefail -c '
-                "$1" -m hub.openapi > "$2/schema.json"
-                web/node_modules/.bin/openapi-typescript "$2/schema.json" --output "$2/api.generated.ts"
+                scripts/generate-api-types "$1" "$2"
                 diff -u web/src/api.generated.ts "$2/api.generated.ts"
             ' api-types "$python" "$run" ;;
         bash-statements) "$execute" "$phase" 150 "$python" -m deploy.tests.bash_statements --run "$work/bash-statements" ;;

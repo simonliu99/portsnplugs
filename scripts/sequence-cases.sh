@@ -67,6 +67,7 @@ select_sequence() {
     sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-arm64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-snmpv3 readers-redfish readers-bmc portability docs-smoke
     sequence_cases source-check -- checkout
     sequence_cases portable-checks -- checkout python-env python-deps web-deps "${portable_phases[@]}"
+    sequence_cases file-sizes -- checkout python-env file-sizes
     sequence_cases hub-lint -- checkout python-env python-deps hub-lint
     sequence_cases hub-types -- checkout python-env python-deps hub-types
     sequence_cases dependency-advisories -- checkout dependency-advisories
