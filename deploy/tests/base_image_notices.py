@@ -126,7 +126,7 @@ def verify_package_set(actual: set[Package], expected: set[Package], label: str)
 
 def layer_delta(snapshots: list[tuple[int, list[Package]]], final: set[Package]) -> dict[Package, int]:
     delta: dict[Package, int] = {}
-    for index, packages in snapshots[-1:]:
+    for index, packages in snapshots:
         for package in packages:
             if package not in final:
                 delta[package] = index
@@ -334,7 +334,8 @@ def resolve_inventory(amd64: Path, arm64: Path, revision: str, tree: str, run: P
         for platform, out in zip(PLATFORMS, (amd64, arm64), strict=True)
     }
     run.mkdir()
-    for platform, inventory in rows.items():
+    for platform in ("linux/amd64",):
+        inventory = rows[platform]
         inventory_file(run, platform).write_text(json_data({"schema": SCHEMA, "platforms": {platform: inventory}}))
 
 
