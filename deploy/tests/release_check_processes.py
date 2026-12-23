@@ -204,10 +204,11 @@ def documented_push(f: Fixture, label: str) -> None:
         target = "ssh://" + "synthalias/simonliu99/portsnplugs.git"
         env.update({
             "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{target}.insteadOf",
-            "GIT_CONFIG_VALUE_0": rc.PUBLIC_URL, "GIT_SSH_COMMAND": str(f.directory / "ssh-recorder"),
+            "GIT_CONFIG_VALUE_0": rc.PUBLIC_URL, "GIT_SSH_COMMAND": shlex.quote(str(f.directory / "ssh-recorder")),
         })
         (f.home / ".gitconfig").write_text(f'[url "{target}"]\n\tinsteadOf = {rc.PUBLIC_URL}\n')
         recorder = f.directory / "ssh-recorder"
+        assert shlex.split(env["GIT_SSH_COMMAND"]) == [str(recorder)]
         invoked = f.directory / "ssh-invoked"
         recorder.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(invoked))}\nexit 1\n")
         recorder.chmod(0o700)

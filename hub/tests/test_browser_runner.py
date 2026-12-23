@@ -136,6 +136,7 @@ class Suite:
         python = folder / "bin" / Path(sys.executable).name
         npm.write_text(f"#!/bin/sh\n'''exec' {shlex.quote(str(python))} \"$0\" \"$@\"\n' '''\n" + MEMBER.replace("role = sys.argv[1]",
                        'role = "member" if sys.argv[1] == "member" else "launcher"'))
+        assert npm.read_bytes().splitlines()[0] == b"#!/bin/sh"
         npm.chmod(0o755)
         self.runner = subprocess.Popen(
             ["perl", "-e", '$SIG{CHLD} = "IGNORE"; exec @ARGV or die "exec: $!"',
