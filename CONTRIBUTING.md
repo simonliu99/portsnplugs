@@ -4,7 +4,7 @@
 
 The migration and recovery tests load [checked-in legacy databases](fixtures/compat/README.md) and work from a fresh or shallow clone.
 
-To validate source changes, install Bash, Git, Perl, curl, Python 3.13 with venv and pip, and Node.js 22 or later with npm. From the checkout root, run the portable checks. They install the locked dependencies and run lint, type checks, generated API verification, a Bash statement check, and hub tests. The Bash check needs HTTPS access to GitHub release assets to download its pinned parser.
+To validate source changes, install Bash, Git, Perl, curl, Python 3.13 with venv and pip, and Node.js 22 or later with npm. Use a clone with full history, because the file size check reads every version. From the checkout root, run the portable checks. They install the locked dependencies and run the file size check, lint, type checks, generated API verification, a Bash statement check, and hub tests. The Bash check needs HTTPS access to GitHub release assets to download its pinned parser.
 
 ```sh
 scripts/check

@@ -31,7 +31,7 @@ def load_workflow(name: str, inventory: str) -> tuple[Any, list[Any]]:
     return events, list(workflow["jobs"].values())
 
 
-def read_only_job(job: Any) -> list[Any]:
+def read_only_job(job: Any, **inputs: int) -> list[Any]:
     assert "permissions" not in job, "job must not override workflow permissions"
     assert type(job.get("timeout-minutes")) is int and job["timeout-minutes"] > 0, "job needs an integer timeout"
     assert not {"continue-on-error", "if", "needs"} & job.keys(), "job must run and propagate failures independently"
@@ -43,7 +43,7 @@ def read_only_job(job: Any) -> list[Any]:
             assert ACTION_PIN.fullmatch(step["uses"]), "actions must be pinned to full commit IDs"
     checkout = steps[0]
     assert checkout["uses"].startswith("actions/checkout@"), "job must check out the pull request"
-    assert checkout["with"] == {"persist-credentials": False}, "checkout must use the default ref without retaining credentials"
+    assert checkout["with"] == {"persist-credentials": False, **inputs}, "checkout must use the default ref without retaining credentials"
     return steps
 
 
@@ -60,7 +60,7 @@ def test_portable_pull_request_workflow() -> None:
     assert events == {"pull_request": ""}, "portable checks must run on pull_request only"
     job, = jobs
     assert job["runs-on"] == "ubuntu-24.04", "portable checks require a GitHub-hosted Ubuntu runner"
-    checkout, python, node, run = read_only_job(job)
+    checkout, python, node, run = read_only_job(job, **{"fetch-depth": 0})
     assert all("if" not in step for step in (checkout, python, node, run)), "portable steps must run unconditionally"
     assert_setup(python, "setup-python", {"python-version": "3.13"})
     assert_setup(node, "setup-node", {"node-version": "22", "package-manager-cache": "false"})

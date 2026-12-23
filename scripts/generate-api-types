@@ -1,0 +1,10 @@
+#!/bin/bash
+# Usage: scripts/generate-api-types <python> <output directory>
+set -euo pipefail
+
+"$1" -m hub.openapi > "$2/schema.json"
+web/node_modules/.bin/openapi-typescript "$2/schema.json" --output "$2/api.spaces.ts"
+perl -pe '
+    die "multiline literal at line $.: tabs would change it\n" if !m{^\s*(?:/\*)?\*} && m{`|\\$};
+    s{^((?: {4})+)}{"\t" x (length($1) / 4)}e;
+' "$2/api.spaces.ts" > "$2/api.generated.ts"
