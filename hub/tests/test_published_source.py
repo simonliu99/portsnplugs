@@ -326,38 +326,219 @@ def reviewed(**entry: Any) -> dict[str, Any]:
     return {"example==1.2.3": entry | {"reason": "reviewed"}}
 
 
-def test_another_source_version_needs_a_checked_mapping(tmp_path: Path) -> None:
+REACT = b"""\
+// Packages will not be published unless they are added here.
+const ReactVersion = '19.1.0';
+
+const stablePackages = {
+  'jest-react': '0.17.0',
+  react: ReactVersion,
+  'use-sync-external-store': '1.5.0',
+  scheduler: '1.2.3',
+};
+
+const experimentalPackages = ['react-markup'];
+"""
+RELEASE = ".github/workflows/release.yml"
+LUCIDE = b"""\
+name: Release Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version
+        required: true
+
+jobs:
+  pre-release:
+    runs-on: ubuntu-latest
+    outputs:
+      VERSION: ${{ steps.get_version.outputs.VERSION }}
+
+    steps:
+      - name: Get the version
+        id: get_version
+        run: |
+          echo $VERSION_REF
+          echo "VERSION=${VERSION_REF/refs\\/tags\\/\\v}" >> $GITHUB_OUTPUT
+        env:
+          VERSION_REF: ${{ inputs.version || github.event.inputs.version || github.ref }}
+
+  release:
+    runs-on: ubuntu-latest
+    needs: pre-release
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          [
+            'lucide',
+            'lucide-react',
+            'lucide-vue',
+          ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set new version
+        run: pnpm --filter ${{ matrix.package }} version --new-version ${{ needs.pre-release.outputs.VERSION }} --no-git-tag-version
+
+      - name: Build
+        run: pnpm --filter ${{ matrix.package }} build
+
+      - name: Test
+        run: pnpm --filter ${{ matrix.package }} test
+
+      - name: Publish
+        run: pnpm --filter ${{ matrix.package }} publish --no-git-checks --ignore-scripts
+
+  lucide-static:
+    runs-on: ubuntu-latest
+    needs: [pre-release]
+    steps:
+      - name: Set new version
+        run: pnpm --filter lucide-static version --new-version ${{ needs.pre-release.outputs.VERSION }} --no-git-tag-version
+"""
+
+
+def test_unknown_package_with_another_source_version_is_unresolved(tmp_path: Path) -> None:
     need = npm_need()
     package = b'{"name":"example","version":"1.2.2","scripts":{"build":"tsc"}}'
-    release = b"# publishes example\n  run: set-version $TAG\n"
-    contents = {"package.json": package, "src/index.ts": b"", "release.yml": release,
-                "versions.js": b"  example: '1.2.3',\n  other: '1.2.3',\n  example: '1.2.2',\n"}
+    contents = {"package.json": package, "src/index.ts": b"", "ReactVersions.js": REACT.replace(b"scheduler", b"example"),
+                RELEASE: LUCIDE.replace(b"lucide-react", b"example"),
+                "versions.js": b"  example: '1.2.3',\n"}
     pages = npm_pages(gitHead=COMMIT) | widget(contents)
-
-    def outcome(pages: Pages, **entry: Any) -> source.Manifest:
-        return resolver(tmp_path, need, pages, npm=reviewed(**entry)).resolve()
-
+    pages[f"{GITHUB}example/widgets/tar.gz/refs/tags/1.2.3"] = pages[f"{GITHUB}example/widgets/tar.gz/{COMMIT}"]
     refused = {need.key: f"package.json at {COMMIT} is example 1.2.2, not 1.2.3"}
-    minified = npm_pages(gitHead=COMMIT) | widget({"package.json": package, "lib/index.min.js": b""})
-    assert outcome(minified, source_version="1.2.2").unresolved == refused
-    assert outcome(pages, source_version="1.2.2").unresolved == refused
-    assert outcome(pages, paths=["versions.js"]).unresolved == refused
+    for entry in ({}, {"source_version": "1.2.2"}, {"paths": ["versions.js"]}, {
+        "tag": "1.2.3", "version_source": {"path": "versions.js", "line": "example: '1.2.3',"},
+    }):
+        result = resolver(tmp_path, need, pages, npm=reviewed(**entry)).resolve()
+        assert (result.rows, result.unresolved) == ({}, refused)
 
-    mapped = outcome(pages, version_source={"path": "versions.js", "line": "example: '1.2.3',"})
-    assert mapped.unresolved == {}
-    assert mapped.rows[need.key]["sources"][0]["paths"] == ["package.json", "src/index.ts", "versions.js"]
-    for line, reason in (
-        ("example: '1.2.2',", "versions.js does not map example to 1.2.3"),
-        ("other: '1.2.3',", "versions.js does not map example to 1.2.3"),
-        ("example: '1.2.4',", 'versions.js has no line "example: \'1.2.4\',"'),
-    ):
-        assert outcome(pages, version_source={"path": "versions.js", "line": line}).unresolved == {need.key: reason}
 
-    workflow = {"path": "release.yml", "line": "run: set-version $TAG"}
-    archive = pages[f"{GITHUB}example/widgets/tar.gz/{COMMIT}"]
-    for tag, unresolved in (("v1.2.3", {}), ("v1.2.2", {need.key: "release.yml does not map example to 1.2.3"})):
-        tagged = pages | {f"{GITHUB}example/widgets/tar.gz/refs/tags/{tag}": archive}
-        assert outcome(tagged, tag=tag, version_source=workflow).unresolved == unresolved
+def published(name: str, repository: str, files: Files, tags: dict[str, str], *, head: str | None = None,
+              signed: str | None = None) -> tuple[source.Need, Pages]:
+    folder = f"packages/{name}"
+    contents = {"package.json": b'{"scripts":{"build":"x"}}', f"{folder}/src/index.ts": b"",
+                f"{folder}/package.json": json.dumps({"name": name, "version": "0.0.1"}, indent=2).encode(), **files}
+    dist: dict[str, Any] = {"integrity": INTEGRITY}
+    pages: Pages = {}
+    if signed:
+        dist["attestations"] = {"url": "https://registry.npmjs.org/-/npm/v1/attestations/example@1.2.3"}
+        statement = {"subject": [{"digest": {"sha512": BUILT_SHA512}}], "predicate": {"buildDefinition": {
+            "resolvedDependencies": [{"uri": f"git+https://github.com/{repository}@refs/heads/main",
+                                      "digest": {"gitCommit": signed}}]}}}
+        payload = base64.b64encode(json.dumps(statement).encode()).decode()
+        pages[dist["attestations"]["url"]] = json.dumps({"attestations": [{
+            "predicateType": "https://slsa.dev/provenance/v1", "bundle": {"dsseEnvelope": {"payload": payload}}}]}).encode()
+    pages[f"https://registry.npmjs.org/{name}/1.2.3"] = json.dumps({
+        "name": name, "version": "1.2.3", "gitHead": head, "dist": dist,
+        "repository": {"url": f"git+https://github.com/{repository}.git", "directory": folder}}).encode()
+    for ref, commit in {COMMIT: COMMIT, OTHER: OTHER, **{f"refs/tags/{tag}": commit for tag, commit in tags.items()}}.items():
+        pages[f"{GITHUB}{repository}/tar.gz/{ref}"] = tar(contents, commit=commit)
+    return npm_need(name), pages
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    pytest.param(None, None, id="assigned"),
+    pytest.param((b"  scheduler: '1.2.3',", b"  scheduler: '1.2.2',\n  'scheduler-next': '1.2.3',"),
+                 f"ReactVersions.js at {COMMIT} sets scheduler to 1.2.2, not 1.2.3", id="another-key"),
+    pytest.param((b"  scheduler: '1.2.3',", b"  // scheduler: '1.2.3',\n  scheduler: '1.2.2',"),
+                 """ReactVersions.js has an unreadable entry "// scheduler: '1.2.3',\"""", id="comment"),
+    pytest.param((b"  scheduler: '1.2.3',\n};", b"};\nconst old = {\n  scheduler: '1.2.3',\n};"),
+                 "ReactVersions.js sets no version for scheduler", id="another-object"),
+    pytest.param((b"  scheduler: '1.2.3',", b"  scheduler: '1.2.3',\n  scheduler: '1.2.2',"),
+                 """ReactVersions.js has an unreadable entry "scheduler: '1.2.2',\"""", id="assigned-twice"),
+])
+def test_scheduler_version_is_read_from_its_own_assignment(
+    tmp_path: Path, change: tuple[bytes, bytes] | None, reason: str | None,
+) -> None:
+    files = {"ReactVersions.js": REACT.replace(*change) if change else REACT}
+    need, pages = published("scheduler", "facebook/react", files, {"v1.2.3": COMMIT}, head=COMMIT)
+    entry = {"scheduler==1.2.3": {"tag": "v1.2.3", "reason": "reviewed", "version_source": {
+        "path": "packages/scheduler/package.json", "line": '"version": "0.0.1"'}}}
+    for overrides in (entry, {}):
+        result = resolver(tmp_path, need, pages, npm=overrides).resolve()
+        if reason is None:
+            assert result.unresolved == {}
+            assert "ReactVersions.js" in result.rows[need.key]["sources"][0]["paths"]
+        else:
+            assert result.rows == {}
+            assert result.unresolved == {need.key: reason}
+
+
+INPUT = "release.yml does not take the version from the release"
+MATRIX = "release.yml does not release lucide-react"
+ORDER = "release.yml does not set the package version before it publishes"
+SETTER = LUCIDE[LUCIDE.index(b"      - name: Set new version"):LUCIDE.index(b"      - name: Build")]
+
+
+@pytest.mark.parametrize(("change", "tags", "reason"), [
+    pytest.param(None, {"1.2.3": COMMIT}, None, id="released"),
+    pytest.param((SETTER, b"      - name: Show\n        run: echo $VERSION_REF\n\n"), {"1.2.3": COMMIT}, ORDER,
+                 id="unrelated-echo"),
+    pytest.param((b"      - name: Publish\n", b"      - name: Reset\n        run: pnpm version 1.2.2\n\n      - name: Publish\n"),
+                 {"1.2.3": COMMIT}, ORDER, id="version-changed-again"),
+    pytest.param((b"    needs: pre-release\n", b""), {"1.2.3": COMMIT}, ORDER, id="input-not-needed"),
+    pytest.param((b"            'lucide-react',\n", b""), {"1.2.3": COMMIT}, MATRIX, id="not-in-the-matrix"),
+    pytest.param((b"            'lucide-react',\n", b"            # note, 'lucide-react', gone\n"), {"1.2.3": COMMIT}, MATRIX,
+                 id="matrix-comment"),
+    pytest.param((b"          ]\n", b"          ]\n        exclude:\n          - package: lucide-react\n"), {"1.2.3": COMMIT},
+                 MATRIX, id="matrix-exclusion"),
+    pytest.param((b"${{ inputs.version || github.event.inputs.version || github.ref }}", b"v1.2.2"), {"1.2.3": COMMIT}, INPUT,
+                 id="fixed-version"),
+    pytest.param((b"VERSION: ${{ steps.get_version.outputs.VERSION }}", b"VERSION: v1.2.2"), {"1.2.3": COMMIT}, INPUT,
+                 id="fixed-output"),
+    pytest.param(None, {"1.2.3": OTHER}, f"tag 1.2.3 is commit {OTHER}, not {COMMIT}", id="tag-of-another-commit"),
+    pytest.param(None, {"1.2.4": COMMIT}, f"{GITHUB}lucide-icons/lucide/tar.gz/refs/tags/1.2.3: not available (HTTP 404)",
+                 id="no-tag-for-the-version"),
+])
+@pytest.mark.parametrize("signed", [COMMIT, None], ids=["provenance", "registry-commit"])
+def test_lucide_version_comes_from_the_tagged_release(
+    tmp_path: Path, change: tuple[bytes, bytes] | None, tags: dict[str, str], reason: str | None, signed: str | None,
+) -> None:
+    workflow = LUCIDE
+    if change:
+        assert LUCIDE.count(change[0]) == 1
+        workflow = LUCIDE.replace(*change)
+    need, pages = published("lucide-react", "lucide-icons/lucide", {RELEASE: workflow}, tags,
+                            head=None if signed else COMMIT, signed=signed)
+    entry = {"lucide-react==1.2.3": {"reason": "reviewed", **({"tag": "1.2.3"} if signed else {}), "version_source": {
+        "path": RELEASE, "line": "echo $VERSION_REF"}}}
+    result = resolver(tmp_path, need, pages, npm=entry).resolve()
+    if reason is None:
+        assert result.unresolved == {}
+        assert RELEASE in result.rows[need.key]["sources"][0]["paths"]
+    else:
+        assert result.rows == {}
+        assert result.unresolved[need.key].endswith(reason)
+
+
+@pytest.mark.parametrize(("name", "line", "others"), [
+    ("OpenSSL", 'export OPENSSL_VERSION="openssl-1.2.3"',
+     ('export OPENSSL_VERSION="openssl-1.2.2"', '# export OPENSSL_VERSION="openssl-1.2.3"')),
+    ("libffi", "curl -L -O https://github.com/libffi/libffi/archive/v1.2.3.tar.gz && \\",
+     ("curl -L -O https://github.com/libffi/libffi/archive/v1.2.2.tar.gz && \\", "echo libffi/archive/v1.2.3.tar.gz")),
+    ("zlib", None, ("zlib 1.2.3",)),
+], ids=["OpenSSL", "libffi", "unlisted"])
+def test_native_build_recipe_must_set_the_shipped_version(
+    tmp_path: Path, name: str, line: str | None, others: tuple[str, ...],
+) -> None:
+    need = source.Need("native", name, "1.2.3", ("linux/amd64",), {"repository": "example/library", "commit": COMMIT})
+    library = tar({"Configure": b"", "main.c": b""}, commit=COMMIT)
+    recipe = {"repository": "example/builder", "commit": OTHER, "paths": ["build.sh"], "reason": "reviewed"}
+    for text in (*others, *([line] if line else [])):
+        pages = {f"{GITHUB}example/library/tar.gz/{COMMIT}": library,
+                 f"{GITHUB}example/builder/tar.gz/{OTHER}": tar({"build.sh": f"  {text}\n".encode()}, commit=OTHER)}
+        entry = {f"{name}=={need.version}": recipe | {"contains": text}}
+        result = resolver(tmp_path, need, pages, recipes=entry).resolve()
+        expected = {} if text == line else {need.key: f"build.sh does not build {name} 1.2.3"}
+        assert result.unresolved == expected
 
 
 def test_handwritten_script_outside_src_must_be_named(tmp_path: Path) -> None:

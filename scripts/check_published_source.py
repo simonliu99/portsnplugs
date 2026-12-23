@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import threading
 import tomllib
 import zlib
@@ -71,8 +72,8 @@ DOWNLOAD_SECONDS = 900
 RUN_SECONDS = 5400
 WORKERS = 6
 TEXTS = {
-    "Cargo.lock", "Cargo.toml", "Dockerfile", "PKG-INFO", "git-commit-hash", "package.json",
-    "rules", "rules.patch", "series", "vendor.txt",
+    "Cargo.lock", "Cargo.toml", "Dockerfile", "PKG-INFO", "ReactVersions.js", "git-commit-hash", "package.json",
+    "release.yml", "rules", "rules.patch", "series", "vendor.txt",
 }
 READINESS = "source-readiness.json"
 COMPRESSED: tuple[tuple[bytes, Any], ...] = (
@@ -87,6 +88,32 @@ NOT_WEB_SOURCE = {*NOT_SOURCE, "bin", "scripts"}
 TYPESCRIPT = re.compile(r"(?<!\.d)\.(?:cts|mts|ts|tsx)$")
 SCRIPT_OR_STYLE = re.compile(r"(?<!\.min)\.(?:cjs|css|js|jsx|mjs)$")
 WEB_TOOLING = re.compile(r"(?:^\.|\.(?:config|test|spec|page|stories)\.)")
+RECIPE_LINES = {
+    "OpenSSL": 'export OPENSSL_VERSION="openssl-{}"',
+    "libffi": "curl -L -O https://github.com/libffi/libffi/archive/v{}.tar.gz && \\",
+}
+REACT_VERSIONS = "ReactVersions.js"
+LUCIDE_RELEASE = ".github/workflows/release.yml"
+LUCIDE_VERSION_OUTPUT = """\
+- name: Get the version
+  id: get_version
+  run: |
+    echo $VERSION_REF
+    echo "VERSION=${VERSION_REF/refs\\/tags\\/\\v}" >> $GITHUB_OUTPUT
+  env:
+    VERSION_REF: ${{ inputs.version || github.event.inputs.version || github.ref }}"""
+LUCIDE_PUBLISH_STEPS = """\
+- name: Set new version
+  run: pnpm --filter ${{ matrix.package }} version --new-version ${{ needs.pre-release.outputs.VERSION }} --no-git-tag-version
+
+- name: Build
+  run: pnpm --filter ${{ matrix.package }} build
+
+- name: Test
+  run: pnpm --filter ${{ matrix.package }} test
+
+- name: Publish
+  run: pnpm --filter ${{ matrix.package }} publish --no-git-checks --ignore-scripts"""
 C_RECIPES = ("configure.ac", "Configure", "CMakeLists.txt", "Makefile")
 OID = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -436,9 +463,7 @@ class Resolver:
         self.locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self.guard = threading.Lock()
         recipes = [recipe for name in ("recipes", "bases") for recipe in self.overrides[name].values()]
-        self.texts = {PurePosixPath(path).name for recipe in recipes for path in recipe["paths"]} | {
-            PurePosixPath(entry["version_source"]["path"]).name
-            for entry in self.overrides["npm"].values() if "version_source" in entry}
+        self.texts = {PurePosixPath(path).name for recipe in recipes for path in recipe["paths"]}
         self.rust = {need.pin["commit"]: need.version for need in needs.values() if need.name == RUST_STD}
 
     def temporary(self) -> Path:
@@ -503,9 +528,6 @@ class Resolver:
 
     def reviewed(self, recipe: dict[str, Any]) -> dict[str, Any]:
         commit = recipe.get("commit") or self.tag_commit(recipe["repository"], recipe["tag"])
-        archive = self.commit_archive(recipe["repository"], commit)
-        if text := recipe.get("contains"):
-            require(text in archive.text(recipe["paths"][0]), f"{recipe['paths'][0]} does not contain {text!r}")
         return self.commit_source(recipe["repository"], commit, recipe["paths"])
 
     def resolve(self) -> Manifest:
@@ -657,7 +679,13 @@ class Resolver:
             require(any(path.endswith(".c") for path in archive.files), "no C source files")
         sources = [self.commit_source(repository, commit, paths)]
         if recipe := self.overrides["recipes"].get(f"{need.name}=={need.version}"):
-            sources.append(self.reviewed(recipe))
+            source = self.reviewed(recipe)
+            path = recipe["paths"][0]
+            line = RECIPE_LINES.get(need.name, "").format(need.version)
+            text = self.archive(source["url"], git=True).text(path)
+            require(line and line in [row.strip() for row in text.splitlines()],
+                    f"{path} does not build {need.name} {need.version}")
+            sources.append(source)
         return sources
 
     def rust_archive(self, commit: str) -> tuple[str, Archive]:
@@ -721,12 +749,13 @@ class Resolver:
         package = json.loads(archive.text(prefix + "package.json"))
         stated = package.get("version")
         same = override.get("same_build")
-        if (package.get("name"), stated) != (name, version):
-            require(package.get("name") == name and ("version_source" in override or same),
-                    f"{prefix}package.json at {commit} is {package.get('name')} {stated}, not {version}")
         paths = [prefix + "package.json", *override.get("paths", [])]
-        if stated != version and "version_source" in override:
-            paths.append(version_source(archive, override, name, version))
+        another = f"{prefix}package.json at {commit} is {package.get('name')} {stated}, not {version}"
+        require(package.get("name") == name, another)
+        if stated != version and not same:
+            setter = self.version_setter(name, version, repository, commit, archive)
+            require(setter, another)
+            paths.extend(setter)
         if handwritten := override.get("handwritten"):
             paths.extend(handwritten)
         else:
@@ -751,6 +780,18 @@ class Resolver:
             require(same["version"] == stated, f"the compared build {same['version']} is not the source version {stated}")
             sources.extend(self.same_build(name, version, same, need.pin["integrity"]))
         return sources + extra
+
+    def version_setter(self, name: str, version: str, repository: str, commit: str, archive: Archive) -> list[str]:
+        if (repository, name) == ("facebook/react", "scheduler"):
+            assigned = react_version(archive.text(REACT_VERSIONS), name)
+            require(assigned == version, f"{REACT_VERSIONS} at {commit} sets {name} to {assigned}, not {version}")
+            return [REACT_VERSIONS]
+        if (repository, name) == ("lucide-icons/lucide", "lucide-react"):
+            tagged = self.tag_commit(repository, version)
+            require(tagged == commit, f"tag {version} is commit {tagged}, not {commit}")
+            check_lucide_release(archive.text(LUCIDE_RELEASE), name)
+            return [LUCIDE_RELEASE]
+        return []
 
     def npm_metadata(self, name: str, version: str, integrity: str | None) -> dict[str, Any]:
         metadata = self.json(f"https://registry.npmjs.org/{quote(name, safe='@')}/{quote(version)}")
@@ -821,18 +862,38 @@ def authored(path: str) -> bool:
                 and not any(part.startswith(".") for part in parts) and not WEB_TOOLING.search(parts[-1]))
 
 
-def names(text: str, token: str) -> bool:
-    return re.search(rf"(?<![\w.@/-]){re.escape(token)}(?![\w./-])", text) is not None
+def react_version(text: str, name: str) -> str:
+    maps = re.findall(r"^const stablePackages = \{\n(.*?)^\};$", text, re.M | re.S)
+    require(len(maps) == 1 and "/*" not in text, f"{REACT_VERSIONS} has no single plain version map")
+    versions: dict[str, str] = {}
+    for line in maps[0].splitlines():
+        entry = re.fullmatch(r"  (?:'([\w-]+)'|(\w+)): (?:'([^']+)'|ReactVersion),", line)
+        if entry is None or (entry[1] or entry[2]) in versions:
+            raise SourceError(f"{REACT_VERSIONS} has an unreadable entry {line.strip()!r}")
+        versions[entry[1] or entry[2]] = entry[3] or "ReactVersion"
+    require(name in versions, f"{REACT_VERSIONS} sets no version for {name}")
+    return versions[name]
 
 
-def version_source(archive: Archive, override: dict[str, Any], name: str, version: str) -> str:
-    path, line = (str(override["version_source"][key]) for key in ("path", "line"))
-    text = archive.text(path)
-    require(line in [row.strip() for row in text.splitlines()], f"{path} has no line {line!r}")
-    require((names(line, name) and names(line, version))
-            or (names(text, name) and override.get("tag", "").removeprefix("v") == version),
-            f"{path} does not map {name} to {version}")
-    return path
+def nested(text: str, *keys: str) -> str:
+    for key in keys:
+        found = re.findall(rf"^{re.escape(key)}:\n((?:(?: .*)?(?:\n|\Z))*)", text, re.M)
+        require(len(found) == 1 and not re.search("^#", text, re.M), f"{LUCIDE_RELEASE} has no single plain {key} block")
+        text = textwrap.dedent(found[0]).strip("\n")
+    return text
+
+
+def check_lucide_release(text: str, name: str) -> None:
+    nested(text, "on", "workflow_dispatch", "inputs", "version")
+    require(nested(text, "jobs", "pre-release", "outputs") == "VERSION: ${{ steps.get_version.outputs.VERSION }}"
+            and nested(text, "jobs", "pre-release", "steps") == LUCIDE_VERSION_OUTPUT,
+            f"{LUCIDE_RELEASE} does not take the version from the release")
+    job = nested(text, "jobs", "release")
+    matrix = re.fullmatch(r"package:\s*\[((?:\s*'[\w-]+',?)+)\s*\]", nested(job, "strategy", "matrix"))
+    require(matrix and f"'{name}'" in re.findall(r"'[\w-]+'", matrix[1]),
+            f"{LUCIDE_RELEASE} does not release {name}")
+    require("needs: pre-release" in job.splitlines() and nested(job, "steps").endswith("\n\n" + LUCIDE_PUBLISH_STEPS),
+            f"{LUCIDE_RELEASE} does not set the package version before it publishes")
 
 
 def crate_checksum(lock: str, name: str, version: str) -> str | None:
