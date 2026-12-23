@@ -121,6 +121,7 @@ for tool in awk grep sed stat tee uptime shasum; do
     fi
 done
 
+release_python=
 for python in python3.13 python3; do
     if ! command -v "$python" >/dev/null; then
         report "$python" missing
@@ -130,6 +131,7 @@ print(".".join(map(str, sys.version_info[:3])))
 ' 2>/dev/null) && [[ "$version" =~ ^$version_pattern$ ]]; then
         if [[ "$version" == 3.13.* ]]; then
             report "$python" available "$version (venv and ensurepip importable)"
+            release_python=${release_python:-$python}
         else
             report "$python" incompatible "$version"
         fi
@@ -137,6 +139,25 @@ print(".".join(map(str, sys.version_info[:3])))
         report "$python" unverified
     fi
 done
+if [[ -n "$release_python" ]] && archive_row=$(bounded "$release_python" -IB -c '
+import sys
+sys.path.insert(0, ".")
+from scripts import release_check
+name, pin = release_check.archive_pin()
+try:
+    data = release_check.cached_archive().read_bytes()
+except FileNotFoundError:
+    print("missing", name, sep="\t")
+else:
+    if release_check.digest(data) == pin:
+        print("available", name, sep="\t")
+    else:
+        print("incompatible", f"{name} (wrong SHA-256)", sep="\t")
+' 2>/dev/null); then
+    printf 'gitleaks-archive\t%s\n' "$archive_row" >> "$report"
+else
+    report gitleaks-archive unverified
+fi
 tool_version node 22.0 node --version
 tool_version npm 0.0 npm --version
 tool_version go 1.24 go version
