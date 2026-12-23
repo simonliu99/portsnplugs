@@ -1,13 +1,16 @@
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 import pytest
 
+from scripts import release_check
 from scripts import sequence_evidence as evidence
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -363,10 +366,77 @@ esac
         browser_rows = {
             "chromium-headless-shell\tavailable\t123.4.56.7 (build 1111)", "firefox\tavailable\t84.2 (build 2222)",
         }
-    expected_rows = distro_rows | browser_rows | {"shasum\tmissing\t"}
+    expected_rows = distro_rows | browser_rows | {"shasum\tmissing\t", "gitleaks-archive\tunverified\t"}
     names = {row.split("\t", 1)[0] for row in expected_rows}
     observed = [row for row in report.splitlines() if row.split("\t", 1)[0] in names]
     assert sorted(observed) == sorted(expected_rows), f"expected {sorted(expected_rows)}, observed {observed}"
+
+
+def probe_archive_row(
+    tmp_path: Path, cached: bytes | None, cache: str = ".cache", python: str = sys.executable,
+) -> str:
+    archive_bytes = b"synthetic scanner archive"
+    checkout = tmp_path / "checkout"
+    (checkout / "scripts").mkdir(parents=True)
+    source, pins = re.subn(
+        r'(": ")[0-9a-f]{64}(",\n)', rf"\g<1>{hashlib.sha256(archive_bytes).hexdigest()}\g<2>",
+        (ROOT / "scripts/release_check.py").read_text(),
+    )
+    assert pins == len(release_check.ARCHIVE_PINS)
+    (checkout / "scripts/release_check.py").write_text(source)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    executable(bin_dir / "python3.13", '#!/bin/sh\nexec "$PROBE_PYTHON" "$@"\n')
+    for tool in ("node", "docker"):
+        executable(bin_dir / tool, "#!/bin/sh\nexit 1\n")
+    home = tmp_path / "home"
+    archive = home / cache / "portsnplugs" / release_check.archive_pin()[0]
+    archive.parent.mkdir(parents=True)
+    if cached is not None:
+        archive.write_bytes(archive_bytes + cached)
+    out = tmp_path / "out"
+    out.mkdir()
+    env = {
+        "HOME": str(home), "RUN_QUEUE_OUT": str(out), "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "PROBE_PYTHON": python,
+    }
+    if cache != ".cache":
+        env["XDG_CACHE_HOME"] = str(home / cache)
+    before = sorted(path for root in (checkout, home) for path in root.rglob("*"))
+    result = run(str(ROOT / ".switchboard/probe"), cwd=checkout, env=env)
+    assert result.returncode == 0, result.stderr
+    after = sorted(path for root in (checkout, home) for path in root.rglob("*"))
+    assert after == before, "probe changed the checkout or home"
+    rows = [row for row in (out / "probe/capabilities.tsv").read_text().splitlines()
+            if row.startswith("gitleaks-archive\t")]
+    assert len(rows) == 1, rows
+    return rows[0]
+
+
+@pytest.mark.parametrize("cache", [".cache", "other-cache"])
+def test_probe_reports_available_scanner_archive(tmp_path: Path, cache: str) -> None:
+    row = probe_archive_row(tmp_path, b"", cache)
+    assert row == f"gitleaks-archive\tavailable\t{release_check.archive_pin()[0]}"
+
+
+def test_probe_reports_missing_scanner_archive(tmp_path: Path) -> None:
+    row = probe_archive_row(tmp_path, None)
+    assert row == f"gitleaks-archive\tmissing\t{release_check.archive_pin()[0]}"
+
+
+def test_probe_ignores_installed_scripts_package(tmp_path: Path) -> None:
+    environment = tmp_path / "environment"
+    venv.create(environment, with_pip=False)
+    [site_packages] = environment.glob("lib/python3.13/site-packages")
+    (site_packages / "scripts").mkdir()
+    (site_packages / "scripts/__init__.py").write_text('print("available\\toutside-package")\nraise SystemExit(0)\n')
+    row = probe_archive_row(tmp_path, None, python=str(environment / "bin/python3.13"))
+    assert row == f"gitleaks-archive\tmissing\t{release_check.archive_pin()[0]}"
+
+
+def test_probe_reports_wrong_scanner_archive_digest(tmp_path: Path) -> None:
+    row = probe_archive_row(tmp_path, b"changed")
+    assert row == f"gitleaks-archive\tincompatible\t{release_check.archive_pin()[0]} (wrong SHA-256)"
 
 
 def make_run(run_dir: Path) -> None:
