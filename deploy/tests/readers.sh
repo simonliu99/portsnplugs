@@ -112,7 +112,16 @@ elif [[ "$kind" == snmpv3 ]]; then
         "${compose[@]}" run --rm --no-deps -T --pull never -e PYTHONPATH=/app driver python /driver/readers-driver.py "$1"
     }
     drive_client sequence > "$artifact/snmpv3.json"
-    drive_client fresh >> "$artifact/snmpv3.json"
+    drive_client fresh > "$artifact/snmpv3-fresh.json"
+    python3 - "$artifact/snmpv3.json" "$artifact/snmpv3-fresh.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+sequence, fresh = [json.loads(Path(arg).read_text()) for arg in sys.argv[1:]]
+assert sequence["lower_boots"] == "engine_time", sequence
+assert fresh["new_process_boots"] == 3, fresh
+PY
     result='1 case passed: SNMPv3 authPriv switch reads on net-snmp, equal to v2c, wrong passphrases, boot counts 7, 8 and 3, and a new process'
 elif [[ "$kind" == redfish ]]; then
     drive redfish > "$artifact/redfish.json"
@@ -154,7 +163,9 @@ fi
 
 if [[ "$kind" != nut ]]; then
     "${compose[@]}" logs --no-color "${services[@]}" | redact_codes > "$artifact/services.log"
-    if grep -Fq -- SYNTH-RO-COMMUNITY-42 "$artifact/services.log" "$artifact/$kind.json"; then
+    outputs=("$artifact/services.log" "$artifact/$kind.json")
+    if [[ "$kind" == snmpv3 ]]; then outputs+=("$artifact/snmpv3-fresh.json"); fi
+    if grep -Fq -- SYNTH-RO-COMMUNITY-42 "${outputs[@]}"; then
         printf 'SNMP community canary found in packaged artifacts\n' >&2
         trap 'cleanup_test --skip-logs' EXIT
         exit 1
