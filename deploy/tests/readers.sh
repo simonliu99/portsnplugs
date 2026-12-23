@@ -9,7 +9,7 @@ umask 077
 source deploy/tests/support.sh
 kind=${4:-nut}
 case "$kind" in
-    pdu|switch|snmpv3|redfish|bmc) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
+    pdu|switch|snmpv3|switch-v3|redfish|bmc) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
     nut) configure_test readers "$1" "$2/readers" "$3-readers" ;;
     *) exit 2 ;;
 esac
@@ -29,6 +29,13 @@ elif [[ "$kind" != nut ]]; then
     export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
     if [[ "$kind" == snmpv3 ]]; then export PORTSNPLUGS_READERS_DRIVER="$PWD/deploy/tests/snmp/usm-driver.py"; fi
+fi
+
+if [[ "$kind" == switch-v3 ]]; then
+    export PORTSNPLUGS_SNMPV3_KEY_DIR="$artifact/snmpv3-key" PORTSNPLUGS_BACKUP_DIR="$artifact/backups"
+    mkdir "$PORTSNPLUGS_SNMPV3_KEY_DIR" "$PORTSNPLUGS_BACKUP_DIR" "$artifact/kept-key"
+    maintenance=("${compose[@]}")
+    compose+=(-f deploy/compose.snmpv3.yaml)
 fi
 
 run_cli() {
@@ -65,9 +72,23 @@ else
         services=(sentry4 sentry3 other snmp-sim hub)
     elif [[ "$kind" == snmpv3 ]]; then
         services=(switch-v3-boots-7 switch-v3-boots-8 switch-v3-boots-3 hub)
+    elif [[ "$kind" == switch-v3 ]]; then
+        services=(sentry4 switch-v3-boots-7 hub)
     else
         services=(switch hub)
     fi
+fi
+
+key_command() {
+    docker run --rm --network none --pull never --label "portsnplugs.test=$project" --user 0:0 \
+        --volume "$PORTSNPLUGS_SNMPV3_KEY_DIR:/key" --volume "$PORTSNPLUGS_BACKUP_DIR:/backups" \
+        --volume "$artifact/kept-key:/kept" --entrypoint sh "$image" -ec "$1"
+}
+if [[ "$kind" == switch-v3 ]]; then
+    key_command 'python -c "from secrets import token_hex; print(token_hex(32))" > /key/key
+chown 10001:10001 /key /key/key /backups
+chmod 0700 /key /backups
+chmod 0400 /key/key'
 fi
 
 run_cli init
@@ -96,7 +117,9 @@ assert not record["HostConfig"]["PortBindings"], record["HostConfig"]["PortBindi
 assert all(not bindings for bindings in (record["NetworkSettings"]["Ports"] or {}).values())
 ' "$network"
 printf 'hub on %s only (internal), no published port\n' "$network"
-assert_runtime_policy hub '["python", "-m", "hub.serve"]' /data:rw
+mounts=(/data:rw)
+if [[ "$kind" == switch-v3 ]]; then mounts+=(/run/portsnplugs/snmpv3:ro); fi
+assert_runtime_policy hub '["python", "-m", "hub.serve"]' "${mounts[@]}"
 
 if [[ "$kind" == pdu ]]; then
     drive pdu > "$artifact/pdu.json"
@@ -107,6 +130,73 @@ if [[ "$kind" == pdu ]]; then
 elif [[ "$kind" == switch ]]; then
     drive switch > "$artifact/switch.json"
     result='1 case passed: Dell OS9 switch on net-snmp, confirmed identity, discovered Ethernet ports and linked port speed, VLANs and MACs'
+elif [[ "$kind" == switch-v3 ]]; then
+    switch_datagrams() {
+        "${compose[@]}" logs --no-color --no-log-prefix switch-v3-boots-7 > "$artifact/switch-datagrams.log"
+        awk '/UDP: \[/ && !/UDP: \[127\.0\.0\.1\]/ { count++ } END { print count + 0 }' "$artifact/switch-datagrams.log"
+    }
+    serve_again() {
+        "${compose[@]}" up --detach --wait --wait-timeout 60 --no-build --pull never hub
+    }
+    datagrams=0
+    require_datagrams() {
+        local expected=$1 phase=$2 previous=$datagrams actual=none
+        datagrams=$(switch_datagrams)
+        if (( datagrams > previous )); then actual=some; fi
+        [[ "$actual" == "$expected" ]] || {
+            printf 'readers: %s: expected %s new switch datagrams, counted %s then %s\n' \
+                "$phase" "$expected" "$previous" "$datagrams" >&2
+            exit 1
+        }
+        printf '%s: %s switch datagrams, then %s\n' "$phase" "$previous" "$datagrams"
+    }
+    maintain() {
+        local override=$1
+        shift
+        "${maintenance[@]}" -f "deploy/compose.$override.yaml" run --rm --no-deps -T --pull never hub \
+            python -m hub.cli --site "$site" "$@"
+    }
+
+    drive v3-first > "$artifact/switch-v3.json"
+    "${compose[@]}" stop --timeout 10 hub
+    require_datagrams some 'commissioned'
+
+    key_command 'mv /key/key /kept/key'
+    serve_again
+    drive v3-no-key >> "$artifact/switch-v3.json"
+    require_datagrams none 'without the key'
+    "${compose[@]}" stop --timeout 10 hub
+    key_command 'mv /kept/key /key/key'
+    serve_again
+    drive v3-returned >> "$artifact/switch-v3.json"
+    "${compose[@]}" stop --timeout 10 hub
+    require_datagrams some 'with the key returned'
+
+    maintain backup backup --directory /backups > "$artifact/backup.log"
+    backup=$(sed -n 's|^Backup: /backups/||p' "$artifact/backup.log")
+    [[ -n "$backup" ]] || { printf 'readers: the backup printed no artifact\n' >&2; exit 1; }
+    export PORTSNPLUGS_RESTORE_FILE="$PORTSNPLUGS_BACKUP_DIR/$backup"
+    for override in backup restore; do
+        "${maintenance[@]}" -f "deploy/compose.$override.yaml" config > "$artifact/$override-config.yaml"
+        if grep -Fq snmpv3 <(sed -n '/^  hub:/,/^  [a-z]/p' "$artifact/$override-config.yaml"); then
+            printf 'readers: the %s service mounts the key\n' "$override" >&2
+            exit 1
+        fi
+    done
+    key_command 'grep -Fq SYNTH-RO-COMMUNITY-42 /backups/*.db
+for value in synth-v3-reader synth-v3-auth-phrase synth-v3-priv-phrase "$(cat /key/key)"; do
+    if grep -Fq -- "$value" /backups/*.db; then echo "SNMPv3 secret found in the backup" >&2; exit 1; fi
+done'
+    "${compose[@]}" rm --force hub
+    docker volume rm "${project}_inventory" >&2
+    maintain restore restore --artifact /restore/backup.db --operator "$operator"
+    serve_again
+    drive v3-paused >> "$artifact/switch-v3.json"
+    require_datagrams none 'after the restore'
+    drive v3-enable >> "$artifact/switch-v3.json"
+    require_datagrams some 'after Enable'
+    key_command 'rm /key/key'
+    result='1 case passed: SNMPv3 switch commissioned through the API, no key, key returned, backup without secrets, paused restore and Enable'
 elif [[ "$kind" == snmpv3 ]]; then
     drive_client() {
         "${compose[@]}" run --rm --no-deps -T --pull never -e PYTHONPATH=/app driver python /driver/readers-driver.py "$1"
@@ -169,6 +259,16 @@ if [[ "$kind" != nut ]]; then
         printf 'SNMP community canary found in packaged artifacts\n' >&2
         trap 'cleanup_test --skip-logs' EXIT
         exit 1
+    fi
+    if [[ "$kind" == switch-v3 ]]; then
+        for value in synth-v3-reader synth-v3-auth-phrase synth-v3-priv-phrase; do
+            if grep -Fq -- "$value" "${outputs[@]}" "$artifact/backup.log"; then
+                printf 'SNMPv3 credential canary found in packaged artifacts\n' >&2
+                trap 'cleanup_test --skip-logs' EXIT
+                exit 1
+            fi
+        done
+        printf 'SNMPv3 credential scan passed for service logs, API driver output and the backup\n'
     fi
     printf 'SNMP community scan passed for service logs and API driver output\n'
 fi

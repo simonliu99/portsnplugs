@@ -3,6 +3,7 @@
 Usage: python readers-driver.py first
        python readers-driver.py restart <collected_at printed by the first phase>
        python readers-driver.py pdu | redfish
+       python readers-driver.py v3-first | v3-no-key | v3-returned | v3-paused | v3-enable
 Standard library only: it runs in the staged image. The account comes from
 PORTSNPLUGS_TEST_USERNAME and PORTSNPLUGS_TEST_PASSWORD.
 """
@@ -264,6 +265,77 @@ def switch(hub: Hub) -> None:
     print(json.dumps({"identity": identity, "ethernet_ports": len(components), "linked_switch_port": assigned["label"]}))
 
 
+V3_IDENTITY = "02:15:00:00:00:01"
+V3_CREDENTIAL = {
+    "username": "synth-v3-reader", "authentication_passphrase": "synth-v3-auth-phrase",
+    "privacy_passphrase": "synth-v3-priv-phrase",
+}
+
+
+def collected(hub: Hub, view: str, group: str, after: str) -> str:
+    deadline = time.monotonic() + 60
+    while True:
+        item, = hub.expect("GET", f"/api/v1/{view}", 200)[group]
+        reading = item["observation"] or {}
+        at: str = reading.get("collected_at") or ""
+        if reading.get("quality") == "fresh" and at > after:
+            return at
+        assert time.monotonic() < deadline, (view, after, reading)
+        time.sleep(0.2)
+
+
+def commission_v3(hub: Hub) -> None:
+    for adapter, host, options, credential, identity in (
+        ("snmp-sentry", "sentry4", {}, {"community": COMMUNITY}, "SYNTH-S4-0001"),
+        ("snmp-switch-v3", "switch-v3-boots-7", {"engine_id": "0x800000000473796E74683033"}, V3_CREDENTIAL,
+         V3_IDENTITY),
+    ):
+        created = hub.expect("POST", READERS, 201, {
+            "adapter": adapter, "name": host, "host": socket.gethostbyname(host), "port": 1161,
+            "options": options, "credential": credential, "interval_seconds": 30, "freshness_seconds": 600,
+        })
+        path = f"{READERS}/{created['id']}"
+        found = hub.expect("POST", path + "/discover", 200)
+        assert identity in found["identities"], found
+        hub.expect("POST", path + "/enable", 200, {"identity": identity}, **{"If-Match": '"reader-1"'})
+
+
+def v3(hub: Hub, phase: str) -> None:
+    started = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+    if phase == "v3-first":
+        commission_v3(hub)
+    listed = {item["adapter"]: item for item in hub.expect("GET", READERS, 200)["sources"]}
+    assert set(listed) == {"snmp-switch-v3", "snmp-sentry"}, sorted(listed)
+    assert listed["snmp-sentry"]["enabled"] is True, listed["snmp-sentry"]
+    source = listed["snmp-switch-v3"]
+    path = f"{READERS}/{source['id']}"
+    revision = {"If-Match": f'"reader-{source["revision"]}"'}
+    state = tuple(source[key] for key in ("enabled", "restore_inhibited", "credential_set", "credential_available"))
+    wanted = {"v3-no-key": (True, False, True, False), "v3-paused": (False, True, True, True),
+              "v3-enable": (False, True, True, True)}.get(phase, (True, False, True, True))
+    assert state == wanted, (phase, state)
+    result = {"phase": phase, "pdu": collected(hub, "power", "pdus", started)}
+    if phase == "v3-no-key":
+        deadline = time.monotonic() + 60
+        while True:
+            item, = hub.expect("GET", "/api/v1/networking", 200)["switches"]
+            code = (item["observation"] or {}).get("failure")
+            if code == "credential_unavailable":
+                break
+            assert time.monotonic() < deadline, item["observation"]
+            time.sleep(0.2)
+        refused = hub.expect("PATCH", path, 409, {"credential": V3_CREDENTIAL}, **revision)
+        assert refused == {"detail": "key_unavailable"}, refused
+        result["v3"] = code
+    elif phase == "v3-paused":
+        result["pdu"] = collected(hub, "power", "pdus", result["pdu"])
+    else:
+        if phase == "v3-enable":
+            hub.expect("POST", path + "/enable", 200, {"identity": V3_IDENTITY}, **revision)
+        result["v3"] = collected(hub, "networking", "switches", started)
+    print(json.dumps(result))
+
+
 def test_packaged_redfish_source(editor: Hub) -> None:
     address = socket.gethostbyname("redfish")
     created = editor.expect("POST", READERS, 201, {
@@ -378,6 +450,8 @@ def main() -> None:
         pdu(hub)
     elif sys.argv[1] == "switch":
         switch(hub)
+    elif sys.argv[1].startswith("v3-"):
+        v3(hub, sys.argv[1])
     elif sys.argv[1] == "redfish":
         test_packaged_redfish_source(hub)
     elif sys.argv[1] == "bmc":

@@ -442,6 +442,7 @@ for phase in "${steps[@]}"; do
                 bmc-node) tests=(hub/tests/test_bmc_reader.py::test_bmc_node_projection) ;;
                 snmp-client) tests=(hub/tests/test_snmp_client.py) ;;
                 snmpv3-client) tests=(hub/tests/test_usm.py) ;;
+                snmpv3-source) tests=(hub/tests/test_snmpv3_source.py) ;;
                 pdu-read) tests=(hub/tests/test_sentry_reader.py) ;;
                 switch-read) tests=(hub/tests/test_switch_reader.py) ;;
                 switch-same-sample) tests=(hub/tests/test_switch_reader.py::test_reader_equals_snapshot_import) ;;
@@ -555,6 +556,7 @@ for phase in "${steps[@]}"; do
         readers) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" ;;
         readers-pdu) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" pdu ;;
         readers-switch) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" switch ;;
+        readers-switch-v3) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" switch-v3 ;;
         readers-snmpv3) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" snmpv3 ;;
         readers-redfish) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" redfish ;;
         readers-bmc) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" bmc ;;
