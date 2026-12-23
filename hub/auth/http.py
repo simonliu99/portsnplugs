@@ -282,12 +282,12 @@ class AuthHTTP:
         @router.post("/login")
         def login(request: Request, response: Response, credentials: Credentials) -> SessionView:
             self.require_bootstrap_csrf(request)
-            address = self.client_address(request) if self.store.address_limit else None
+            address = (self.client_address(request),) if self.store.address_limit else ()
             try:
                 cookies: dict[str, str] = request.state.browser_cookies
                 result = self.store.login(
                     credentials.username, credentials.password, self.session_token(request),
-                    cookies.get(DEVICE_COOKIE), address,
+                    cookies.get(DEVICE_COOKIE), *address,
                 )
             except (FixtureUnavailable, sqlite3.Error) as exc:
                 raise HTTPException(503, "Sign-in is unavailable") from exc
