@@ -214,6 +214,12 @@ def restore(
                         raise sqlite3.DatabaseError("Restore generation is missing")
                     conn.execute("DELETE FROM sessions")
                     conn.execute("DELETE FROM machine_credentials")
+                    conn.execute(
+                        """
+                        UPDATE source_bindings SET restore_inhibited = 1
+                        WHERE id IN (SELECT id FROM reader_sources WHERE adapter = 'snmp-switch-v3')
+                        """
+                    )
                     previous = conn.execute("SELECT max(id) FROM audit_events").fetchone()[0]
                     audit.append(conn, audit.host_actor(operator), now, audit.RestoreEvent(site_id, digest, previous))
                 integrity(conn)

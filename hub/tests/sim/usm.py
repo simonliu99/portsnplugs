@@ -1,11 +1,13 @@
 """A synthetic SNMPv3 authPriv peer. Its keys, signatures and message codec are independent of the reader."""
 
+import socket
 from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from hashlib import sha1
 from hmac import digest
 from itertools import count
+from threading import Event, Thread
 
 from cryptography.hazmat.decrepit.ciphers.modes import CFB
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
@@ -194,3 +196,40 @@ class Agent:
         if len(rows) < request.repetitions:
             rows.append((rows[-1][0] if rows else start, None))
         return rows
+
+
+class Server:
+    """Serves one agent on a loopback UDP port and counts every datagram that reaches it."""
+
+    def __init__(self, agent: Agent) -> None:
+        self.agent = agent
+        self.received = 0
+        self._stop = Event()
+        self._error: BaseException | None = None
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.settimeout(0.1)
+        self.port = int(self._socket.getsockname()[1])
+        self._thread = Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        try:
+            while not self._stop.is_set():
+                try:
+                    packet, peer = self._socket.recvfrom(65_535)
+                except TimeoutError:
+                    continue
+                self.received += 1
+                for datagram in self.agent.answer(packet):
+                    self._socket.sendto(datagram, peer)
+        except BaseException as error:
+            self._error = error
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=10)
+        self._socket.close()
+        assert not self._thread.is_alive()
+        if self._error:
+            raise self._error

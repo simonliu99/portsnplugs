@@ -4,9 +4,10 @@ import logging
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from functools import partial
 
 from hub.inventory.write import DiscoveredComponent
-from hub.readers import ber, snmp
+from hub.readers import ber, snmp, usm
 from hub.readers.ber import OID
 from hub.readers.device import Found, PortReading, ReaderFailure, Target
 
@@ -159,3 +160,9 @@ async def read(
             for interface, name in names.items()
         ),
     )
+
+
+async def read_v3(target: Target, identity: str | None) -> Found:
+    if target.user is None:
+        raise ReaderFailure("credential_unavailable")
+    return await read(target, identity, partial(usm.connect, user=target.user))

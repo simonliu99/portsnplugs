@@ -104,6 +104,30 @@ test.describe('live reader configuration', () => {
     await expect(page.getByRole('button', { name: 'Add reader source' })).toHaveCount(0);
   });
 
+  test('lists an SNMPv3 switch without offering to add or edit one', async ({ page, fixtureServer }) => {
+    const { editor } = fixtureServer.accounts;
+    if (!editor) throw new Error('Editor account was not provisioned');
+    await signIn(page, '/audit', editor);
+    const session = await page.request.get('/auth/session');
+    const { csrf_token } = await session.json() as Schema['SessionView'];
+    const created = await page.request.post(readerPath, {
+      headers: { Origin: fixtureServer.origin, 'X-CSRF-Token': csrf_token },
+      data: { adapter: 'snmp-switch-v3', name: 'Synthetic SNMPv3 switch', host: '127.0.0.1', port: 1161,
+        options: { engine_id: '800000000473796e74683033' } },
+    });
+    expect(created.status()).toBe(201);
+    await page.getByRole('link', { name: 'Sources', exact: true }).click();
+    const row = panel(page).getByRole('table', { name: 'Reader sources', exact: true })
+      .getByRole('row').filter({ hasText: 'Synthetic SNMPv3 switch' });
+    await expect(row).toContainText('Dell OS9 switch over SNMPv3');
+    await expect(row.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
+    await panel(page).getByRole('button', { name: 'Add reader source' }).click();
+    const type = page.getByRole('dialog', { name: 'Add reader source' }).getByLabel('Reader type');
+    await expect(type.locator('option')).toHaveText([
+      'UPS over NUT', 'Server Technology PDU over SNMP', 'Dell OS9 switch over SNMP', 'Node BMC',
+    ]);
+  });
+
   test('commissions a UPS reader and keeps configuration editor-only', async ({ page, browser, fixtureServer }) => {
     test.setTimeout(75_000);
     const { editor, viewer } = fixtureServer.accounts;

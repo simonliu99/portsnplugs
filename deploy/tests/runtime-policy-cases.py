@@ -34,6 +34,7 @@ RECORD = {
                 "Propagation": "", "RW": True, "Type": "volume",
                 "Source": "/var/lib/docker/volumes/synthetic_inventory/_data"}],
 }
+KEY_MOUNT = "/run/portsnplugs/snmpv3"
 ROOT_RESPONSE = {"root-write": "EROFS", "failures": {}}
 STATUS = "".join(f"{key}:\t{value}\n" for key, value in (
     ("Name", "python"), ("Uid", "10001\t10001\t10001\t10001"), ("Gid", "10001\t10001\t10001\t10001"),
@@ -42,7 +43,9 @@ STATUS = "".join(f"{key}:\t{value}\n" for key, value in (
 ))
 
 
-def mountinfo(tmp_options: str, tmp_size_kib: int) -> str:
+def mountinfo(tmp_options: str, tmp_size_kib: int, key_mode: str | None) -> str:
+    key = () if key_mode is None else (
+        f"1008 1001 0:105 /synthetic/snmpv3-key {KEY_MOUNT} {key_mode},relatime - virtiofs virtiofs0 rw",)
     return "".join(f"{line}\n" for line in (
         "1001 1000 0:100 / / ro,relatime master:1 - overlay overlay rw,lowerdir=/synthetic/lower,upperdir=/up",
         "1002 1001 0:101 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw",
@@ -51,6 +54,7 @@ def mountinfo(tmp_options: str, tmp_size_kib: int) -> str:
         "1005 1001 254:1 /docker/volumes/synthetic_inventory/_data /data rw,relatime - ext4 /dev/vda1 rw,discard",
         "1006 1001 254:1 /docker/containers/synthetic/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/vda1 rw",
         "1007 1001 0:104 /docker-init /sbin/docker-init ro,relatime - overlay overlay ro",
+        *key,
     ))
 
 
@@ -59,7 +63,11 @@ def fake_docker(arguments: list[str]) -> int:
     case = Path(os.environ["RUNTIME_POLICY_CASE"])
     scenario = json.loads((case / "scenario.json").read_text())
     if arguments[0] == "inspect":
-        print(json.dumps([RECORD]))
+        key_mode = scenario["key-mode"]
+        key = [] if key_mode is None else [
+            {"Destination": KEY_MOUNT, "Mode": "", "Propagation": "rprivate", "RW": key_mode == "rw", "Type": "bind",
+             "Source": "/synthetic/snmpv3-key"}]
+        print(json.dumps([{**RECORD, "Mounts": [*RECORD["Mounts"], *key]}]))
         return 0
     if arguments[0] != "exec":
         print(f"fake docker: unexpected {arguments}", file=sys.stderr)
@@ -93,17 +101,17 @@ def fake_docker(arguments: list[str]) -> int:
 
 
 def build_case(case: Path, processes: dict[str, list[str]], tmp_options: str, tmp_bytes: int, tmp_mode: int,
-               process_stdout: str | None) -> None:
+               process_stdout: str | None, key_mode: str | None) -> None:
     for pid, argv in {**processes, str(PROBE_PID): ["python", "-", "process"]}.items():
         directory = case / "proc" / pid
         directory.mkdir(parents=True)
         (directory / "cmdline").write_bytes(b"".join(arg.encode() + b"\0" for arg in argv))
         (directory / "status").write_text(STATUS)
-        (directory / "mountinfo").write_text(mountinfo(tmp_options, tmp_bytes // 1024))
+        (directory / "mountinfo").write_text(mountinfo(tmp_options, tmp_bytes // 1024, key_mode))
     for point in ("tmp", "data"):
         (case / "root" / point).mkdir(parents=True)
     (case / "root" / "tmp").chmod(tmp_mode)
-    scenario: dict[str, object] = {"tmp-bytes": tmp_bytes}
+    scenario: dict[str, object] = {"tmp-bytes": tmp_bytes, "key-mode": key_mode}
     if process_stdout is not None:
         scenario["process-stdout"] = process_stdout
     (case / "scenario.json").write_text(json.dumps(scenario))
@@ -114,14 +122,14 @@ def build_case(case: Path, processes: dict[str, list[str]], tmp_options: str, tm
 
 
 def run_case(root: Path, name: str, *, processes=None, tmp_options=TMP_OPTIONS, tmp_bytes=64 * MIB,
-             tmp_mode=0o1777, process_stdout=None) -> tuple[subprocess.CompletedProcess, dict]:
+             tmp_mode=0o1777, process_stdout=None, key_mode=None) -> tuple[subprocess.CompletedProcess, dict]:
     case = root / name
     build_case(case, PROCESSES if processes is None else processes, tmp_options, tmp_bytes, tmp_mode,
-               process_stdout)
+               process_stdout, key_mode)
     environment = {**os.environ, "PATH": f"{case / 'bin'}:{os.environ['PATH']}", "RUNTIME_POLICY_CASE": str(case)}
     run = subprocess.run(
         [sys.executable, str(POLICY), "container", "synthetic-hub", str(case / "hub"), json.dumps(SERVING),
-         "/data:rw"], capture_output=True, text=True, timeout=60, check=False, env=environment,
+         "/data:rw", *([] if key_mode is None else [f"{KEY_MOUNT}:ro"])], capture_output=True, text=True, timeout=60, check=False, env=environment,
     )
     (case / "wrapper.log").write_text(f"exit {run.returncode}\n--- stdout\n{run.stdout}--- stderr\n{run.stderr}")
     artifact = json.loads((case / "hub-policy.json").read_text())
@@ -140,16 +148,16 @@ def refused(run: subprocess.CompletedProcess, artifact: dict, names: set[str]) -
     return f"exit 1 with {', '.join(sorted(names))}"
 
 
-def accepted(run: subprocess.CompletedProcess, artifact: dict) -> str:
+def accepted(run: subprocess.CompletedProcess, artifact: dict, *extra: str) -> str:
     assert run.returncode == 0, f"wrapper exited {run.returncode}: {run.stderr}"
     assert run.stdout.startswith(SUCCESS), run.stdout
     assert artifact["failures"] == {}, artifact["failures"]
     process = artifact["process"]
     assert process["serving"] == "7", process["serving"]
-    assert set(process["mounts"]) == {"/", "/tmp", "/data"}, sorted(process["mounts"])
+    assert set(process["mounts"]) == {"/", "/tmp", "/data", *extra}, sorted(process["mounts"])
     assert process["mounts"]["/tmp"]["fstype"] == "tmpfs", process["mounts"]["/tmp"]
     assert process["observed"] == {"tmpfs-bytes": 64 * MIB, "tmpfs-mode": "0o1777"}, process["observed"]
-    return "serving PID 7 of docker-init 1, hub.serve 7 and hub.serve ready 22; mount table / /data /tmp"
+    return "serving PID 7 of docker-init 1, hub.serve 7 and hub.serve ready 22; mount table / /data /tmp" + "".join(f" {point}" for point in extra)
 
 
 def main(run_directory: Path) -> int:
@@ -163,6 +171,9 @@ def main(run_directory: Path) -> int:
                                "observed": {"tmpfs-bytes": 64 * MIB, "tmpfs-mode": "0o1777"}, "failures": {}})
     cases = [
         ("pdu-three-process", lambda: accepted(*run_case(root, "pdu-three-process"))),
+        ("key-mount-read-only", lambda: accepted(*run_case(root, "key-mount-read-only", key_mode="ro"), KEY_MOUNT)),
+        ("key-mount-writable", lambda: refused(*run_case(root, "key-mount-writable", key_mode="rw"),
+                                               {"engine-mounts", "mount-set"})),
         ("zero-serving", lambda: refused(*run_case(root, "zero-serving", processes=zero),
                                          {"serving-process", "process-result"})),
         ("two-serving", lambda: refused(*run_case(root, "two-serving", processes=two),
@@ -192,7 +203,7 @@ def main(run_directory: Path) -> int:
         print(f"{len(failures)} of {len(cases)} runtime policy cases failed: {' '.join(failures)}", file=sys.stderr)
         return 1
     print(f"{len(cases)} cases passed: runtime policy wrapper on the recorded PDU process shape, ambiguous, "
-          "missing and malformed serving-process results, and each invalid /tmp observation")
+          "missing and malformed serving-process results, a read-only and a writable key mount, and each invalid /tmp observation")
     return 0
 
 

@@ -649,7 +649,7 @@ def test_v7_login_attempts_migrate_on_open_and_restore(
             observed["legacy_spent_account_refusals"] = refusals(client, target, account.username)
         results[mode] = observed
 
-    common = {"attempt_rows": surviving, "schema_version": 9, "legacy_spent_account_refusals": ([401, 401], 0)}
+    common = {"attempt_rows": surviving, "schema_version": 10, "legacy_spent_account_refusals": ([401, 401], 0)}
     restored = common | {
         "staged_generation_is_hex32": True, "published_generation_is_marker": True,
         "marker_differs_from_staged": True, "artifact_bytes_unchanged": True,
@@ -813,11 +813,22 @@ def password_check(client: TestClient, csrf: str, current: str) -> tuple[int, by
     return response.status_code, response.content
 
 
+def use_schema(database: Path, version: int) -> None:
+    """Give an unused reader schema the shape an earlier release left."""
+    if version < 10:
+        credentials = MIGRATIONS[6].read_text().split(";")[0]
+        with closing(connect(database)) as conn:
+            conn.executescript(
+                "DROP TABLE reader_credentials; DROP TABLE reader_sources;" + MIGRATIONS[4].read_text() + credentials
+                + ";" + ("DROP TABLE machine_credentials;" if version < 9 else "") + f"PRAGMA user_version = {version};"
+            )
+
+
 SIGN_IN_REFUSED = (429, b'{"detail":"Sign-in temporarily unavailable"}')
 CHECK_REFUSED = (429, b'{"detail":"Password check temporarily unavailable"}')
 
 
-@pytest.mark.parametrize("schema_version", [8, 9], ids=["schema-8", "schema-9"])
+@pytest.mark.parametrize("schema_version", [8, 9, 10], ids=["schema-8", "schema-9", "schema-10"])
 @pytest.mark.parametrize("mode", ["startup", "fresh", "replace"])
 def test_pre_shard_limits_on_start_and_restore(
     source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, schema_version: int,
@@ -834,11 +845,9 @@ def test_pre_shard_limits_on_start_and_restore(
         (f"known:{account_id}", second, store.ACCOUNT_LIMIT + 1),
         (f"password-change:{account_id}", second, store.ACCOUNT_LIMIT + 1),
     ])
+    assert rows(db, "PRAGMA user_version") == [(10,)]
+    use_schema(db, schema_version)
     with closing(connect(db)) as conn, transaction(conn, write=True):
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
-        if schema_version == 8:
-            conn.execute("DROP TABLE machine_credentials")
-            conn.execute("PRAGMA user_version = 8")
         conn.execute("DELETE FROM login_attempts")
         conn.executemany("INSERT INTO login_attempts VALUES (?, ?, ?)", saved)
     assert rows(db, "PRAGMA user_version") == [(schema_version,)]
@@ -860,7 +869,7 @@ def test_pre_shard_limits_on_start_and_restore(
         assert (response.status_code, response.content) == SIGN_IN_REFUSED
         assert password_check(client, signed.json()["csrf_token"], account.password) == CHECK_REFUSED
         assert len(checks.calls) == 1
-    assert rows(target, "PRAGMA user_version") == [(9,)]
+    assert rows(target, "PRAGMA user_version") == [(10,)]
     assert [row for row in attempt_rows(target) if not str(row[0]).startswith("name:")] == saved
 
 

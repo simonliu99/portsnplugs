@@ -35,4 +35,4 @@ if [ -n "$excluded" ]; then
 else
     set --
 fi
-exec snmpd -f -Lo -C -c "$configuration" "$@"
+exec snmpd -f -Lo -a -C -c "$configuration" "$@"
