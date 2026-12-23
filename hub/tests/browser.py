@@ -63,7 +63,6 @@ def write_key(path: Path) -> None:
 
 
 def restore_copy(database: Path, volume: LiveVolume, now: datetime) -> Path:
-    # The operator commands check a Linux mount. The Compose case covers that check.
     unmounted = nullcontext() if sys.platform == "linux" else patch.object(recovery, "require_local_directory")
     backups, target = (database.parent.with_name(f"{database.parent.name}-{name}") for name in ("backups", "restored"))
     backups.mkdir(mode=0o700)

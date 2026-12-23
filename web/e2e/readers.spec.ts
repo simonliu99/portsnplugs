@@ -635,6 +635,23 @@ test.describe('live SNMPv3 switch configuration', () => {
     const edit = await openEdit(page, name);
     const engine = edit.getByLabel('Engine ID');
     await expect(engine).toHaveValue(engineId);
+    const [username, authentication, privacy] = credentialFields(edit);
+    const passphrases = { good: ['a b~5678', 'p'.repeat(64)], bad: ['p'.repeat(7), 'p'.repeat(65), 'passphrasé'] };
+    for (const [field, label, { good, bad }] of [
+      [engine, 'engine ID', { good: ['8000000001', '0X' + 'AB:'.repeat(31) + 'ab'], bad: ['80000000', 'ab'.repeat(33), '800000000', '80000000zz'] }],
+      [username, 'username', { good: ['u', 'u'.repeat(32)], bad: ['u'.repeat(33), 'usér'] }],
+      [authentication, 'authentication passphrase', passphrases],
+      [privacy, 'privacy passphrase', passphrases],
+    ] as const) {
+      for (const [values, refused] of [[good, false], [bad, true]] as const) {
+        for (const value of values) {
+          await field.fill(value);
+          expect(await field.evaluate((input: HTMLInputElement) => input.validity.patternMismatch),
+            `The ${label} pattern for ${value}`).toBe(refused);
+        }
+      }
+    }
+    for (const field of [username, authentication, privacy]) await field.fill('');
     await engine.fill(otherEngine);
     await edit.getByRole('button', { name: 'Save', exact: true }).click();
     for (const field of credentialFields(edit)) {
@@ -668,8 +685,12 @@ test.describe('live SNMPv3 switch configuration', () => {
     expect(replaced).toMatchObject({ options: { engine_id: otherEngine }, credential_available: true, revision: 3 });
 
     const clear = await openEdit(page, name);
+    await fillCredential(clear, credential);
     await clear.getByLabel('Clear the stored SNMPv3 credentials').check();
-    expect((await save(page, clear, 200)).body.credential, 'Clearing sends null').toBeNull();
+    const cleared = await save(page, clear, 200);
+    expect(cleared.body.credential, 'Clearing sends null after passphrases were typed').toBeNull();
+    expect(Object.values(credential).filter((secret) => cleared.raw.includes(secret)),
+      'Clearing must not send what was typed').toEqual([]);
     await expect(row).toContainText('Credentials needed');
     await row.getByRole('button', { name: 'Enable', exact: true }).click();
     await expect(panel(page).getByRole('alert')).toHaveText('Set the SNMPv3 credentials before enabling this reader.');

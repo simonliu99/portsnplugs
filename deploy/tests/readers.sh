@@ -164,10 +164,19 @@ elif [[ "$kind" == switch-v3 ]]; then
     key_command 'mv /key/key /kept/key'
     serve_again
     drive v3-no-key >> "$artifact/switch-v3.json"
+    "${maintenance[@]}" up --detach --wait --wait-timeout 60 --no-build --pull never hub
+    key_mounts() {
+        docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$("${compose[@]}" ps --quiet hub)" |
+            awk '$0 == "/run/portsnplugs/snmpv3" { count++ } END { print count + 0 }'
+    }
+    mounted=$(key_mounts)
+    [[ "$mounted" == 0 ]] || { printf 'readers: the hub started with the key mount\n' >&2; exit 1; }
+    drive v3-no-key >> "$artifact/switch-v3.json"
     require_datagrams none 'without the key'
-    "${compose[@]}" stop --timeout 10 hub
     key_command 'mv /kept/key /key/key'
-    serve_again
+    "${compose[@]}" up -d --wait --wait-timeout 60 --pull never --force-recreate hub
+    mounted=$(key_mounts)
+    [[ "$mounted" == 1 ]] || { printf 'readers: the recreated hub has no key mount\n' >&2; exit 1; }
     drive v3-returned >> "$artifact/switch-v3.json"
     "${compose[@]}" stop --timeout 10 hub
     require_datagrams some 'with the key returned'
@@ -183,7 +192,6 @@ elif [[ "$kind" == switch-v3 ]]; then
             exit 1
         fi
     done
-    # The guide's serving files for a site that uses its own certificate and SNMPv3.
     PORTSNPLUGS_TLS_CERT="$artifact/cert.pem" PORTSNPLUGS_TLS_KEY="$artifact/key.pem" "${maintenance[@]}" \
         -f deploy/compose.tls.yaml -f deploy/compose.snmpv3.yaml config > "$artifact/serving-config.yaml"
     for target in /data/tls/cert.pem /data/tls/key.pem /run/portsnplugs/snmpv3; do
@@ -203,7 +211,7 @@ done'
     drive v3-enable >> "$artifact/switch-v3.json"
     require_datagrams some 'after Enable'
     key_command 'rm /key/key'
-    result='1 case passed: SNMPv3 switch commissioned through the API, no key, key returned, backup without secrets, paused restore and Enable'
+    result='1 case passed: SNMPv3 switch commissioned through the API, no key, no key mount, key returned by recreation, backup without secrets, paused restore and Enable'
 elif [[ "$kind" == snmpv3 ]]; then
     drive_client() {
         "${compose[@]}" run --rm --no-deps -T --pull never -e PYTHONPATH=/app driver python /driver/readers-driver.py "$1"
