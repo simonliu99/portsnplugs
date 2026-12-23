@@ -422,12 +422,15 @@ function sourceRow(page: Page, asset: string) {
 async function openAdd(page: Page, adapter: Schema['SourceCreate']['adapter']) {
   await panel(page).getByRole('button', { name: 'Add reader source' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add reader source' });
+  await expect(dialog.getByLabel('Reader type').locator(`option[value="${adapter}"]`)).toBeAttached();
   await dialog.getByLabel('Reader type').selectOption(adapter);
   return dialog;
 }
 
 async function openEdit(page: Page, asset: string) {
-  await sourceRow(page, asset).getByRole('button', { name: 'Edit', exact: true }).click();
+  const edit = sourceRow(page, asset).getByRole('button', { name: 'Edit', exact: true });
+  await expect(edit).toBeEnabled();
+  await edit.click();
   const dialog = page.getByRole('dialog', { name: 'Edit reader source' });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -507,6 +510,9 @@ test.describe('live SNMPv3 switch configuration', () => {
     await expect.poll(async () => (await read<Schema['Networking']>(page, '/api/v1/networking'))
       .switches.find(({ asset }) => asset.id === source.asset_id)?.ports.map((port) => [port.label, port.speed.value]),
     ).toEqual([['Ethernet 1/1', 10000], ['Ethernet 1/2', 1000]]);
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(row).toContainText('Fresh');
+    await expect(row).toContainText('Dell OS9 SNMP');
 
     await row.getByRole('button', { name: 'Disable', exact: true }).click();
     await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toBeVisible();
@@ -643,6 +649,8 @@ test.describe('live SNMPv3 switch configuration', () => {
 
     await edit.getByLabel('Username', { exact: true }).fill('');
     await engine.fill('0x' + engineId.toUpperCase().replace(/(..)(?=.)/g, '$1:'));
+    expect(await credentialFields(edit)[0].evaluate((input: HTMLInputElement) => input.validity.valueMissing),
+      'The same engine ID in another form needs no credential').toBe(false);
     expect(Object.keys((await save(page, edit, 200)).body), 'The same engine ID in another form').not.toContain('credential');
     await expect(row).toContainText('Credentials set');
 
