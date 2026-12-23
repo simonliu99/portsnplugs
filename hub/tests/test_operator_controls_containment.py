@@ -196,6 +196,13 @@ def test_operator_ongoing_isolation_refuses_installed_tables(packaged: Packaged)
         packaged.check()
 
 
+def test_operator_ongoing_isolation_refuses_unshipped_table(packaged: Packaged) -> None:
+    with closing(connect(packaged.database)) as conn, transaction(conn, write=True):
+        conn.execute("CREATE TABLE another_stock_table (value TEXT) STRICT")
+    with pytest.raises(AssertionError, match="Database catalog differs from the shipped schema"):
+        packaged.check()
+
+
 def test_operator_ongoing_isolation_refuses_shipped_control_table(
     packaged: Packaged, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
