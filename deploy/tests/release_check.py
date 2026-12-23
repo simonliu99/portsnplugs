@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import io
 import json
 import os
@@ -13,13 +12,13 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import traceback
 from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, BinaryIO
 from unittest.mock import patch
 
+from deploy.tests import release_check_runner as runner
 from scripts import release_check as rc
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -2084,36 +2083,13 @@ def interrupt_during_launch(f: Fixture, label: str) -> None:
                 os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
 
+
+case("H-limit", "H-stubborn", "H-setup", "H-finish", "H-launch", "H-pipe", "H-lost", "H-results", "H-skip", "H-all")(
+    runner.runner_outcome)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--run", type=Path, required=True)
-    parser.add_argument("--case", action="append", choices=tuple(CASES))
-    parser.add_argument("--scanner-archive", type=Path,
-                        default=os.environ.get("PORTSNPLUGS_GITLEAKS_ARCHIVE"))
-    args = parser.parse_args()
-    run = args.run.resolve()
-    run.mkdir(mode=0o700)
-    scanner = run / "gitleaks"
-    archive = Path(args.scanner_archive) if args.scanner_archive else rc.cached_archive()
-    try:
-        rc.install_scanner(archive, scanner, rc.archive_pin()[1])
-    except rc.Refusal as error:
-        print(f"release-check scanner: {error}")
-        return 2
-    failed = 0
-    selected = args.case or sorted(CASES)
-    for name in selected:
-        try:
-            CASES[name](Fixture(run / name, scanner, archive), name)
-        except Exception:
-            failed += 1
-            print(f"FAIL {name}", flush=True)
-            (run / name / "failure.txt").write_text(traceback.format_exc())
-            print(traceback.format_exc().splitlines()[-1], flush=True)
-        else:
-            print(f"PASS {name}", flush=True)
-    print(f"release-check cases: {len(selected) - failed} passed, {failed} failed", flush=True)
-    return int(failed > 0)
+    return runner.main(CASES, Fixture)
 
 
 if __name__ == "__main__":
