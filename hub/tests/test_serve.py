@@ -62,7 +62,10 @@ def leftovers(directory: Path) -> list[str]:
 
 
 def clean_environment(monkeypatch: pytest.MonkeyPatch, database: Path) -> None:
-    for name in ("PORTSNPLUGS_ORIGIN", "PORTSNPLUGS_SITE", "PORTSNPLUGS_SETTINGS", "PORTSNPLUGS_DEMO"):
+    for name in (
+        "PORTSNPLUGS_ORIGIN", "PORTSNPLUGS_SITE", "PORTSNPLUGS_SETTINGS", "PORTSNPLUGS_DEMO",
+        "PORTSNPLUGS_ADDRESS_LIMIT", "PORTSNPLUGS_TRUSTED_PROXY",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PORTSNPLUGS_DATABASE", str(database))
     monkeypatch.setenv("PORTSNPLUGS_FIXTURE", "dual")

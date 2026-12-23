@@ -291,6 +291,7 @@ for phase in "${steps[@]}"; do
                         hub/tests/test_auth.py::test_login_ineligible_device_uses_ordinary_lane
                         hub/tests/test_auth.py::test_first_refusal_audit_fault_rolls_back
                         hub/tests/test_auth.py::test_browser_signin_names_use_distinct_groups
+                        hub/tests/test_address_limit.py
                     ) ;;
                 auth-audit-bound) tests=(hub/tests/test_auth.py::test_throttled_attempts_write_one_audit_event_per_bucket_per_window) ;;
                 auth-availability)

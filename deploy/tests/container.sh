@@ -9,14 +9,14 @@ case_name=${4:-}
 generic_site=/app/fixtures/generic/site.json
 
 if [[ -z "$case_name" ]]; then
-    for case_name in start tls address mode setup readiness browser-http browser-upgrade machine; do
+    for case_name in start tls address mode setup readiness sign-in-limit browser-http browser-upgrade machine; do
         "$0" "$image" "$run" "$base_project" "$case_name"
     done
-    echo '9 cases passed: generic HTTPS start, certificates, address modes, packaged site mode, web setup, readiness, browser HTTP policy, warm browser upgrade, machine API'
+    echo '10 cases passed: generic HTTPS start, certificates, address modes, packaged site mode, web setup, readiness, address sign-in limit, browser HTTP policy, warm browser upgrade, machine API'
     exit
 fi
 [[ "$case_name" == start || "$case_name" == tls || "$case_name" == address || "$case_name" == mode ||
-   "$case_name" == setup || "$case_name" == readiness || "$case_name" == browser-http ||
+   "$case_name" == setup || "$case_name" == readiness || "$case_name" == sign-in-limit || "$case_name" == browser-http ||
    "$case_name" == browser-upgrade || "$case_name" == setup-firefox || "$case_name" == machine ]] ||
     { printf 'Unknown container case %s\n' "$case_name" >&2; exit 2; }
 
@@ -649,6 +649,61 @@ PY
     change_schema repair
     expect_readiness repaired 200 ready 0
     result='1 case passed: staged HTTPS readiness and launcher fail on volume invalidation and recover without restart'
+elif [[ "$case_name" == sign-in-limit ]]; then
+    cat > "$artifact/limit.yaml" <<'YAML'
+services:
+  hub:
+    environment:
+      PORTSNPLUGS_ADDRESS_LIMIT: "1"
+      PORTSNPLUGS_TRUSTED_PROXY: "${PORTSNPLUGS_TRUSTED_PROXY-}"
+  proxy: &client
+    image: "${PORTSNPLUGS_IMAGE:?Use the staged image}"
+    pull_policy: never
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    entrypoint: [sleep, infinity]
+    healthcheck:
+      disable: true
+  direct: *client
+YAML
+    export PORTSNPLUGS_TRUSTED_PROXY=
+    compose+=(-f "$artifact/limit.yaml")
+    client_address() {
+        docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$("${compose[@]}" ps --quiet "$1")"
+    }
+    "${compose[@]}" up --detach --no-build --pull never proxy direct
+    proxy_address=$(client_address proxy)
+    direct_address=$(client_address direct)
+    [[ -n "$proxy_address" && -n "$direct_address" && "$proxy_address" != "$direct_address" ]] ||
+        { echo 'sign-in limit: expected two client addresses' >&2; exit 1; }
+    PORTSNPLUGS_TRUSTED_PROXY=$proxy_address
+    start_hub
+    browser_editor --site "$generic_site"
+    other_address=203.0.113.9
+    expect_sign_in() {
+        local label=$1 expected=$2 client=$3 actual
+        shift 3
+        actual=$("${compose[@]}" exec -T -e PORTSNPLUGS_TEST_PASSWORD "$client" \
+            python - "${PORTSNPLUGS_ORIGIN#https://}" "$username" "$@" < deploy/tests/sign_in_limit.py)
+        if [[ "$actual" != "$expected" ]]; then
+            printf 'sign-in limit: %s, %ss after the first attempt: expected\n%s\ngot\n%s\n' \
+                "$label" "$((SECONDS - first_attempt))" "$expected" "$actual" >&2
+            return 1
+        fi
+        printf 'sign-in limit: %s: %s\n' "$label" "$(tr '\n' ';' <<< "$actual")"
+    }
+    wrong='401 Invalid username or password'
+    limited='429 Sign-in temporarily unavailable'
+    first_attempt=$SECONDS
+    export PORTSNPLUGS_TEST_PASSWORD=wrong
+    expect_sign_in 'direct client, five attempts' "$(printf '%s\n' "$wrong" "$wrong" "$wrong" "$wrong" "$limited")" direct 5
+    expect_sign_in 'proxy forwarding the direct client' "$limited" proxy 1 "$direct_address"
+    expect_sign_in 'direct client sending the header' '400 Forwarding headers are refused' direct 1 "$other_address"
+    PORTSNPLUGS_TEST_PASSWORD=$password
+    expect_sign_in 'proxy forwarding another client' '200 Signed in' proxy 1 "$other_address"
+    result='1 case passed: four checks per address, separate clients behind the trusted proxy, untrusted forwarding header refused'
 else
     # A11: a restrictive source mode for the generic site still yields a readable 0644 file.
     revision=$(git rev-parse HEAD)

@@ -20,7 +20,7 @@ from hub.api.read import Catalog, read_router
 from hub.api.readers import reader_router
 from hub.api.site import site_router
 from hub.audit.write import host_actor
-from hub.auth.http import AuthHTTP, canonical_origin
+from hub.auth.http import AuthHTTP, canonical_origin, parse_address
 from hub.auth.setup import Announce, Setup, print_line, setup_router
 from hub.auth.store import Store
 from hub.browser_http import BrowserAssets, BrowserSecurityHeaders, Shell, document_error
@@ -60,6 +60,8 @@ def create_app(
     site: Path | None = None,
     origin: str | None = None,
     machine_enabled: bool | None = None,
+    address_limit: bool | None = None,
+    trusted_proxy: str | None = None,
     static: Path = STATIC,
     clock: Clock = utc_now,
     transport: Transport = packaged_transport,
@@ -79,6 +81,16 @@ def create_app(
         machine_enabled = os.environ.get("PORTSNPLUGS_MACHINE_API") == "1"
     if machine_enabled and (browser_origin is None or not browser_origin.url.startswith("https://")):
         raise ValueError("Machine access requires an exact HTTPS origin")
+    if address_limit is None:
+        switch = os.environ.get("PORTSNPLUGS_ADDRESS_LIMIT", "")
+        if switch not in {"", "0", "1"}:
+            raise ValueError("PORTSNPLUGS_ADDRESS_LIMIT must be 0 or 1")
+        address_limit = switch == "1"
+    proxy = trusted_proxy if trusted_proxy is not None else os.environ.get("PORTSNPLUGS_TRUSTED_PROXY", "")
+    try:
+        proxy_address = parse_address(proxy) if proxy else None
+    except ValueError:
+        raise ValueError("PORTSNPLUGS_TRUSTED_PROXY must be one IP address") from None
     volume: FixtureVolume | LiveVolume | None = None
 
     def active_volume() -> FixtureVolume | LiveVolume:
@@ -124,7 +136,8 @@ def create_app(
         return None
 
     store = Store(database, clock, verify_volume)
-    auth = AuthHTTP(store, browser_origin, machine_enabled=machine_enabled)
+    store.address_limit = address_limit
+    auth = AuthHTTP(store, browser_origin, machine_enabled=machine_enabled, trusted_proxy=proxy_address)
     setup = Setup(store, announce=announce)
     readiness = Readiness(database, verify_volume, schedule=schedule)
     claims = SourceClaims()
