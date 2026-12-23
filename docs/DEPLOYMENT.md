@@ -290,7 +290,6 @@ Install the copy and recreate the hub. These commands refuse to replace a key fi
 ```sh
 (
 set -eu
-: "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}" "${KEY_COPY:?}"
 sudo sh -ec 'umask 077; set -C; cat < "$1" > "$2"; chown 10001:10001 "$2"; chmod 0400 "$2"' sh "$KEY_COPY" "$PORTSNPLUGS_SNMPV3_KEY_DIR/key"
 serving_compose up -d --wait --pull never --force-recreate hub
 )

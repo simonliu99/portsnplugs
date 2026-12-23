@@ -142,6 +142,7 @@ def verify_key_changes(
     assert result.returncode != 0 and run.files() == before, "The current key is not its own copy"
 
     run.key.unlink()
+    refuse("A missing key must not leave a copy", *site, folder, copy.replace(first_name, absent_name))
     refuse("A missing copy must not leave a key file", *site, folder, absent_name, put_back)
     run.key.write_text(first)
     other.unlink()
