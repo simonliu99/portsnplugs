@@ -118,13 +118,15 @@ def package_set(debian: dict[str, Any]) -> set[Package]:
 
 
 def verify_package_set(actual: set[Package], expected: set[Package], label: str) -> None:
+    if added := sorted(actual - expected):
+        raise NoticeError(f"{label}: unlisted Debian package {package_label(added[0])}")
     if missing := sorted(expected - actual):
         raise NoticeError(f"{label}: missing Debian package {package_label(missing[0])}")
 
 
 def layer_delta(snapshots: list[tuple[int, list[Package]]], final: set[Package]) -> dict[Package, int]:
     delta: dict[Package, int] = {}
-    for index, packages in snapshots:
+    for index, packages in snapshots[-1:]:
         for package in packages:
             if package not in final:
                 delta[package] = index
