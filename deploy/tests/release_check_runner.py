@@ -183,11 +183,10 @@ def main(cases: Cases, fixture: FixtureType) -> int:
     parser.add_argument("--scanner-archive", type=Path,
                         default=os.environ.get("PORTSNPLUGS_GITLEAKS_ARCHIVE"))
     args = parser.parse_args()
-    run = args.run.resolve() / "run folder"
-    python = run / "python"
+    run = args.run.resolve()
     archive = Path(args.scanner_archive).resolve() if args.scanner_archive else rc.cached_archive()
     if args.worker:
-        sys.executable = str(python / "bin" / Path(sys.executable).name)
+        sys.executable = str(run / "python/bin" / Path(sys.executable).name)
         return run_case(args.case[0], cases, fixture, run, archive)
     selected = args.case or sorted(cases)
     if repeated := sorted(Counter(selected) - Counter(set(selected))):
@@ -195,9 +194,10 @@ def main(cases: Cases, fixture: FixtureType) -> int:
     stops: list[int] = []
     for signum in STOPS:
         signal.signal(signum, lambda signum, frame: stops.append(signum))
-    run.parent.mkdir(mode=0o700)
     run.mkdir(mode=0o700)
-    python.symlink_to(Path(sys.executable).parents[1])
+    run = run / "run folder"
+    run.mkdir()
+    (run / "python").symlink_to(Path(sys.executable).parents[1])
     return run_cases(selected, run, archive, stops)
 
 
