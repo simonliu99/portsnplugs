@@ -18,7 +18,16 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import call as sent
 from unittest.mock import patch
 
-from deploy.tests.release_check_runner import CANDIDATE, ROOT, TAG_REF, call, case, rewrite_env
+from deploy.tests.release_check_runner import (
+    CANDIDATE,
+    ROOT,
+    TAG_REF,
+    call,
+    case,
+    python_header,
+    rewrite_env,
+    spaced,
+)
 from scripts import release_check as rc
 
 if TYPE_CHECKING:
@@ -83,7 +92,7 @@ def configure_recorder(f: Fixture, *, ready: Path | None = None) -> dict[str, st
     bin_dir.mkdir(exist_ok=True)
     executable = bin_dir / "git"
     log = f.directory / "git-calls"
-    executable.write_text(f"""#!{sys.executable}
+    executable.write_text(f"""{python_header()}
 import os
 import sys
 
@@ -377,7 +386,7 @@ def checker_interruption(f: Fixture, label: str) -> None:
     os.mkfifo(event, 0o600)
     pid = f.directory / "scanner-group"
     scanner = f.directory / "waiting-scanner"
-    header = f"""#!{sys.executable}
+    header = f"""{python_header()}
 import os
 from pathlib import Path
 import sys
@@ -442,7 +451,7 @@ raise SystemExit(status)
 def interrupt_during_launch(f: Fixture, label: str) -> None:
     scanner = f.directory / "scanner-launched"
     scanner.write_text(
-        f"#!{sys.executable}\n"
+        f"{python_header()}\n"
         "import sys\n"
         "if sys.argv[1:] == ['version']:\n"
         f"    print({rc.VERSION!r})\n"
@@ -601,3 +610,8 @@ def stand_in_lifetime(f: Fixture, label: str) -> None:
             os.close(reader)
         ended = select.select([owner.stdout], [], [], 30)[0]
         assert ended and not owner.stdout.read(), "stand-in outlived its limit after losing its owner and reader"
+
+
+case("D3r")(spaced(documented_push, "P9b"))
+case("D3s")(spaced(checker_interruption, "D3h"))
+case("D3t")(spaced(interrupt_during_launch, "D3d"))

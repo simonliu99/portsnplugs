@@ -570,7 +570,7 @@ def fake_report(f: Fixture, label: str) -> None:
     if label == "S11":
         f.exceptions(("synthetic-rule", oid, 1, 2))
     fake = f.directory / "fake-scanner"
-    source = f"""#!{sys.executable}
+    source = f"""{runner.python_header()}
 from pathlib import Path
 import json
 import sys
@@ -611,6 +611,9 @@ raise SystemExit(10)
     reason = {"S3": "canary-missing", "S9a": "scanner-exit", "S9b": "scanner-report",
               "S9c": "scanner-report", "S9d": "unknown-export", "S11": "ambiguous-coordinates"}[label]
     f.check(2, reason, scanner=fake)
+
+
+case("S28")(runner.spaced(fake_report, "S3"))
 
 
 @case("S5a", "S5b", "S5c", "S5d", "S5d2", "S5e1", "S5e2", "S5f", "T24", "T24b", "T25")
@@ -1595,6 +1598,7 @@ def confirmation(f: Fixture, label: str) -> None:
 
 case("H-limit", "H-stubborn", "H-setup", "H-finish", "H-launch", "H-pipe", "H-lost", "H-results", "H-skip", "H-all")(
     runner.runner_outcome)
+case("H-space")(runner.spaced(runner.runner_outcome, "H-limit"))
 
 
 def main() -> int:

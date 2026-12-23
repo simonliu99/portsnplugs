@@ -1,5 +1,6 @@
 import os
 import selectors
+import shlex
 import signal
 import socket
 import subprocess
@@ -130,7 +131,7 @@ class Suite:
         self.events = self.links.events
         (state / "bin").mkdir()
         npm = state / "bin/npm"
-        npm.write_text(f"#!{sys.executable}\n" + MEMBER.replace("role = sys.argv[1]",
+        npm.write_text(f"#!/bin/sh\n'''exec' {shlex.quote(sys.executable)} \"$0\" \"$@\"\n' '''\n" + MEMBER.replace("role = sys.argv[1]",
                        'role = "member" if sys.argv[1] == "member" else "launcher"'))
         npm.chmod(0o755)
         self.runner = subprocess.Popen(
@@ -195,6 +196,18 @@ def test_launcher_exit_keeps_its_code_and_stops_the_rest(start: list[Suite], tmp
     suite.links.roles["launcher"].sendall(b"x")
     assert suite.finish() == (3, "")
     assert "launched with SIGCHLD ignored" not in suite.events
+
+
+def test_suite_starts_with_python_in_a_folder_with_spaces(
+        start: list[Suite], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    python = tmp_path / "python folder/python"
+    python.parent.mkdir()
+    python.symlink_to(sys.executable)
+    monkeypatch.setattr(sys, "executable", str(python))
+    start.append(suite := Suite(tmp_path, 600, False))
+    assert suite.until("ready launcher", "ready member"), f"suite did not start: {suite.events}"
+    suite.links.roles["launcher"].sendall(b"x")
+    assert suite.finish() == (3, "")
 
 
 def test_signal_before_launch_starts_nothing(start: list[Suite], tmp_path: Path) -> None:

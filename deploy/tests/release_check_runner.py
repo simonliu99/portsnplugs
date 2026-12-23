@@ -4,6 +4,7 @@ import argparse
 import io
 import os
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
+from unittest.mock import patch
 
 from scripts import release_check as rc
 
@@ -54,6 +56,20 @@ def call(args: list[str | Path], cwd: Path, env: dict[str, str],
         f"{result.stderr.decode(errors='replace')}"
     )
     return result
+
+
+def python_header() -> str:
+    return f"#!/bin/sh\n'''exec' {shlex.quote(sys.executable)} \"$0\" \"$@\"\n' '''"
+
+
+def spaced(test: Case, name: str) -> Case:
+    def run(f: Fixture, label: str) -> None:
+        python = f.directory / "python folder/python"
+        python.parent.mkdir()
+        python.symlink_to(sys.executable)
+        with patch.object(sys, "executable", str(python)):
+            test(f, name)
+    return run
 
 
 def rewrite_env(f: Fixture, other: Path) -> dict[str, str]:
@@ -198,7 +214,7 @@ def runner_outcome(f: Fixture, label: str) -> None:
     event, lock, ran = (f.directory / name for name in ("event", "lock", "ran"))
     os.mkfifo(event, 0o600)
     waiter = f.directory / "waiter"
-    waiter.write_text(f"""#!{sys.executable}
+    waiter.write_text(f"""{python_header()}
 import fcntl, signal, sys
 if sys.argv[1:] == ["version"]:
     print({rc.VERSION!r})
