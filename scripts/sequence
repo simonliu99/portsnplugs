@@ -147,6 +147,7 @@ check() {
 }
 
 python="$work/venv/bin/python"
+export PYTHONUNBUFFERED=1
 export PLAYWRIGHT_BROWSERS_PATH="$work/browsers" PORTSNPLUGS_BROWSER_STATIC="$run/static"
 unset PORTSNPLUGS_BROWSER_REVISION
 for phase in "${steps[@]}"; do

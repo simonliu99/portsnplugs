@@ -2,10 +2,13 @@ import asyncio
 import json
 import os
 import secrets
+import signal
 import socket
+import subprocess
 import sys
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager, closing
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack, asynccontextmanager, closing, suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -237,7 +240,20 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             raise ValueError("Unknown browser harness command")
 
 
-async def run(run_dir: Path, extra: list[str]) -> int:
+def group_exists(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def run(
+    run_dir: Path, extra: list[str], *, limit: float | None = None,
+    clock: Callable[[], float] = time.monotonic, grace: Callable[[], None] = lambda: time.sleep(5),
+) -> int:
     runner = ["npm", "run", "test:e2e", "--", *extra]
     if sys.platform == "darwin":
         runner = ["caffeinate", "-d", "-i", *runner]
@@ -246,15 +262,40 @@ async def run(run_dir: Path, extra: list[str]) -> int:
         os.environ, PORTSNPLUGS_BROWSER_URL="http://127.0.0.1",
         PORTSNPLUGS_BROWSER_RUN=str(run_dir.resolve()), PORTSNPLUGS_BROWSER_PYTHON=sys.executable,
     )
-    process = await asyncio.create_subprocess_exec(*runner, cwd="web", env=env)
-    deadline = 120 if extra else 600
-    try:
-        async with asyncio.timeout(deadline):
-            return await process.wait()
-    finally:
-        if process.returncode is None:
-            process.terminate()
-            await process.wait()
+    limit = limit or (120 if extra else 600)
+    received: list[int] = []
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda number, _frame: received.append(number))
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    if received:
+        print(f"Browser suite stopped by signal {received[0]}", flush=True)
+        return 128 + received[0]
+    process = subprocess.Popen(runner, cwd="web", env=env, start_new_session=True)
+    end = clock() + limit
+    observe = os.WEXITED | os.WNOWAIT | os.WNOHANG
+    exited = None
+    while not received and not (exited := os.waitid(os.P_PID, process.pid, observe)) and clock() < end:
+        time.sleep(0.1)
+    stopped_by = received[0] if received else None
+    if not exited:
+        with suppress(PermissionError):
+            os.killpg(process.pid, signal.SIGTERM)
+        grace()
+    with suppress(PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+    confirm = time.monotonic() + 5
+    while (left := process.poll() is None or group_exists(process.pid)) and time.monotonic() < confirm:
+        time.sleep(0.05)
+    note = "; some of its processes may still be running" if left else ""
+    if stopped_by:
+        print(f"Browser suite stopped by signal {stopped_by}{note}", flush=True)
+        return 128 + stopped_by
+    if exited:
+        if left:
+            print(f"Browser suite exited{note}", flush=True)
+        return process.returncode or int(left)
+    print(f"Browser suite timed out after {limit:g} seconds{note}", flush=True)
+    return 124
 
 
 if __name__ == "__main__":
@@ -264,4 +305,4 @@ if __name__ == "__main__":
             "--mixed-audit" in sys.argv[4:],
         ))
     else:
-        raise SystemExit(asyncio.run(run(Path(sys.argv[1]), sys.argv[2:])))
+        raise SystemExit(run(Path(sys.argv[1]), sys.argv[2:]))

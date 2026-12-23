@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -216,6 +217,44 @@ esac
     assert not archive.is_relative_to(tmp_path / "out")
     assert not archive.exists()
     assert not tuple((tmp_path / "out").rglob("*.tar"))
+
+
+def test_step_limit_keeps_python_output(sequence: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
+    checkout, env = sequence
+    env.pop("PYTHONUNBUFFERED", None)
+    script = checkout / "deploy/tests/image-workflow.py"
+    script.parent.mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/sequence-python", checkout / "scripts/sequence-python")
+    script.write_text(
+        "import signal\nprint('PASS first check')\n"
+        "signal.setitimer(signal.ITIMER_REAL, 0.01)\nsignal.pause()\n"
+    )
+    for args in (
+        ("add", "deploy", "scripts"),
+        ("-c", "user.email=sequence@example.invalid", "-c", "user.name=Sequence tests",
+         "commit", "--quiet", "--no-gpg-sign", "-m", "Add limited step"),
+    ):
+        result = run("git", *args, cwd=checkout, env=env)
+        assert result.returncode == 0, result.stderr
+    env["RUN_QUEUE_TREE"] = run("git", "rev-parse", "HEAD^{tree}", cwd=checkout, env=env).stdout.strip()
+    with Path(env["SEQUENCE_TEST_SHIM"]).open("a") as shim:
+        shim.write(
+            '\nif sys.argv[1] == "step" and sys.argv[2] == "python-env":\n'
+            '    (Path(sys.argv[-1]) / "bin").mkdir(parents=True)\n'
+            '    (Path(sys.argv[-1]) / "bin/python").symlink_to(sys.executable)\n'
+            'if sys.argv[1] == "step" and sys.argv[2] in {"host-python", "image-workflow"}:\n'
+            '    import os\n'
+            '    phase_log = os.open(sys.argv[4], os.O_WRONLY | os.O_TRUNC)\n'
+            '    os.dup2(phase_log, 1)\n'
+            '    os.dup2(phase_log, 2)\n'
+            '    os.execvp(sys.argv[6], sys.argv[6:])\n'
+        )
+    result = run("scripts/sequence", "--case", "image-workflow", cwd=checkout, env=env)
+    run_dir = tmp_path / "out/sequence"
+    summary = (run_dir / "summary.txt").read_text()
+    assert "\nimage-workflow exit=142 " in summary, summary + result.stderr
+    assert (run_dir / "image-workflow.log").read_text() == "PASS first check\n"
+    assert re.search(r"^image-workflow exit=142 wall=[0-9]+s last=PASS first check$", summary, re.M), summary
 
 
 @pytest.mark.parametrize(("version", "expected", "distro"), [
