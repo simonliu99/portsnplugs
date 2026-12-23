@@ -290,6 +290,7 @@ def test_backup_serializes_publish_and_prune(
         fcntl.flock(observer, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+@pytest.mark.usefixtures("full_password_cost")
 def test_restore_plain_snapshot(
     source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -581,6 +582,7 @@ def refusals(client: TestClient, database: Path, username: str) -> tuple[list[in
     return statuses, int(throttled[0][0])  # type: ignore[call-overload]
 
 
+@pytest.mark.usefixtures("full_password_cost")
 def test_v7_login_attempts_migrate_on_open_and_restore(
     source: tuple[Path, str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -759,6 +761,7 @@ def test_restore_revokes_known_browser(
     assert observed == expected
 
 
+@pytest.mark.usefixtures("full_password_cost")
 def test_known_browser_cookie_is_stale_after_reupgrade(
     source: tuple[Path, str, Path], tmp_path: Path,
 ) -> None:

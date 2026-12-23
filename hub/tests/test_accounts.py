@@ -1004,6 +1004,7 @@ def test_account_auth_state_survives_plain_backup_and_restore(tmp_path: Path) ->
         assert cookie_lane(probe, restored, clock(), changed_account, fresh_device) == "known"
 
 
+@pytest.mark.usefixtures("full_password_cost")
 def test_cli_account_fallback_and_existing_volume(tmp_path: Path) -> None:
     db = tmp_path / "inventory.db"
     fixture_initialize(db, "dual")
