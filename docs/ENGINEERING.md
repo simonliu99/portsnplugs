@@ -112,6 +112,8 @@ Plan transport-free snapshot ingestion and network reader qualification as separ
 
 When a stored reading or approval is valid only while one database copy holds control, tie it to a value created anew each time a copy gains control, and compare that value on every read. The copy's own identifier is not enough, because the same copy can lose control and later get it back. Test a copy that returns as well as a new copy, with one read that starts before the return and finishes after it. Include a deliberate break that reuses the earlier value.
 
+When a limit, expiry or time window depends on the clock, test several small clock corrections within one window as well as one correction of each size. Small corrections add up, so a bound that holds for one can fail after two. State the bound for their total.
+
 To check advisories without installing the project, run `python3.13 scripts/check_dependency_advisories.py --run <new-absolute-directory>` from the checkout. The command needs curl and HTTPS access to GitHub release assets and `api.osv.dev`. The local sequence checks macOS arm64, and the read-only advisory workflow checks Linux amd64 and Linux arm64 on relevant pull request changes. See issue #39 for Linux qualification evidence. The advisory workflow reports its result independently of the portable source checks.
 
 The check blocks published advisories at every severity, including unscored advisories. The sequence summary records the Pacific time of the validated live OSV response. The advisory run directory holds the scanner's JSON report, stderr, and raw exit code. An unavailable service or incomplete report fails the check.
