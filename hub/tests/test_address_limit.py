@@ -447,6 +447,31 @@ def test_group_window_after_a_small_clock_correction(
             assert [hub.status(FIRST, name) for _ in range(6)] == [401] * 5 + [429]
 
 
+@pytest.mark.parametrize(("address_limit", "allowance"), [(False, 5), (True, 4)])
+@pytest.mark.parametrize(
+    ("corrections", "fresh_sets"),
+    [((15, 15, 15, 15), 0), ((30, 31), 1), ((60, 1), 1), ((60, 60), 1), ((40, 40, 40, 40), 2)],
+)
+def test_small_clock_corrections_add_up(
+    tmp_path: Path, checks: list[str], corrections: tuple[int, ...], fresh_sets: int, address_limit: bool,
+    allowance: int,
+) -> None:
+    database = fresh_site(tmp_path)
+    clock = TestClock()
+    clock.now += timedelta(seconds=0.75)
+    groups = iter(range(NAME_GROUPS))
+    statuses: list[int] = []
+    with started(database, clock, address_limit=address_limit) as hub:
+        for back in (0, *corrections):
+            clock.now -= timedelta(seconds=back)
+            for _ in range(allowance + 1):
+                name = shard_name("total", next(groups) if address_limit else 3)
+                statuses.append(hub.status(FIRST, name))
+    accepted = allowance * (1 + fresh_sets)
+    assert (statuses.count(401), statuses.count(429)) == (accepted, len(statuses) - accepted)
+    assert len(checks) == accepted
+
+
 def test_future_remembered_browser_window_ends_with_the_clock_correction(tmp_path: Path, checks: list[str]) -> None:
     database = fresh_site(tmp_path)
     clock = TestClock()
