@@ -257,7 +257,7 @@ openssl rand -hex 32 | sudo sh -ec 'umask 077; set -C; cat > "$1"; chown 10001:1
 sudo grep -Ecx '[0-9a-f]{64}' "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
 ```
 
-Keep one copy of each key in protected storage that your backups do not include. Anyone with both the key and a backup can recover the SNMPv3 credentials. Choose a new file name in a protected directory for each key. Set `KEY_COPY` to that path and record which backups use it. The last command refuses to replace an existing copy.
+Keep one copy of each key in protected storage that your backups do not include. Anyone with both the key and a backup can recover the SNMPv3 credentials. Choose a new file name for each key, in a directory that holds nothing else but these copies, because the commands make that directory private to root. Set `KEY_COPY` to that path and record which backups use it. The last command refuses to replace an existing copy.
 
 ```sh
 KEY_COPY=/srv/portsnplugs-key-copy/snmpv3-key
@@ -279,7 +279,7 @@ If the hub cannot use the key file, only SNMPv3 sources stop. They show **Creden
 
 #### Put the same key back
 
-Set `PORTSNPLUGS_SNMPV3_KEY_DIR` as above and `KEY_COPY` to the copy of the key that encrypted the saved credentials, and define `serving_compose` with the site's settings. If the key directory is gone, run the first three key creation commands above. If a key file is still there, move it aside. This keeps it.
+Set `PORTSNPLUGS_SNMPV3_KEY_DIR` to the key directory for the hub you are recovering. For a restored hub, keep the separate path you chose under [After a restore](#after-a-restore). Set `KEY_COPY` to the copy of the key that encrypted the saved credentials and define `serving_compose` with that hub's settings. If the directory is gone, run the first three key creation commands above using that same path in the first command. If a key file is still there, move it aside. This keeps it.
 
 ```sh
 sudo mv -n "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key.$(date +%s)"
