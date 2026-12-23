@@ -450,6 +450,42 @@ def test_full_selector_includes_release_check() -> None:
     assert "release-check" in evidence.sequence_phases("full")
 
 
+@pytest.mark.parametrize(("phase", "passing", "uncounted"), [
+    ("control-browser", "  4 passed (21.5s)", "  4 failed"),
+    ("control-baseline", f"4 baseline cases passed at {SHA}: stock routes", f"Baseline compared at {SHA}"),
+    ("control-containment", "2 cases passed: packaged demo and live HTTPS isolation", "0 cases passed"),
+], ids=("browser", "baseline", "containment"))
+def test_control_readback_requires_passing_cases(tmp_path: Path, phase: str, passing: str, uncounted: str) -> None:
+    phases = evidence.sequence_phases(phase)
+    assert phases[-1] == phase
+
+    def record(run_dir: Path, last: str) -> None:
+        run_dir.mkdir()
+        summary = [f"revision {SHA} tree {TREE}", "load fixture"]
+        for name in phases:
+            counted = "1 case passed" if name in evidence.CASE_PHASES else "ready"
+            line = {"checkout": "Source gitlinks 0", phase: last}.get(name, counted)
+            (run_dir / f"{name}.log").write_text(f"{line}\n")
+            (run_dir / f"{name}.time").write_text("real 1.0\nuser 1.0\nsys 0.0\n")
+            summary.append(f"{name} exit=0 wall=1s last={line}")
+        count = f"steps: {len(phases)}/{len(phases)} completed"
+        (run_dir / "summary.txt").write_text("\n".join([*summary, count, "result: ok", ""]))
+
+    record(tmp_path / "counted", passing)
+    evidence.check_run(tmp_path / "counted", SHA, TREE, phases)
+    record(tmp_path / "uncounted", uncounted)
+    with pytest.raises(ValueError, match=f"^{phase}: missing passing case count$"):
+        evidence.check_run(tmp_path / "uncounted", SHA, TREE, phases)
+
+
+def test_full_selector_includes_control_steps() -> None:
+    phases = evidence.sequence_phases("full")
+    start = phases.index("control-browser-build")
+    assert phases[start - 1:start + 4] == [
+        "browser", "control-browser-build", "control-browser", "control-containment", "demo",
+    ]
+
+
 def test_raw_archive_cap(tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
