@@ -373,11 +373,11 @@ def device_matches(claim: tuple[int, str], credential_hash: str, generation: str
 
 
 class Store:
-    def __init__(self, database: Path, clock: Clock, verify_site: SiteCheck, *, address_limit: bool = False) -> None:
+    def __init__(self, database: Path, clock: Clock, verify_site: SiteCheck) -> None:
         self.database = database
         self.clock = clock
         self.verify_site = verify_site
-        self.address_limit = address_limit
+        self.address_limit = False
         self.hash_slots = BoundedSemaphore(2)
         self.dummy_hash = ""
 

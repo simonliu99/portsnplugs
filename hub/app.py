@@ -135,7 +135,8 @@ def create_app(
             return frozenset(source.entry.asset_id for source in current.site.sources.values())
         return None
 
-    store = Store(database, clock, verify_volume, address_limit=address_limit)
+    store = Store(database, clock, verify_volume)
+    store.address_limit = address_limit
     auth = AuthHTTP(store, browser_origin, machine_enabled=machine_enabled, trusted_proxy=proxy_address)
     setup = Setup(store, announce=announce)
     readiness = Readiness(database, verify_volume, schedule=schedule)

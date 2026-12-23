@@ -516,7 +516,8 @@ def test_address_rows_stay_bounded(tmp_path: Path, checks: list[str]) -> None:
     addresses = iter([f"{network}.{host}" for network in ("192.0.2", "198.51.100") for host in range(1, 255)])
     names = [shard_name("bound", group) for group in range(NAME_GROUPS)]
     seen = []
-    ledger = store.Store(database, clock, fixture_open(database, "dual").verify, address_limit=True)
+    ledger = store.Store(database, clock, fixture_open(database, "dual").verify)
+    ledger.address_limit = True
     ledger.prepare()
     for second, each in ((0.125, 1), (59.75, 4), (60, 5), (119.9, 0), (120, 5)):
         clock.now = start + timedelta(seconds=second)
