@@ -1,0 +1,9 @@
+services:
+  hub:
+    volumes:
+      - type: bind
+        source: ${PORTSNPLUGS_SNMPV3_KEY_DIR:?Set the host SNMPv3 key directory}
+        target: /run/portsnplugs/snmpv3
+        read_only: true
+        bind:
+          create_host_path: false

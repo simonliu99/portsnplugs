@@ -4,7 +4,9 @@ import re
 from collections.abc import Generator
 
 import pytest
+from argon2 import PasswordHasher
 
+from hub.auth import store
 from hub.auth.setup import CODE
 from hub.tests.readers import nut_servers, readers, simulator_log
 from hub.tests.sentry import snmp_records, snmp_server
@@ -13,6 +15,30 @@ from hub.tests.sentry import snmp_records, snmp_server
 __all__ = ["nut_servers", "readers", "simulator_log", "snmp_records", "snmp_server"]
 REDACTED = "[redacted]"
 PRIVATE_VALUE = re.compile(rf"{CODE.pattern}|(?<![0-9a-f])[0-9a-f]{{32}}\.[0-9a-f]{{64}}(?![0-9a-f])")
+
+
+class QuickHasher(PasswordHasher):
+    def check_needs_rehash(self, hash: str | bytes) -> bool:
+        assert not super().check_needs_rehash(hash), "A case that signs in with a stored hash needs full_password_cost"
+        return False
+
+
+FULL_COST = store._HASHER
+QUICK_COST = QuickHasher(
+    time_cost=1, memory_cost=10_000, parallelism=FULL_COST.parallelism, hash_len=FULL_COST.hash_len,
+    salt_len=FULL_COST.salt_len, type=FULL_COST.type,
+)
+
+
+@pytest.fixture
+def full_password_cost() -> None:
+    """Keep the product's password hashing cost for one case."""
+
+
+@pytest.fixture(autouse=True)
+def quick_password_cost(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if "full_password_cost" not in request.fixturenames:
+        monkeypatch.setattr(store, "_HASHER", QUICK_COST)
 
 
 @pytest.hookimpl(wrapper=True)

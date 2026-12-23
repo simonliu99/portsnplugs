@@ -110,6 +110,7 @@ def test_audit_requires_current_editor(tmp_path: Path) -> None:
         assert denied.json() == {"detail": "Editor access required"}
 
 
+@pytest.mark.usefixtures("full_password_cost")
 def test_security_producers_keep_actor_separate_from_subject(tmp_path: Path) -> None:
     database = tmp_path / "inventory.db"
     fixture_initialize(database, "dual")
@@ -504,6 +505,7 @@ def test_audit_does_not_hide_projection_faults_as_unavailable(
         assert calls >= 1
 
 
+@pytest.mark.usefixtures("full_password_cost")
 def test_v1_seed_filters_work_after_v2_account_and_current_startup(tmp_path: Path) -> None:
     database = materialize("v2-account", tmp_path)
     username, password, _, _ = provision_v2(database, "v2-account")

@@ -1,17 +1,20 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
 from hub.inventory.write import DiscoveredComponent
 from hub.readers.fixture import AdminState, Sample
 
+if TYPE_CHECKING:
+    from hub.readers.usm import User
+
 FailureCode = Literal[
     "timeout", "unavailable", "invalid_reply", "identity_mismatch", "clock_uncertain",
     "too_large", "auth_failed", "refused", "unsupported", "reader_error",
     "certificate_unconfirmed", "certificate_mismatch", "credential_missing",
-    "engine_time",
+    "engine_time", "credential_unavailable",
 ]
 DEVICE_TEXT_LIMIT = 64
 
@@ -29,6 +32,7 @@ class Target:
     options: BaseModel = field(repr=False)
     community: str | None = field(default=None, repr=False)
     credentials: BaseModel | None = field(default=None, repr=False)
+    user: "User | None" = field(default=None, repr=False)
     timeout_seconds: float = 10
     deadline: float | None = None
 

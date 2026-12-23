@@ -29,6 +29,7 @@ from hub.readers.fixture import (
     normalize,
     packaged_transport,
 )
+from hub.readers.vault import Vault
 
 Clock = Callable[[], datetime]
 DueKey = tuple[str, int | None]
@@ -109,7 +110,7 @@ def fixture_plan(volume: FixtureVolume, transport: Transport) -> Plan:
     return Plan(lambda: items, load, read)
 
 
-def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> Plan:
+def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader], keys: Vault) -> Plan:
     def sources() -> list[Scheduled]:
         with closing(connect(database)) as conn, transaction(conn):
             volume.verify(conn)
@@ -119,7 +120,7 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
             ]
 
     def load(conn: sqlite3.Connection, item: Scheduled) -> Job | None:
-        dispatch = store.load_dispatch(conn, item.id)
+        dispatch = store.load_dispatch(conn, item.id, keys)
         if dispatch is None:
             return None
         assert dispatch.identity is not None and dispatch.generation is not None
@@ -138,7 +139,7 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader]) -> 
                 for key, value in found.outlet_states if key in dispatch.component_ids
             )
             return PduSample(kind="pdu", outlets=outlets), None, found.provenance
-        if dispatch.adapter == "snmp-switch":
+        if dispatch.adapter in ("snmp-switch", "snmp-switch-v3"):
             ports = (
                 ObservedPort(id=dispatch.component_ids[port.key], speed_mbps=port.speed_mbps,
                              vlans=port.vlans, macs=port.macs, admin_state=port.admin_state)
