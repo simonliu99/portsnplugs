@@ -3,6 +3,7 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { expect, test as base, type Page } from '@playwright/test';
+import type { Schema } from '../src/api';
 
 type Credentials = { username: string; password: string };
 type FixtureInfo = {
@@ -11,6 +12,7 @@ type FixtureInfo = {
   nutPort: number | null;
   snmpPort: number | null;
   switchPort: number | null;
+  snmpv3: { port: number; engineId: string; credential: Schema['SnmpV3Credential'] } | null;
   bmcPort: number | null;
   bmcFingerprint: string | null;
   bmcIpmiPort: number | null;
@@ -20,6 +22,8 @@ type FixtureInfo = {
 
 type FixtureServer = FixtureInfo & {
   restart: () => Promise<void>;
+  removeSnmpV3Key: () => Promise<void>;
+  restoreBackup: () => Promise<void>;
   setNutIdentity: (matches: boolean) => Promise<void>;
   pollBmcCase: (state: 'poll' | 'bmc-mismatch' | 'bmc-timeout' | 'bmc-uncertain' | 'ups-mismatch' | 'ups-timeout') => Promise<void>;
 };
@@ -80,6 +84,8 @@ export const test = base.extend<{
       await use({
         ...info,
         restart: () => command('restart'),
+        removeSnmpV3Key: () => command('remove-key'),
+        restoreBackup: () => command('restore-backup'),
         setNutIdentity: (matches) => command(matches ? 'restore-identity' : 'mismatch'),
         pollBmcCase: command,
       });

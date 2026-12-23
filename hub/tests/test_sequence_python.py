@@ -83,8 +83,10 @@ def copy_sequence_checkout(checkout: Path, env: dict[str, str]) -> None:
         destination = checkout / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(original, destination)
+    guide_commands = "deploy/tests/guide-commands.py"
+    (checkout / guide_commands).write_text('print("guide commands reached selected Python")\n')
     git_output(checkout, env, "init", "--quiet", "--template=")
-    git_output(checkout, env, "add", "--", *SEQUENCE_INPUTS)
+    git_output(checkout, env, "add", "--", *SEQUENCE_INPUTS, guide_commands)
     git_output(
         checkout, env, "-c", "user.name=Sequence tests", "-c", "user.email=sequence@example.invalid",
         "-c", f"core.hooksPath={os.devnull}", "commit", "--quiet", "--no-gpg-sign", "-m", "Snapshot sequence inputs",
@@ -142,6 +144,7 @@ def test_selected_python_reaches_docs_and_child_commands(sequence: Path, version
         *diagnostics, f"Selected host Python {selected} ({version})",
     ]
     docs_log = (run / "docs-smoke.log").read_text().splitlines()
+    assert "guide commands reached selected Python" in docs_log
     assert "1 check passed: operator guide" in docs_log
     assert "env shebang reached selected Python" in docs_log
     assert (run / "checked-venv/bin/python").is_file()

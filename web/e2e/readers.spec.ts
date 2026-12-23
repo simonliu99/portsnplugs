@@ -36,7 +36,7 @@ async function selectSnmpReader(dialog: Locator, adapter: 'snmp-sentry' | 'snmp-
   await expect(dialog.getByLabel('SNMP community')).toBeVisible();
   await expectSnmpWarning(dialog, `${adapter} Add dialog`);
 
-  for (const [destination, field] of [['nut', 'NUT UPS name'], ['bmc', 'Protocol']]) {
+  for (const [destination, field] of [['nut', 'NUT UPS name'], ['bmc', 'Protocol'], ['snmp-switch-v3', 'Engine ID']]) {
     await type.selectOption(destination);
     await expect(type).toHaveValue(destination);
     await expect(dialog.getByLabel(field)).toBeVisible();
@@ -102,30 +102,6 @@ test.describe('live reader configuration', () => {
     expect(refused.status()).toBe(401);
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add reader source' })).toHaveCount(0);
-  });
-
-  test('lists an SNMPv3 switch without offering to add or edit one', async ({ page, fixtureServer }) => {
-    const { editor } = fixtureServer.accounts;
-    if (!editor) throw new Error('Editor account was not provisioned');
-    await signIn(page, '/audit', editor);
-    const session = await page.request.get('/auth/session');
-    const { csrf_token } = await session.json() as Schema['SessionView'];
-    const created = await page.request.post(readerPath, {
-      headers: { Origin: fixtureServer.origin, 'X-CSRF-Token': csrf_token },
-      data: { adapter: 'snmp-switch-v3', name: 'Synthetic SNMPv3 switch', host: '127.0.0.1', port: 1161,
-        options: { engine_id: '800000000473796e74683033' } },
-    });
-    expect(created.status()).toBe(201);
-    await page.getByRole('link', { name: 'Sources', exact: true }).click();
-    const row = panel(page).getByRole('table', { name: 'Reader sources', exact: true })
-      .getByRole('row').filter({ hasText: 'Synthetic SNMPv3 switch' });
-    await expect(row).toContainText('Dell OS9 switch over SNMPv3');
-    await expect(row.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
-    await panel(page).getByRole('button', { name: 'Add reader source' }).click();
-    const type = page.getByRole('dialog', { name: 'Add reader source' }).getByLabel('Reader type');
-    await expect(type.locator('option')).toHaveText([
-      'UPS over NUT', 'Server Technology PDU over SNMP', 'Dell OS9 switch over SNMP', 'Node BMC',
-    ]);
   });
 
   test('commissions a UPS reader and keeps configuration editor-only', async ({ page, browser, fixtureServer }) => {
@@ -414,5 +390,309 @@ test.describe('live switch reader configuration', () => {
     await expectSnmpWarning(row, 'snmp-switch saved row Disabled with Community needed');
     const reopened = await openSnmpEdit(page, row, 'snmp-switch Edit dialog reopened after Clear');
     await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
+  });
+});
+
+type SnmpV3Credential = Schema['SnmpV3Credential'];
+const otherEngine = '800000000473796e74683537';
+const credentialLabels = {
+  username: 'Username',
+  authentication_passphrase: 'Authentication passphrase (SHA-1)',
+  privacy_passphrase: 'Privacy passphrase (AES-128)',
+} as const;
+
+function credentialFields(dialog: Locator) {
+  return Object.values(credentialLabels).map((label) => dialog.getByLabel(label, { exact: true }));
+}
+
+async function fillCredential(dialog: Locator, credential: SnmpV3Credential) {
+  for (const [name, label] of Object.entries(credentialLabels)) {
+    await dialog.getByLabel(label, { exact: true }).fill(credential[name as keyof SnmpV3Credential]);
+  }
+}
+
+async function expectBlankCredential(dialog: Locator, scenario: string) {
+  for (const field of credentialFields(dialog)) await expect(field, scenario).toHaveValue('');
+}
+
+function sourceRow(page: Page, asset: string) {
+  return panel(page).getByRole('row').filter({ has: page.getByText(asset, { exact: true }) });
+}
+
+async function openAdd(page: Page, adapter: Schema['SourceCreate']['adapter']) {
+  await panel(page).getByRole('button', { name: 'Add reader source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add reader source' });
+  await expect(dialog.getByLabel('Reader type').locator(`option[value="${adapter}"]`)).toBeAttached();
+  await dialog.getByLabel('Reader type').selectOption(adapter);
+  return dialog;
+}
+
+async function openEdit(page: Page, asset: string) {
+  const edit = sourceRow(page, asset).getByRole('button', { name: 'Edit', exact: true });
+  await expect(edit).toBeEnabled();
+  await edit.click();
+  const dialog = page.getByRole('dialog', { name: 'Edit reader source' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+async function fillSwitch(dialog: Locator, asset: string, port: number, engine: string) {
+  await dialog.getByLabel('Switch display name').fill(asset);
+  await dialog.getByLabel('IP address').fill('127.0.0.1');
+  await dialog.getByLabel('Port', { exact: true }).fill(String(port));
+  await dialog.getByLabel('Engine ID').fill(engine);
+}
+
+async function save(page: Page, dialog: Locator, status: number) {
+  const [response] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname.startsWith(readerPath)
+      && ['POST', 'PATCH'].includes(response.request().method())),
+    dialog.getByRole('button', { name: 'Save', exact: true }).click(),
+  ]);
+  expect(response.status()).toBe(status);
+  if (response.ok()) await expect(dialog).toBeHidden();
+  const raw = response.request().postData() ?? '';
+  return { raw, body: JSON.parse(raw) as Schema['SourceUpdate'] };
+}
+
+async function createSwitch(page: Page, origin: string, asset: string, engine: string, credential?: SnmpV3Credential) {
+  const session = await page.request.get('/auth/session');
+  const { csrf_token } = await session.json() as Schema['SessionView'];
+  const created = await page.request.post(readerPath, {
+    headers: { Origin: origin, 'X-CSRF-Token': csrf_token },
+    data: { adapter: 'snmp-switch-v3', name: asset, host: '127.0.0.1', port: 1161, options: { engine_id: engine }, credential },
+  });
+  expect(created.status()).toBe(201);
+}
+
+test.describe('live SNMPv3 switch configuration', () => {
+  test.use({ live: true });
+
+  test('commissions an SNMPv3 switch and recovers it after a key loss and a restore', async ({ page, fixtureServer }) => {
+    test.setTimeout(75_000);
+    const { accounts: { editor }, snmpv3 } = fixtureServer;
+    if (!editor || !snmpv3) throw new Error('The SNMPv3 switch fixture did not start');
+    const name = 'Synthetic SNMPv3 switch';
+    const row = sourceRow(page, name);
+    const alert = panel(page).getByRole('alert');
+    const enable = row.getByRole('button', { name: 'Enable', exact: true });
+    await signIn(page, '/sources', editor);
+
+    const add = await openAdd(page, 'snmp-switch-v3');
+    await expect(add.getByLabel('Reader type').locator('option:checked')).toHaveText('Dell OS9 switch over SNMPv3');
+    await expect(add.getByLabel('Port', { exact: true })).toHaveValue('161');
+    await expect(add.getByText(snmpWarning), 'The v2c warning must stay off the v3 Add dialog').toHaveCount(0);
+    for (const field of credentialFields(add).slice(1)) await expect(field).toHaveAttribute('type', 'password');
+    await fillSwitch(add, name, snmpv3.port, snmpv3.engineId);
+    await fillCredential(add, { ...snmpv3.credential, privacy_passphrase: 'synth wrong phrase 56' });
+    await add.getByLabel('Timeout (seconds)').fill('1');
+    await save(page, add, 201);
+    await expect(row).toContainText('Dell OS9 switch over SNMPv3');
+    await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toContainText('Credentials set');
+    await expect(row.getByText(snmpWarning), 'The v2c warning must stay off a v3 row').toHaveCount(0);
+    await enable.click();
+    await expect(alert).toHaveText(
+      'No valid reply arrived in time. Check connectivity, the engine ID, the username and both passphrases.');
+
+    const edit = await openEdit(page, name);
+    await expect(edit.getByText(snmpWarning), 'The v2c warning must stay off the v3 Edit dialog').toHaveCount(0);
+    await fillCredential(edit, snmpv3.credential);
+    await edit.getByLabel('Timeout (seconds)').fill('10');
+    await save(page, edit, 200);
+    await enable.click();
+    const confirmation = page.getByRole('dialog', { name: 'Confirm device identity' });
+    await expect(confirmation).toContainText('with the bridge MAC address on the device.');
+    await expect(confirmation.getByLabel('Device identity')).toHaveValue('02:15:00:00:00:01');
+    await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(row.getByRole('cell', { name: /^Enabled\b/ })).toBeVisible();
+    await expect(row).toContainText('2 added');
+    const { sources: [source] } = await read<Schema['ReaderSources']>(page, readerPath);
+    await expect.poll(async () => (await read<Schema['Networking']>(page, '/api/v1/networking'))
+      .switches.find(({ asset }) => asset.id === source.asset_id)?.ports.map((port) => [port.label, port.speed.value]),
+    ).toEqual([['Ethernet 1/1', 10000], ['Ethernet 1/2', 1000]]);
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(row).toContainText('Fresh');
+    await expect(row).toContainText('Dell OS9 SNMP');
+
+    await row.getByRole('button', { name: 'Disable', exact: true }).click();
+    await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toBeVisible();
+    await page.route('**' + readerPath + '/*/enable', (route) => route.fulfill({ status: 502, json: { detail: 'engine_time' } }),
+      { times: 1 });
+    await enable.click();
+    await expect(alert).toHaveText('The switch reported an earlier boot count or time than before. '
+      + 'Check that it is the expected switch, then restart the hub.');
+
+    await fixtureServer.removeSnmpV3Key();
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(row).toContainText('Credentials cannot be opened');
+    await enable.click();
+    await expect(alert).toHaveText('The hub cannot open the saved credentials. '
+      + 'Check the SNMPv3 key file, or enter the credentials again.');
+    const refused = await openEdit(page, name);
+    await fillCredential(refused, snmpv3.credential);
+    await save(page, refused, 409);
+    await expect(refused.getByRole('alert')).toHaveText('The hub has no usable SNMPv3 key file, so nothing was saved. '
+      + 'Check the key file, then restart the hub.');
+
+    await fixtureServer.restoreBackup();
+    await signIn(page, '/sources', editor);
+    await expect(row).toContainText('Needs re-enable after restore');
+    await expect(row.getByRole('cell', { name: /^Disabled\b/ })).toContainText('Credentials set');
+    await enable.click();
+    await expect(row.getByRole('cell', { name: /^Enabled\b/ })).toBeVisible();
+    await expect(row.getByText('Needs re-enable after restore')).toHaveCount(0);
+  });
+
+  test('keeps an SNMPv3 credential inside its own dialog', async ({ page, fixtureServer }) => {
+    test.setTimeout(45_000);
+    const { accounts: { editor }, origin, snmpv3 } = fixtureServer;
+    if (!editor || !snmpv3) throw new Error('The SNMPv3 switch fixture did not start');
+    const { credential } = snmpv3;
+    const secrets = Object.values(credential);
+    const [name, other] = ['Synthetic SNMPv3 switch', 'Synthetic other switch'];
+    await signIn(page, '/audit', editor);
+    await createSwitch(page, origin, other, otherEngine);
+    await page.getByRole('link', { name: 'Sources', exact: true }).click();
+    await expect(sourceRow(page, other)).toContainText('Credentials needed');
+    const carried: string[] = [];
+    page.on('request', (request) => {
+      const sent = request.url() + (request.postData() ?? '');
+      if (secrets.some((secret) => sent.includes(secret))) carried.push(request.method());
+    });
+
+    async function expectNothingCarried(scenario: string) {
+      const edit = await openEdit(page, other);
+      await expectBlankCredential(edit, 'Another row after ' + scenario);
+      const { raw, body } = await save(page, edit, 200);
+      expect(Object.keys(body), 'The next request after ' + scenario).not.toContain('credential');
+      expect(secrets.filter((secret) => raw.includes(secret)), 'The next request after ' + scenario).toEqual([]);
+    }
+
+    const canceled = await openAdd(page, 'snmp-switch-v3');
+    await fillCredential(canceled, credential);
+    await canceled.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expectNothingCarried('a cancel');
+
+    const failed = await openAdd(page, 'snmp-switch-v3');
+    await expectBlankCredential(failed, 'A new Add dialog after a cancel');
+    await fillSwitch(failed, name, snmpv3.port, otherEngine);
+    await fillCredential(failed, credential);
+    await save(page, failed, 409);
+    await expect(failed.getByRole('alert')).toHaveText('Another reader source already uses this engine ID.');
+    await failed.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expectNothingCarried('a failed save');
+
+    const changed = await openAdd(page, 'snmp-switch-v3');
+    await fillCredential(changed, credential);
+    const type = changed.getByLabel('Reader type');
+    await type.selectOption('snmp-switch');
+    await expect(changed.getByLabel('SNMP community')).toHaveValue('');
+    await type.selectOption('snmp-switch-v3');
+    await expectBlankCredential(changed, 'The same dialog after a change of source type');
+    await fillCredential(changed, credential);
+    await type.selectOption('nut');
+    await changed.getByLabel('UPS display name').fill('Synthetic later UPS');
+    await changed.getByLabel('IP address').fill('127.0.0.1');
+    await changed.getByLabel('NUT UPS name').fill('ups');
+    const { body: ups } = await save(page, changed, 201);
+    expect(Object.keys(ups), 'A UPS saved after a change of source type').not.toContain('credential');
+    await expectNothingCarried('a change of source type');
+    expect(carried, 'Only the failed save may have sent the credential').toEqual(['POST']);
+
+    const saved = await openAdd(page, 'snmp-switch-v3');
+    await fillSwitch(saved, name, snmpv3.port, snmpv3.engineId);
+    await fillCredential(saved, credential);
+    expect((await save(page, saved, 201)).body.credential).toEqual(credential);
+    await expectNothingCarried('a successful save');
+    const reopened = await openEdit(page, name);
+    await expectBlankCredential(reopened, 'The saved source reopened');
+    await reopened.getByLabel('Timeout (seconds)').fill('12');
+    const { body: settings } = await save(page, reopened, 200);
+    expect(settings.timeout_seconds).toBe(12);
+    expect(Object.keys(settings), 'A settings-only save').not.toContain('credential');
+    await expect(sourceRow(page, name)).toContainText('Credentials set');
+
+    expect(carried, 'Only the two saves may have sent the credential').toEqual(['POST', 'POST']);
+    const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state]));
+    expect(secrets.filter((secret) => stored.includes(secret))).toEqual([]);
+  });
+
+  test('sends an SNMPv3 credential as omitted, null or a full replacement', async ({ page, fixtureServer }) => {
+    const { accounts: { editor }, origin, snmpv3 } = fixtureServer;
+    if (!editor || !snmpv3) throw new Error('The SNMPv3 switch fixture did not start');
+    const { credential, engineId } = snmpv3;
+    const name = 'Synthetic SNMPv3 switch';
+    const row = sourceRow(page, name);
+    await signIn(page, '/audit', editor);
+    await createSwitch(page, origin, name, engineId, credential);
+    await page.getByRole('link', { name: 'Sources', exact: true }).click();
+    await expect(row).toContainText('Credentials set');
+    const writes: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH') writes.push(request.url());
+    });
+
+    const edit = await openEdit(page, name);
+    const engine = edit.getByLabel('Engine ID');
+    await expect(engine).toHaveValue(engineId);
+    const [username, authentication, privacy] = credentialFields(edit);
+    const passphrases = { good: ['a b~5678', 'p'.repeat(64)], bad: ['p'.repeat(7), 'p'.repeat(65), 'passphrasé'] };
+    for (const [field, label, { good, bad }] of [
+      [engine, 'engine ID', { good: ['8000000001', '0X' + 'AB:'.repeat(31) + 'ab'], bad: ['80000000', 'ab'.repeat(33), '800000000', '80000000zz'] }],
+      [username, 'username', { good: ['u', 'u'.repeat(32)], bad: ['u'.repeat(33), 'usér'] }],
+      [authentication, 'authentication passphrase', passphrases],
+      [privacy, 'privacy passphrase', passphrases],
+    ] as const) {
+      for (const [values, refused] of [[good, false], [bad, true]] as const) {
+        for (const value of values) {
+          await field.fill(value);
+          expect(await field.evaluate((input: HTMLInputElement) => input.validity.patternMismatch),
+            `The ${label} pattern for ${value}`).toBe(refused);
+        }
+      }
+    }
+    for (const field of [username, authentication, privacy]) await field.fill('');
+    await engine.fill(otherEngine);
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    for (const field of credentialFields(edit)) {
+      expect(await field.evaluate((input: HTMLInputElement) => input.validity.valueMissing),
+        'A new engine ID needs every credential field').toBe(true);
+    }
+    await engine.fill(engineId);
+    await edit.getByLabel('Username', { exact: true }).fill(credential.username);
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(edit.getByRole('alert')).toHaveText('Enter the username and both passphrases.');
+    expect(writes, 'An incomplete credential must not be sent').toEqual([]);
+
+    await edit.getByLabel('Username', { exact: true }).fill('');
+    await engine.fill('0x' + engineId.toUpperCase().replace(/(..)(?=.)/g, '$1:'));
+    expect(await credentialFields(edit)[0].evaluate((input: HTMLInputElement) => input.validity.valueMissing),
+      'The same engine ID in another form needs no credential').toBe(false);
+    expect(Object.keys((await save(page, edit, 200)).body), 'The same engine ID in another form').not.toContain('credential');
+    await expect(row).toContainText('Credentials set');
+
+    const change = await openEdit(page, name);
+    await change.getByLabel('Engine ID').fill(otherEngine);
+    await change.getByLabel('Clear the stored SNMPv3 credentials').check();
+    expect((await save(page, change, 422)).body).toMatchObject({ options: { engine_id: otherEngine }, credential: null });
+    await expect(change.getByRole('alert')).toHaveText('Enter the username and both passphrases to change the engine ID.');
+    const { sources: [unchanged] } = await read<Schema['ReaderSources']>(page, readerPath);
+    expect(unchanged).toMatchObject({ options: { engine_id: engineId }, credential_available: true, revision: 2 });
+    await change.getByLabel('Clear the stored SNMPv3 credentials').uncheck();
+    await fillCredential(change, credential);
+    expect((await save(page, change, 200)).body.credential).toEqual(credential);
+    const { sources: [replaced] } = await read<Schema['ReaderSources']>(page, readerPath);
+    expect(replaced).toMatchObject({ options: { engine_id: otherEngine }, credential_available: true, revision: 3 });
+
+    const clear = await openEdit(page, name);
+    await fillCredential(clear, credential);
+    await clear.getByLabel('Clear the stored SNMPv3 credentials').check();
+    const cleared = await save(page, clear, 200);
+    expect(cleared.body.credential, 'Clearing sends null after passphrases were typed').toBeNull();
+    expect(Object.values(credential).filter((secret) => cleared.raw.includes(secret)),
+      'Clearing must not send what was typed').toEqual([]);
+    await expect(row).toContainText('Credentials needed');
+    await row.getByRole('button', { name: 'Enable', exact: true }).click();
+    await expect(panel(page).getByRole('alert')).toHaveText('Set the SNMPv3 credentials before enabling this reader.');
   });
 });

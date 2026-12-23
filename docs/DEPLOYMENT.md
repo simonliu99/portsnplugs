@@ -110,7 +110,7 @@ Devices share the four checks when the hub sees them at one address. That happen
 
 **If you use a proxy,** make it replace `X-Forwarded-For` with the one address it sees, remove `Forwarded`, `X-Real-IP` and every other `X-Forwarded-` header, and keep `Host`. Set `PORTSNPLUGS_TRUSTED_PROXY` in the hub service's environment to the address the proxy connects from. If the proxy is a container, give it a fixed address on the network it shares with the hub. Never use a Docker gateway address, because other clients can arrive from it. Set the address only if your network rules let nothing but the proxy connect from it. Make the proxy and hub changes together. Until both are in place, pages or sign-in through the proxy can return 400.
 
-**Turn it on** at a quiet time. Add `PORTSNPLUGS_ADDRESS_LIMIT: "1"` to the hub service's environment in your Compose file. Define `serving_compose` as shown under [Upgrade](#upgrade), then recreate the hub. A restart alone does not apply the change.
+**Turn it on** at a quiet time. Add `PORTSNPLUGS_ADDRESS_LIMIT: "1"` to the hub service's environment in your Compose file. Define `serving_compose` as shown under [Serving command](#serving-command), then recreate the hub. A restart alone does not apply the change.
 
 ```sh
 serving_compose up -d --wait --pull never hub
@@ -213,7 +213,7 @@ Saving a source or changing the PDU's management address disables it. Enable it 
 
 ### Dell OS9 switches
 
-SNMP v2c sends the community string in clear text.
+SNMP v2c sends the community string in clear text. To avoid that, use [SNMPv3](#dell-os9-switches-over-snmpv3).
 
 1. Configure a read-only SNMP v2c community restricted to the hub's IP address. Confirm that the community can read the required tables and that the site's approved authorization check refuses a write. Choose a community that does not occur in the switch's interface names.
 2. Record the bridge MAC address from the switch. Check the port and status columns in both forwarding tables with the read-only community. Verify a known learned address on the default VLAN in `dot1dTpFdbPort` and `dot1dTpFdbStatus` and another on a nondefault VLAN in `dot1qTpFdbPort` and `dot1qTpFdbStatus`. Where [Dell KB 000140453](https://www.dell.com/support/kbdoc/en-sg/000140453/force10-how-to-view-mac-address-table-entries-via-snmp-from-dell-force10-switches) applies, follow its steps to enable and save the BRIDGE-MIB walk setting, then check the default-VLAN read again.
@@ -224,6 +224,116 @@ SNMP v2c sends the community string in clear text.
 A switch can report VLAN membership using a local index instead of the VLAN ID. The live reader skips those rows and logs `vlan_local_index_unsupported`. If every reported VLAN has a local index, live VLAN lists are empty even when port speeds and MAC addresses are available. To record those memberships, configure a `switch-snapshot` source in the site file for that switch. The site file takes precedence for the asset, and each imported snapshot supplies its speed, VLANs, and MAC addresses.
 
 Saving a source or changing the switch's management address disables it. Enable it again to check the bound bridge MAC address and discover newly reported ports. A port the switch stops reporting stays in inventory with its assignment. Renaming a port in inventory preserves its device key and assignment.
+
+### Dell OS9 switches over SNMPv3
+
+The hub reads these switches with SHA-1 authentication and AES-128-CFB encryption. SNMPv3 sends the username in clear text. The hub stores the username and two keys derived from the passphrases, encrypted with a key file. It never stores a passphrase. Reload any Sources page that was open before the upgrade that added SNMPv3.
+
+These reads have been tested only against synthetic SNMPv3 agents, not a Dell switch. Three things are unconfirmed: that a user with no context set can read the required tables, that **Burned In MAC** is the bridge MAC address the switch reports, and that the switch raises its SNMP boot count on each reload. The steps below check the first two. After the next planned reload, check that the source returns to **Fresh** without a hub restart.
+
+Create the [key file](#snmpv3-key) first. Then commission each switch:
+
+1. On the switch, create a read-only user that requires authentication and encryption, with SHA-1 and AES-128-CFB, and restrict it to the hub's IP address. Use printable ASCII for the username and passphrases. The hub accepts usernames of 1 to 32 characters and passphrases of 8 to 64. Check the switch's own limits first. The Dell OS9 guides specify 8 to 20 characters for each passphrase, and the Z9100-ON guide limits the username to 20. Use the site's approved authorization check to verify that the switch refuses a write and an unencrypted read.
+2. On the switch console, record the local engine ID from `show snmp engineID`. Record the bridge MAC address separately. The **Burned In MAC** in `show system` is only a candidate, so confirm it on the console or against the bound identity of an existing source for the same switch.
+3. In **Sources**, select **Add reader source** and choose **Dell OS9 switch over SNMPv3**. Enter the IP address, port (161 by default), engine ID, username and both passphrases. Name a new switch or choose an existing switch without a source, then save. The row shows **Credentials set**.
+4. Select **Enable** and compare the reported bridge MAC address with the one you recorded. Confirm only if they match. If they differ, select **Cancel** and find out which device answered. Do not adopt the reported address.
+5. Follow steps 4 and 5 under [Dell OS9 switches](#dell-os9-switches) to check the ports, VLANs and learned addresses. The forwarding table requirements in step 2 there also apply.
+
+Saving a source disables it until you select **Enable**. Leave the username and passphrases blank to keep the saved credentials. A new engine ID needs all three, because the stored keys belong to the old engine.
+
+#### Move a switch from SNMP v2c
+
+A source cannot change type. Record the **Bound identity** of the v2c source and verify it against the switch. Delete the source, then add the SNMPv3 source and select the same switch as an existing asset. The switch's ports and links stay in the inventory. Its last reading is gone until the first SNMPv3 read. After the new source shows **Fresh**, remove the v2c community from the switch.
+
+#### SNMPv3 key
+
+The key file holds 64 hexadecimal digits. The hub reads it once when it starts. It must be a regular file owned by UID 10001 with no permissions for anyone else. The root-only parent directory keeps other host accounts away from it. These commands create the key without printing it, refuse to replace an existing one, and print `1` when its format is right.
+
+```sh
+export PORTSNPLUGS_SNMPV3_KEY_DIR=/srv/portsnplugs-keys/snmpv3
+sudo install -d -m 0700 -o root -g root /srv/portsnplugs-keys
+sudo install -d -m 0700 -o 10001 -g 10001 "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}"
+openssl rand -hex 32 | sudo sh -ec 'umask 077; set -C; cat > "$1"; chown 10001:10001 "$1"; chmod 0400 "$1"' sh "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
+sudo grep -Ecx '[0-9a-f]{64}' "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
+```
+
+Keep one copy of each key in protected storage that your backups do not include. Anyone with both the key and a backup can recover the SNMPv3 credentials. Choose a new file name for each key, in a directory that holds nothing else but these copies, because the commands make that directory private to root. Set `KEY_COPY` to that path and record which backups use it. The last command refuses to replace an existing copy.
+
+```sh
+KEY_COPY=/srv/portsnplugs-key-copy/snmpv3-key
+(
+set -eu
+: "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}" "${KEY_COPY:?}"
+sudo install -d -m 0700 -o root -g root "$(dirname "$KEY_COPY")"
+sudo sh -ec 'umask 077; set -C; cat < "$1" > "$2"; chown root:root "$2"; chmod 0400 "$2"' sh "$PORTSNPLUGS_SNMPV3_KEY_DIR/key" "$KEY_COPY"
+)
+```
+
+Define `serving_compose` as shown under [Serving command](#serving-command), with the certificate override if the site uses one, and recreate the hub.
+
+```sh
+serving_compose up -d --wait --pull never hub
+```
+
+If the hub cannot use the key file, only SNMPv3 sources stop. They show **Credentials cannot be opened**, and saving SNMPv3 credentials is refused. The container log names the reason, but it does not report a missing file until the site has an SNMPv3 source. If the key directory itself is missing, Docker refuses to start the hub. Put the directory back, or unset `PORTSNPLUGS_SNMPV3_KEY_DIR` to start without SNMPv3 reads.
+
+#### Put the same key back
+
+Set `PORTSNPLUGS_SNMPV3_KEY_DIR` to the key directory for the hub you are recovering. For a restored hub, keep the separate path you chose under [After a restore](#after-a-restore). Set `KEY_COPY` to the copy of the key that encrypted the saved credentials and define `serving_compose` with that hub's settings. If the directory is gone, run the first three key creation commands above using that same path in the first command. If a key file is still there, move it aside. This keeps it.
+
+```sh
+sudo mv -n "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key.$(date +%s)"
+```
+
+Install the copy and recreate the hub. These commands refuse to replace a key file. A restart is not enough, because it cannot add the key mount to a hub that started without it. After recreation, refresh Sources and check that the affected rows show **Credentials set**. If they still show **Credentials cannot be opened**, verify the selected copy before entering credentials again.
+
+```sh
+(
+set -eu
+sudo sh -ec 'umask 077; set -C; cat < "$1" > "$2"; chown 10001:10001 "$2"; chmod 0400 "$2"' sh "${KEY_COPY:?}" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
+serving_compose up -d --wait --pull never --force-recreate hub
+)
+```
+
+#### Replace the key
+
+A new key cannot open credentials saved with the old one. Have the username and passphrases of every SNMPv3 switch ready. If the old key may have leaked, change the passphrases on the switches too. Keep the old copy as long as you might restore a backup made with it.
+
+1. If the current key is still there, set `KEY_COPY` to its copy and run the command below. It prints `Removed` only if the copy has the same bytes. Otherwise it changes nothing. Stop unless the command prints `Removed`. If the copy is missing, make one first. If the current key is damaged, [move it aside](#put-the-same-key-back) instead.
+2. Run the [key creation commands](#snmpv3-key) again.
+3. Run the copy commands there again with a new file name in `KEY_COPY`.
+4. Recreate the hub with the second command below.
+
+```sh
+sudo sh -c '[ ! "$1" -ef "$2" ] && cmp "$1" "$2" && rm -f "$2" && echo Removed' sh "${KEY_COPY:?}" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
+```
+
+```sh
+serving_compose up -d --wait --pull never --force-recreate hub
+```
+
+For each SNMPv3 source, select **Edit**, enter the username and both passphrases, save, and select **Enable**. Other readers resume when the hub starts.
+
+#### After a restore
+
+A restore pauses every SNMPv3 source that has ever been enabled. Each one shows **Needs re-enable after restore** and has no new readings until you enable it. Other readers resume when the hub starts.
+
+1. Put the key directory in place if you kept it. The backup and restore commands never mount it. If another hub on this machine uses that directory, make a separate one for the restored hub. Run the first three [key creation commands](#snmpv3-key) with another path in the first one, such as `/srv/portsnplugs-keys/restored`.
+2. Restore as described under [Restore](#restore), and start the hub with `serving_compose`. After a restore to a fresh project, set `PROJECT` to its name in your shell. Otherwise later commands act on the original hub.
+3. For each SNMPv3 source, compare the IP address and engine ID with the switch. If the row says **Credentials cannot be opened**, [put back](#put-the-same-key-back) the key in use when the backup was made, or enter the username and both passphrases again.
+4. Select **Enable**. The hub checks the engine and the confirmed bridge MAC address before it resumes reads.
+
+#### When an SNMPv3 read fails
+
+Sources shows **Source read failed** for every cause. To see which one, select **Disable** and then **Enable**, and read the message.
+
+**No valid reply arrived in time.** The hub cannot tell a wrong credential from a lost reply. Check that the hub can reach the switch, the switch's access rules, the local engine ID, the username, that the user has SHA-1 and AES-128-CFB, and both passphrases.
+
+**The switch reported an earlier boot count or time than before.** The hub refuses these replies, because an old recorded reply looks the same. This failure code is `engine_time`. The last reading stays visible and ages. Check on the console that this is the expected switch and why its count went back, then restart the hub and select **Enable**. If this follows every reload, the switch is not keeping its boot count, and each reload needs the same steps.
+
+```sh
+serving_compose restart hub
+```
 
 ### Node BMCs
 
@@ -262,10 +372,10 @@ The generated certificate names the origin from the first start. If you set `POR
 
 ## Machine access
 
-Machine access is off by default. To enable it, set `PORTSNPLUGS_MACHINE_API=1` in the hub service environment in your Compose file, set `PORTSNPLUGS_ORIGIN` to the exact HTTPS origin, and recreate the hub with the Compose helper. The origin must match the client's hostname and port. Machine clients use the existing HTTPS listener over an operator-authorized network path.
+Machine access is off by default. To enable it, set `PORTSNPLUGS_MACHINE_API=1` in the hub service environment in your Compose file, set `PORTSNPLUGS_ORIGIN` to the exact HTTPS origin, and recreate the hub with the [serving command](#serving-command). The origin must match the client's hostname and port. Machine clients use the existing HTTPS listener over an operator-authorized network path.
 
 ```sh
-hub_compose up -d hub
+serving_compose up -d hub
 ```
 
 Each client verifies the configured hostname and certificate. Use a certificate issued for the origin, or share the generated public leaf certificate over a trusted operator channel and use it as the client's sole trust file for that origin. OpenSSL-based clients such as Python's SSL module and OpenSSL-backed curl can trust the generated leaf directly. An issued certificate is required for clients that refuse leaf trust anchors. Keep the leaf out of shared system trust.
@@ -310,12 +420,35 @@ To regenerate the pair, remove `/data/tls` and restart. To use a certificate iss
 export PORTSNPLUGS_TLS_CERT=/srv/portsnplugs/tls/cert.pem
 export PORTSNPLUGS_TLS_KEY=/srv/portsnplugs/tls/key.pem
 PORTSNPLUGS_SERVING_OVERRIDE=deploy/compose.tls.yaml
-hub_compose -f "$PORTSNPLUGS_SERVING_OVERRIDE" up -d --wait --pull never hub
 ```
+
+Then define `serving_compose` as shown under [Serving command](#serving-command) and recreate the hub.
+
+```sh
+serving_compose up -d --wait --pull never hub
+```
+
+## Serving command
+
+`serving_compose` runs Compose with every file the running hub needs. It adds the certificate override when `PORTSNPLUGS_SERVING_OVERRIDE` is set and the [SNMPv3 key](#snmpv3-key) mount when `PORTSNPLUGS_SNMPV3_KEY_DIR` is set. A site can use both. Define `hub_compose` as shown under [Start](#start) first.
+
+```sh
+serving_compose() {
+    if [ -n "${PORTSNPLUGS_SNMPV3_KEY_DIR:-}" ]; then
+        set -- -f deploy/compose.snmpv3.yaml "$@"
+    fi
+    if [ -n "${PORTSNPLUGS_SERVING_OVERRIDE:-}" ]; then
+        set -- -f "$PORTSNPLUGS_SERVING_OVERRIDE" "$@"
+    fi
+    hub_compose "$@"
+}
+```
+
+Set the same variables in every shell that starts, recreates or upgrades the hub. If one is missing, the hub starts without that mount. Keep both files out of `hub_compose`, because the backup and restore commands use it and must not mount the key.
 
 ## Back up
 
-A backup is a full, unencrypted SQLite file. It contains inventory, audit records, accounts and password hashes, stored session records, attempt counters, and reader credentials when configured. Restore clears sessions and invalidates remembered browsers. A backup can contain client addresses if the [address limit](#limit-sign-ins-by-address-optional) is or was on. The backup covers the database alone. Keep the site configuration and any custom TLS files in protected storage separately. Keep every copy out of source control. The [Settings inventory export](#move-inventory-to-an-empty-site) carries inventory and link evidence.
+A backup is a full, unencrypted SQLite file. It contains inventory, audit records, accounts and password hashes, stored session records, attempt counters, and reader credentials when configured. SNMPv3 credentials in it are encrypted, and the [key](#snmpv3-key) is not in the backup. Keep the copy of the key apart from the backups. Restore clears sessions and invalidates remembered browsers. A backup can contain client addresses if the [address limit](#limit-sign-ins-by-address-optional) is or was on. The backup covers the database alone. Keep the site configuration and any custom TLS files in protected storage separately. Keep every copy out of source control. The [Settings inventory export](#move-inventory-to-an-empty-site) carries inventory and link evidence.
 
 Create separate directories on local storage. The files are mode `0600`, and the directories are mode `0700` and owned by UID 10001. A root-only parent prevents other host accounts, including accounts using UID 10001, from reaching the files. Run the Compose examples under the account that operates the service.
 
@@ -327,7 +460,7 @@ backup_compose() { hub_compose -f deploy/compose.backup.yaml "$@"; }
 backup_compose run --rm --no-deps -T --pull never hub python -m hub.cli --site /app/fixtures/generic/site.json backup --directory /backups
 ```
 
-Use the project name, database volume, and site settings of the deployment. If you use a separate shared image or site override, include it in `hub_compose` before the maintenance overrides. Adjust the site path in these commands if yours differs. The serving-only TLS override is used by `serving_compose` in the upgrade and restore steps.
+Use the project name, database volume, and site settings of the deployment. If you use a separate shared image or site override, include it in `hub_compose` before the maintenance overrides. Adjust the site path in these commands if yours differs. Only `serving_compose` adds the certificate override and the SNMPv3 key, in the upgrade and restore steps.
 
 The one-off runs without networking and prints the container path after the backup is durable. Find the file of the same name in the selected host directory. It snapshots the running or stopped hub and preserves the source schema.
 
@@ -352,16 +485,9 @@ Images built before `be169a4` refuse schema-008 data. From `be169a4` through `8c
 
 For the first upgrade from an image that lacks the plain backup command, obtain a plain-capable image published under its own immutable digest. Set `PORTSNPLUGS_FIRST_BACKUP_IMAGE` to that full repository and digest reference. The procedure pulls that separate reference and selects it through a temporary Compose file containing only the hub image setting. The backup command uses it on the original project and volume. Keep the deployed reference and service in place through the backup. On later upgrades, leave `PORTSNPLUGS_FIRST_BACKUP_IMAGE` unset to back up with the image that is actually running.
 
-Set `UPGRADE_FROM` to `local` for a local build or `registry` to pull the image configured in Compose. Use the serving override from [Certificate](#certificate) if configured.
+Set `UPGRADE_FROM` to `local` for a local build or `registry` to pull the image configured in Compose. Define `serving_compose` with the site's settings as shown under [Serving command](#serving-command). Replace any earlier definition you saved, because it accepts only one override and would leave out the SNMPv3 key.
 
 ```sh
-serving_compose() {
-    if [ -n "${PORTSNPLUGS_SERVING_OVERRIDE:-}" ]; then
-        hub_compose -f "$PORTSNPLUGS_SERVING_OVERRIDE" "$@"
-    else
-        hub_compose "$@"
-    fi
-}
 UPGRADE_FROM=registry
 (
 set -eu
@@ -396,7 +522,7 @@ serving_compose up -d --wait --pull never hub
 
 Select the backup file by its absolute host path. Generic installs share the same site ID and profile, so confirm the path identifies the intended source. Restore to a fresh Compose project and volume by default. Use the same site settings as the source. If the source still runs on this machine, configure a different host port and update the HTTPS origin for the recovered service before starting it.
 
-Use the image and site configuration selected by `hub_compose`. Define `serving_compose` as shown under [Upgrade](#upgrade) for the final start. If you use a custom certificate, set its serving override before starting the recovered hub.
+Use the image and site configuration selected by `hub_compose`. Define `serving_compose` as shown under [Serving command](#serving-command) for the final start. If you use a custom certificate or SNMPv3, set their variables before starting the recovered hub. The restore command itself never mounts the SNMPv3 key.
 
 ```sh
 (
@@ -424,7 +550,7 @@ serving_compose up -d --wait --pull never hub
 )
 ```
 
-Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, enabled state, and attempt counters from the selected backup, including the current personal password-check window. A backup made before username groups existed restores with every group's allowance unused. It also preserves stored reader settings and credentials. Restore clears sessions and every browser's remembered sign-in status. Sign in again with the password in effect when the backup was taken. Restore keeps the target's own TLS files and records the operation in Audit.
+Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, enabled state, and attempt counters from the selected backup, including the current personal password-check window. A backup made before username groups existed restores with every group's allowance unused. It also preserves stored reader settings and credentials. Every SNMPv3 source stays paused after a restore, as described under [After a restore](#after-a-restore). Restore clears sessions and every browser's remembered sign-in status. Sign in again with the password in effect when the backup was taken. Restore keeps the target's own TLS files and records the operation in Audit.
 
 ## Local build
 
@@ -469,7 +595,7 @@ All packaged payload bytes are synthetic. The switch exercises captured-snapshot
 
 | Source | Synthetic fixture | Captured snapshot | Live qualification |
 | --- | --- | --- | --- |
-| Switch | Synthetic Dell OS9 tables served by an isolated net-snmp agent | Manual switch snapshot import exercised with synthetic data | Pending commissioning on the operator's switch, including bridge identity, read-only permissions, forwarding tables, and VLAN port attribution |
+| Switch | Synthetic Dell OS9 tables served by isolated net-snmp agents over SNMP v2c and SNMPv3 | Manual switch snapshot import exercised with synthetic data | Pending commissioning on the operator's switch, including bridge identity, read-only permissions, forwarding tables, and VLAN port attribution |
 | PDU | Synthetic Sentry3 and Sentry4 SNMP walks | No device capture | Pending commissioning on the operator's PDU. The packaged suite uses isolated net-snmp agents. |
 | UPS | Synthetic state, charge, load, and runtime | No device capture | Pending separate commissioning with NUT. The sequence exercises synthetic NUT servers. |
 | Metrics | Synthetic host metrics response | No device capture | Pending separate commissioning |
