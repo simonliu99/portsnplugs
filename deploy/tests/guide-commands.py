@@ -51,7 +51,14 @@ with open(os.environ["GUIDE_OWNERS"], "a") as log:
     log.write(json.dumps([path, owner["-o"], owner["-g"]]) + "\\n")
 os.execv(command[0], command)
 """,
-    "sudo": '#!/bin/sh\nprintf "%s\\n" "$1" >> "$GUIDE_SUDO"\nexec "$@"\n',
+    "sudo": """#!/bin/sh
+printf "%s\\n" "$1" >> "$GUIDE_SUDO"
+if [ "${GUIDE_REFUSE_SUDO:-}" = 1 ]; then
+    echo 'Unexpected sudo call' >&2
+    exit 91
+fi
+exec "$@"
+""",
 }
 
 
@@ -80,12 +87,15 @@ class Run:
             "GUIDE_LOG": str(self.log), "GUIDE_OWNERS": str(self.owners), "GUIDE_SUDO": str(self.sudo),
         }
 
-    def shell(self, *parts: str, shell: str = "bash", options: str = "set -eu") -> subprocess.CompletedProcess[str]:
+    def shell(
+        self, *parts: str, shell: str = "bash", options: str = "set -eu", privileged: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
         self.log.write_text("")
         self.owners.write_text("")
         self.sudo.write_text("")
         script = "\n".join((options, *parts)).replace("/srv/", f"{self.root}/srv/")
-        return subprocess.run([shell, "-c", script], env=self.env, capture_output=True, text=True, timeout=60)
+        env = self.env if privileged else {**self.env, "GUIDE_REFUSE_SUDO": "1"}
+        return subprocess.run([shell, "-c", script], env=env, capture_output=True, text=True, timeout=60)
 
     def calls(self) -> list[dict[str, list[str]]]:
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -96,6 +106,17 @@ class Run:
 
 def mounts(call: dict[str, list[str]]) -> tuple[bool, bool]:
     return all(target in call["content"] for target in TLS_TARGETS), KEY_TARGET in call["content"]
+
+
+def verify_stand_in(run: Run) -> None:
+    marker = run.root / "marker"
+    command = f'sudo touch "{marker}"'
+    refused = run.shell(command, privileged=False)
+    assert refused.returncode == 91 and run.sudo.read_text() == "touch\n" and not marker.exists(), (
+        "A forbidden sudo call must be logged and stop in the stand-in"
+    )
+    allowed = run.shell(command)
+    assert allowed.returncode == 0 and marker.exists(), "An allowed sudo call must run"
 
 
 def verify_key_changes(
@@ -114,7 +135,7 @@ def verify_key_changes(
     def refuse(claim: str, *parts: str, privileged: bool = True) -> None:
         for shell in ("bash", "sh"):
             before = run.files()
-            result = run.shell(*parts, shell=shell, options="")
+            result = run.shell(*parts, shell=shell, options="", privileged=privileged)
             assert result.returncode != 0 and run.files() == before, claim
             assert not run.calls(), f"{claim}: a refused command must not reach Docker"
             assert privileged or not run.sudo.read_text(), f"{claim}: nothing privileged may run"
@@ -189,6 +210,7 @@ def require_recreated(run: Run, claim: str) -> None:
 
 def verify(guide: str, root: Path) -> None:
     run = Run(guide, root)
+    verify_stand_in(run)
     start_block, = [body for body in blocks(guide, "## Start") if "hub_compose()" in body]
     helper = start_block.split("hub_compose pull hub\n")[0]
     certificate, recreate = blocks(guide, "## Certificate")
