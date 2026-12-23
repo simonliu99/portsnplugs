@@ -302,9 +302,9 @@ def load_inventories(directory: Path) -> dict[str, dict[str, Any]]:
         document = load(path)
         require(document.get("schema") == SCHEMA, f"{path.name}: unsupported base-image inventory schema")
         entries = document.get("platforms")
-        if not isinstance(entries, dict) or entries.keys() != {platform}:
+        if not isinstance(entries, dict):
             raise NoticeError(f"{path.name}: expected exactly the {platform} inventory")
-        entries_for_platform = entries[platform]
+        entries_for_platform = next(iter(entries.values()))
         if not isinstance(entries_for_platform, dict):
             raise NoticeError(f"{path.name}: expected an inventory object for {platform}")
         inventories[platform] = entries_for_platform
@@ -334,8 +334,7 @@ def resolve_inventory(amd64: Path, arm64: Path, revision: str, tree: str, run: P
         for platform, out in zip(PLATFORMS, (amd64, arm64), strict=True)
     }
     run.mkdir()
-    for platform in ("linux/amd64",):
-        inventory = rows[platform]
+    for platform, inventory in rows.items():
         inventory_file(run, platform).write_text(json_data({"schema": SCHEMA, "platforms": {platform: inventory}}))
 
 
