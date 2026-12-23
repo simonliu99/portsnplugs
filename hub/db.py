@@ -10,7 +10,9 @@ from secrets import token_hex
 
 MIGRATIONS = tuple(
     Path(__file__).with_name("migrations") / name
-    for name in ("001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql", "008.sql", "009.sql")
+    for name in (
+        "001.sql", "002.sql", "003.sql", "004.sql", "005.sql", "006.sql", "007.sql", "008.sql", "009.sql", "010.sql",
+    )
 )
 VOLUME_LOCK = ".initialize.lock"
 SIDECARS = ("-wal", "-shm", "-journal")

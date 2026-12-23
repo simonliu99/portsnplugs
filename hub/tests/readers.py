@@ -18,6 +18,7 @@ from hub.readers import store
 from hub.readers.claims import SourceClaims
 from hub.readers.egress import Address
 from hub.readers.refresh import Refresh, live_plan
+from hub.readers.vault import Vault
 from hub.tests.sim.nut import DEFAULT_SERIAL, NutSimulator
 from hub.tests.support import ORIGIN, Account, TestClock, login, provision
 
@@ -92,11 +93,20 @@ class ReaderCase:
     editor: Account
     nut: Simulators
 
+    @property
+    def key_file(self) -> Path:
+        return self.database.parent.parent / "snmpv3" / "key"
+
+    def keys(self) -> Vault:
+        keys = Vault(self.key_file)
+        keys.load(SITE_ID)
+        return keys
+
     def app(self, *, egress: Callable[[Address], bool] = allow_any, schedule: bool = False) -> TestClient:
         return TestClient(
             create_app(
                 database=self.database, site=self.site, origin=ORIGIN, clock=self.clock, schedule=schedule,
-                egress=egress,
+                egress=egress, snmpv3_key=self.key_file,
             ),
             base_url=ORIGIN,
         )
@@ -111,7 +121,7 @@ class ReaderCase:
         volume = LiveVolume(load_site(self.site))
         return Refresh(
             self.database, volume, claims=SourceClaims(), clock=self.clock,
-            plan=live_plan(self.database, volume, store.READERS),
+            plan=live_plan(self.database, volume, store.READERS, self.keys()),
         )
 
     def scheduled(self) -> list[str]:
@@ -120,7 +130,7 @@ class ReaderCase:
 
     def dispatch(self, source_id: str) -> store.Dispatch | None:
         with closing(connect(self.database)) as conn, transaction(conn):
-            return store.load_dispatch(conn, source_id)
+            return store.load_dispatch(conn, source_id, self.keys())
 
 
 def body(simulator: NutSimulator, **changes: Any) -> dict[str, Any]:

@@ -27,6 +27,7 @@ from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
 from hub.readers.refresh import Refresh, live_plan
 from hub.readers.sentry import st4UnitProductSN
+from hub.readers.vault import Vault
 from hub.tests.bmc import AUTHORIZATION
 from hub.tests.sentry import COLLIDING_SERIAL
 from hub.tests.sim.ipmi import Peer as IpmiPeer
@@ -134,7 +135,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             refresh = Refresh(database, fixture_open(database, "dual"), claims=claims, clock=clock, transport=transport)
         else:
             live = LiveVolume(load_site(site))
-            refresh = Refresh(database, live, claims=claims, clock=clock, plan=live_plan(database, live, readers))
+            refresh = Refresh(database, live, claims=claims, clock=clock, plan=live_plan(database, live, readers, Vault()))
         refresh.tick()
         await refresh.drain()
 

@@ -19,17 +19,22 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError, model
 from hub.audit import write as audit
 from hub.inventory import write
 from hub.models import ID, Label
-from hub.readers import bmc, nut, redfish, sentry, snmp, switch
+from hub.readers import bmc, nut, redfish, sentry, snmp, switch, vault
 from hub.readers.device import Found, Reader, ReaderFailure, Target
 from hub.readers.egress import Policy, TargetRefused, checked_target
 
-Adapter = Literal["nut", "snmp-sentry", "snmp-switch", "bmc"]
+Adapter = Literal["nut", "snmp-sentry", "snmp-switch", "snmp-switch-v3", "bmc"]
 DeviceKind = Literal["switch", "pdu", "ups", "node"]
-ADAPTER_KINDS: dict[str, DeviceKind] = {"nut": "ups", "snmp-sentry": "pdu", "snmp-switch": "switch", "bmc": "node"}
-READERS: dict[str, Reader] = {
-    "nut": nut.read, "snmp-sentry": sentry.read, "snmp-switch": switch.read, "bmc": bmc.read,
+ADAPTER_KINDS: dict[str, DeviceKind] = {
+    "nut": "ups", "snmp-sentry": "pdu", "snmp-switch": "switch", "snmp-switch-v3": "switch", "bmc": "node",
 }
-SNMP_COMPONENT_KINDS: dict[str, Literal["outlet", "port"]] = {"snmp-sentry": "outlet", "snmp-switch": "port"}
+READERS: dict[str, Reader] = {
+    "nut": nut.read, "snmp-sentry": sentry.read, "snmp-switch": switch.read,
+    "snmp-switch-v3": switch.read_v3, "bmc": bmc.read,
+}
+SNMP_COMPONENT_KINDS: dict[str, Literal["outlet", "port"]] = {
+    "snmp-sentry": "outlet", "snmp-switch": "port", "snmp-switch-v3": "port",
+}
 SOURCE_LIMIT = 64
 PREFIX = "rs-"
 DeviceText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[\x20-\x7e]{1,64}$")]
@@ -38,10 +43,10 @@ Port = Annotated[int, Field(ge=1, le=65535)]
 Interval = Annotated[int, Field(ge=30, le=600)]
 Timeout = Annotated[int, Field(ge=1, le=60)]
 Freshness = Annotated[int, Field(ge=60, le=86400)]
-Options = nut.NutOptions | sentry.SentryOptions | bmc.BmcOptions
+Options = nut.NutOptions | sentry.SentryOptions | vault.SnmpV3Options | bmc.BmcOptions
 _OPTIONS: dict[str, type[Options]] = {
     "nut": nut.NutOptions, "snmp-sentry": sentry.SentryOptions,
-    "snmp-switch": sentry.SentryOptions, "bmc": bmc.BmcOptions,
+    "snmp-switch": sentry.SentryOptions, "snmp-switch-v3": vault.SnmpV3Options, "bmc": bmc.BmcOptions,
 }
 Community = Annotated[str, StringConstraints(pattern=r'^[\x21\x23-\x5b\x5d-\x7e]{1,64}$')]
 _COLUMNS = """
@@ -55,8 +60,10 @@ _TABLES = """
 _SOURCE = _COLUMNS + _TABLES
 _VIEW = _COLUMNS + """
     , c.source_id IS NOT NULL AS credential_set,
-      r.adapter = 'bmc' AND json_type(c.secret_json, '$.redfish') = 'object' AS redfish_credential_set,
-      r.adapter = 'bmc' AND json_type(c.secret_json, '$.ipmi') = 'object' AS ipmi_credential_set
+      CASE WHEN r.adapter = 'bmc' AND json_valid(c.secret_json)
+        THEN json_type(c.secret_json, '$.redfish') = 'object' END AS redfish_credential_set,
+      CASE WHEN r.adapter = 'bmc' AND json_valid(c.secret_json)
+        THEN json_type(c.secret_json, '$.ipmi') = 'object' END AS ipmi_credential_set
 """ + _TABLES + " LEFT JOIN reader_credentials c ON c.source_id = r.id"
 
 
@@ -73,13 +80,18 @@ def options_check(adapter: str, options: Options) -> None:
         raise ValueError("Options do not match the reader adapter")
 
 
-ReaderCredential = Credential | bmc.BmcCredential
+ReaderCredential = Credential | vault.SnmpV3Credential | bmc.BmcCredential
+_CREDENTIALS: dict[str, type[ReaderCredential]] = {
+    "snmp-sentry": Credential, "snmp-switch": Credential, "snmp-switch-v3": vault.SnmpV3Credential,
+    "bmc": bmc.BmcCredential,
+}
 
 
 def credential_check(adapter: str, credential: ReaderCredential | None) -> None:
-    if adapter not in SNMP_COMPONENT_KINDS and adapter != "bmc":
+    expected = _CREDENTIALS.get(adapter)
+    if expected is None:
         raise ValueError("NUT does not use a credential")
-    if credential is not None and ((adapter == "bmc") != isinstance(credential, bmc.BmcCredential)):
+    if credential is not None and not isinstance(credential, expected):
         raise ValueError("Credential does not match the reader adapter")
 
 
@@ -146,6 +158,7 @@ class ReaderSourceView(BaseModel):
     enabled: bool
     restore_inhibited: bool
     credential_set: bool
+    credential_available: bool | None
     redfish_credential_set: bool
     ipmi_credential_set: bool
 
@@ -158,6 +171,7 @@ class Context:
     site: sqlite3.Row
     site_assets: frozenset[str]
     policy: Policy
+    keys: vault.Vault
 
 
 @dataclass(frozen=True)
@@ -172,6 +186,7 @@ class Dispatch:
     generation: int | None
     timeout_seconds: int
     interval_seconds: int
+    credential_set: bool
     component_ids: Mapping[str, str] = field(repr=False)
 
 
@@ -220,21 +235,32 @@ def source_row(conn: sqlite3.Connection, source_id: str) -> sqlite3.Row:
     return row
 
 
-def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool = False) -> Dispatch | None:
+def uses_vault(conn: sqlite3.Connection) -> bool:
+    query = "SELECT 1 FROM reader_sources WHERE adapter = 'snmp-switch-v3' LIMIT 1"
+    return conn.execute(query).fetchone() is not None
+
+
+def load_dispatch(
+    conn: sqlite3.Connection, source_id: str, keys: vault.Vault, *, for_probe: bool = False,
+) -> Dispatch | None:
     row = conn.execute(_SOURCE + " WHERE r.id = ?", (source_id,)).fetchone()
     if row is None or (not for_probe and not eligible(row)):
         return None
-    community = None
-    credentials = None
+    options = options_of(row)
+    community = credentials = user = secret = None
     component_ids: dict[str, str] = {}
     kind = SNMP_COMPONENT_KINDS.get(row["adapter"])
     if kind is not None or row["adapter"] == "bmc":
-        secret = conn.execute("SELECT secret_json FROM reader_credentials WHERE source_id = ?", (source_id,)).fetchone()
+        secret = conn.execute(
+            "SELECT CAST(secret_json AS BLOB) AS secret FROM reader_credentials WHERE source_id = ?", (source_id,),
+        ).fetchone()
         if secret is not None:
-            if row["adapter"] == "bmc":
-                credentials = bmc.BmcCredential.model_validate_json(secret["secret_json"])
+            if isinstance(options, vault.SnmpV3Options):
+                user = keys.open(source_id, options.engine_id, secret["secret"])
+            elif row["adapter"] == "bmc":
+                credentials = bmc.BmcCredential.model_validate_json(secret["secret"])
             else:
-                community = Credential.model_validate_json(secret["secret_json"]).community
+                community = Credential.model_validate_json(secret["secret"]).community
         if kind is not None and not for_probe:
             component_ids = {
                 part["device_key"]: part["id"] for part in conn.execute(
@@ -247,9 +273,9 @@ def load_dispatch(conn: sqlite3.Connection, source_id: str, *, for_probe: bool =
             }
     return Dispatch(
         row["id"], row["asset_id"], row["adapter"],
-        Target(row["host"], row["port"], options_of(row), community, credentials, row["timeout_seconds"]),
+        Target(row["host"], row["port"], options, community, credentials, user, row["timeout_seconds"]),
         row["object_id"], row["generation"], row["timeout_seconds"], row["interval_seconds"],
-        MappingProxyType(component_ids),
+        secret is not None, MappingProxyType(component_ids),
     )
 
 
@@ -285,6 +311,17 @@ def require_bmc_host(conn: sqlite3.Connection, host: str, source_id: str = "") -
         raise write.Conflict("bmc_host_in_use")
 
 
+def require_engine(conn: sqlite3.Connection, options: Options, source_id: str = "") -> None:
+    if isinstance(options, vault.SnmpV3Options) and conn.execute(
+        """
+        SELECT 1 FROM reader_sources
+        WHERE adapter = 'snmp-switch-v3' AND json_extract(options_json, '$.engine_id') = ? AND id <> ?
+        """,
+        (options.engine_id, source_id),
+    ).fetchone() is not None:
+        raise write.Conflict("engine_in_use")
+
+
 def require_asset(context: Context, asset_id: str, adapter: str) -> None:
     row = context.conn.execute(
         "SELECT kind FROM assets WHERE id = ? AND retired_at IS NULL", (asset_id,),
@@ -297,7 +334,12 @@ def require_asset(context: Context, asset_id: str, adapter: str) -> None:
         raise write.Conflict("asset_kind")
 
 
-def views(conn: sqlite3.Connection) -> list[ReaderSourceView]:
+def credential_opens(conn: sqlite3.Connection, source_id: str, keys: vault.Vault) -> bool:
+    dispatch = load_dispatch(conn, source_id, keys, for_probe=True)
+    return dispatch is not None and dispatch.target.user is not None
+
+
+def views(conn: sqlite3.Connection, keys: vault.Vault) -> list[ReaderSourceView]:
     return [
         ReaderSourceView(
             id=row["id"], asset_id=row["asset_id"], adapter=row["adapter"], host=row["host"], port=row["port"],
@@ -305,6 +347,9 @@ def views(conn: sqlite3.Connection) -> list[ReaderSourceView]:
             interval_seconds=row["interval_seconds"], timeout_seconds=row["timeout_seconds"],
             freshness_seconds=row["freshness_seconds"], revision=row["revision"], enabled=eligible(row),
             restore_inhibited=bool(row["restore_inhibited"]), credential_set=bool(row["credential_set"]),
+            credential_available=(
+                credential_opens(conn, row["id"], keys) if row["adapter"] == "snmp-switch-v3" else None
+            ),
             redfish_credential_set=bool(row["redfish_credential_set"]),
             ipmi_credential_set=bool(row["ipmi_credential_set"]),
         )
@@ -322,16 +367,31 @@ def bound_sources(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def write_credential(conn: sqlite3.Connection, source_id: str, credential: ReaderCredential | None) -> None:
+def clear_credential(conn: sqlite3.Connection, source_id: str) -> None:
+    conn.execute("DELETE FROM reader_credentials WHERE source_id = ?", (source_id,))
+
+
+def write_credential(
+    context: Context, source_id: str, options: Options, credential: ReaderCredential | None,
+) -> None:
     if credential is None:
-        conn.execute("DELETE FROM reader_credentials WHERE source_id = ?", (source_id,))
+        clear_credential(context.conn, source_id)
     else:
-        conn.execute(
+        if isinstance(credential, vault.SnmpV3Credential) != isinstance(options, vault.SnmpV3Options):
+            raise ValueError("Credential does not match the reader options")
+        if isinstance(credential, vault.SnmpV3Credential) and isinstance(options, vault.SnmpV3Options):
+            try:
+                stored = context.keys.seal(source_id, options.engine_id, credential)
+            except vault.KeyUnavailable:
+                raise write.Conflict("key_unavailable") from None
+        else:
+            stored = credential.model_dump_json(exclude_none=True)
+        context.conn.execute(
             """
             INSERT INTO reader_credentials (source_id, secret_json) VALUES (?, ?)
             ON CONFLICT (source_id) DO UPDATE SET secret_json = excluded.secret_json
             """,
-            (source_id, credential.model_dump_json(exclude_none=True)),
+            (source_id, stored),
         )
 
 
@@ -342,6 +402,7 @@ def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
         raise write.Conflict("source_limit")
     if draft.adapter == "bmc":
         require_bmc_host(conn, host)
+    require_engine(conn, draft.options)
     if draft.name is not None:
         edit = write.Edit(conn, context.actor, context.now, context.site["revision"] + 1)
         asset_id = write.create_asset(edit, write.AssetDraft(kind=ADAPTER_KINDS[draft.adapter], name=draft.name))
@@ -366,7 +427,7 @@ def create(context: Context, draft: SourceCreate) -> tuple[str, str]:
         ),
     )
     if draft.credential is not None:
-        write_credential(conn, source_id, draft.credential)
+        write_credential(context, source_id, draft.options, draft.credential)
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.create", source_id, asset_id, draft.adapter, credential_changed=draft.credential is not None,
     ))
@@ -399,6 +460,10 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
         options_check(row["adapter"], settings.options)
     except ValueError as exc:
         raise write.MutationError(str(exc)) from None
+    if settings.options != previous_options and isinstance(settings.options, vault.SnmpV3Options):
+        if not credential_changed:
+            raise write.MutationError("credential_required")
+        require_engine(conn, settings.options, source_id)
     host = checked_host(settings.host, context.policy, adapter=row["adapter"])
     ipmi_port_changed = False
     if row["adapter"] == "bmc":
@@ -425,7 +490,7 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
     )
     generation = advance(conn, source_id, enable=False)
     if credential_changed:
-        write_credential(conn, source_id, draft.credential)
+        write_credential(context, source_id, settings.options, draft.credential)
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.update", source_id, row["asset_id"], row["adapter"], changed=changed,
         target_changed=ipmi_port_changed or bool({"host", "port"} & set(changed)),
@@ -452,7 +517,7 @@ def delete(context: Context, source_id: str) -> None:
     row = source_row(conn, source_id)
     conn.execute("DELETE FROM observations WHERE source_id = ?", (source_id,))
     conn.execute("DELETE FROM source_bindings WHERE id = ?", (source_id,))
-    write_credential(conn, source_id, None)
+    clear_credential(conn, source_id)
     conn.execute("DELETE FROM reader_sources WHERE id = ?", (source_id,))
     audit.append(conn, context.actor, context.now, audit.ReaderSourceEvent(
         "reader_source.delete", source_id, row["asset_id"], row["adapter"],
@@ -476,10 +541,12 @@ def load_probe(
     if row["asset_id"] in context.site_assets:
         raise write.Conflict("site_file_asset")
     checked_host(row["host"], context.policy)
-    dispatch = load_dispatch(context.conn, source_id, for_probe=True)
+    dispatch = load_dispatch(context.conn, source_id, context.keys, for_probe=True)
     assert dispatch is not None
-    if dispatch.adapter in SNMP_COMPONENT_KINDS and dispatch.target.community is None:
+    if dispatch.adapter in SNMP_COMPONENT_KINDS and not dispatch.credential_set:
         raise write.Conflict("credential_missing")
+    if dispatch.adapter == "snmp-switch-v3" and dispatch.target.user is None:
+        raise write.Conflict("credential_unavailable")
     required = row["object_id"]
     if enable:
         bound = row["object_id"]
@@ -514,12 +581,13 @@ def enable(context: Context, probe: Probe, found: Found) -> tuple[int, write.Dis
     identity = probe.identity
     if identity is None or identity not in found.identities:
         raise write.Conflict("identity_mismatch")
+    adapters = [name for name, device in ADAPTER_KINDS.items() if device == ADAPTER_KINDS[row["adapter"]]]
     if conn.execute(
-        """
+        f"""
         SELECT 1 FROM source_bindings b JOIN reader_sources r ON r.id = b.id
-        WHERE r.adapter = ? AND b.object_id = ? AND b.id <> ?
+        WHERE r.adapter IN ({", ".join("?" * len(adapters))}) AND b.object_id = ? AND b.id <> ?
         """,
-        (row["adapter"], identity, probe.source_id),
+        (*adapters, identity, probe.source_id),
     ).fetchone() is not None:
         raise write.Conflict("identity_in_use")
     discovery = write.Discovery()

@@ -13,6 +13,7 @@ from hub.readers import store
 from hub.readers.claims import SourceClaims
 from hub.readers.device import Found, Target
 from hub.readers.refresh import Refresh, live_plan
+from hub.readers.vault import Vault
 from hub.tests.readers import (
     READERS,
     ReaderCase,
@@ -305,7 +306,7 @@ def test_reader_error_is_contained(readers: ReaderCase) -> None:
     volume = LiveVolume(load_site(readers.site))
     refresh = Refresh(
         readers.database, volume, claims=SourceClaims(), clock=readers.clock,
-        plan=live_plan(readers.database, volume, {"nut": flaky}),
+        plan=live_plan(readers.database, volume, {"nut": flaky}, Vault()),
     )
 
     async def scheduled_tick() -> None:

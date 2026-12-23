@@ -23,6 +23,7 @@ const readerTypes = {
   nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493 },
   'snmp-sentry': { title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161 },
   'snmp-switch': { title: 'Dell OS9 switch over SNMP', asset: 'Switch', kind: 'switch', port: 161 },
+  'snmp-switch-v3': { title: 'Dell OS9 switch over SNMPv3', asset: 'Switch', kind: 'switch', port: 161 },
   bmc: { title: 'Node BMC', asset: 'Node', kind: 'node', port: 443 },
 } as const satisfies Record<Adapter, { title: string; asset: string; kind: string; port: number }>;
 
@@ -76,7 +77,8 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
               setExisting(false);
               setClear(false);
             }}>
-            {Object.entries(readerTypes).map(([value, type]) => <option key={value} value={value}>{type.title}</option>)}
+            {Object.entries(readerTypes).filter(([value]) => value !== 'snmp-switch-v3')
+              .map(([value, type]) => <option key={value} value={value}>{type.title}</option>)}
           </Field>
           <Field as="select" label="Inventory asset" value={existing ? 'existing' : 'new'}
             onChange={(event) => setExisting(event.target.value === 'existing')}>
@@ -456,7 +458,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                   </DataTable.Cell>
                   <DataTable.Cell>
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" disabled={blocked}
+                      <Button size="sm" variant="outline" disabled={blocked || source.adapter === 'snmp-switch-v3'}
                         onClick={(event) => open({ action: 'edit', opener: event.currentTarget, source })}>Edit</Button>
                       <Button size="sm" variant="outline" disabled={blocked || (!source.enabled && !!asset?.retired_at)}
                         onClick={(event) => toggleSource(event, source)}>

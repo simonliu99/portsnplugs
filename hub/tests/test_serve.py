@@ -233,6 +233,15 @@ def test_machine_api_enablement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         )
 
 
+def test_hub_runs_in_one_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clean_environment(monkeypatch, tmp_path / "inventory.db")
+    started: list[dict[str, object]] = []
+    monkeypatch.setattr("uvicorn.run", lambda *_arguments, **options: started.append(options))
+    launcher().run(tmp_path / "cert.pem", tmp_path / "key.pem")
+    options, = started
+    assert options["workers"] == 1 and not options.get("reload")
+
+
 def initialize_case(case: str, database: Path, site: Path) -> bool:
     if case == "fixture":
         return fixture_initialize(database, "dual", if_missing=True)
@@ -382,7 +391,7 @@ def test_launcher_passes_existing_database(tmp_path: Path, monkeypatch: pytest.M
         with TestClient(app, base_url=ORIGIN) as client:
             assert client.get("/readyz").status_code == 200
         with closing(connect(database)) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) == 9
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS) == 10
 
 
 def test_launcher_refuses_marker_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

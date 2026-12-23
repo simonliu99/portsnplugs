@@ -34,6 +34,7 @@ from hub.readers.device import Reader
 from hub.readers.egress import Policy, production_policy
 from hub.readers.fixture import Transport, packaged_settings, packaged_transport
 from hub.readers.refresh import Clock, Refresh, live_plan
+from hub.readers.vault import KEY_FILE, Vault
 from hub.readiness import Readiness
 
 STATIC = Path(__file__).resolve().parents[1] / "web" / "dist"
@@ -69,6 +70,7 @@ def create_app(
     announce: Announce = print_line,
     egress: Policy = production_policy,
     readers: Mapping[str, Reader] = reader_store.READERS,
+    snmpv3_key: Path = KEY_FILE,
 ) -> FastAPI:
     database = database or Path(os.environ.get("PORTSNPLUGS_DATABASE", "/data/inventory.db"))
     profile = fixture if fixture is not None else os.environ.get("PORTSNPLUGS_FIXTURE", "")
@@ -141,6 +143,7 @@ def create_app(
     setup = Setup(store, announce=announce)
     readiness = Readiness(database, verify_volume, schedule=schedule)
     claims = SourceClaims()
+    keys = Vault(snmpv3_key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -154,8 +157,13 @@ def create_app(
             with closing(connect(database)) as conn, transaction(conn, write=True):
                 live.verify(conn)
                 reconcile(conn, live.site, host_actor("hub-startup"), clock())
+                has_v3 = reader_store.uses_vault(conn)
+            fault = keys.load(live.site.site_id)
+            if fault is not None and (has_v3 or fault != "missing"):
+                logging.getLogger(__name__).warning("SNMPv3 key file %s is %s", keys.path, fault)
             volume = live
-            refresh = Refresh(database, live, claims=claims, clock=clock, plan=live_plan(database, live, readers))
+            plan = live_plan(database, live, readers, keys)
+            refresh = Refresh(database, live, claims=claims, clock=clock, plan=plan)
         else:
             if fixture is None:
                 if "PORTSNPLUGS_DEMO" in os.environ:
@@ -210,7 +218,7 @@ def create_app(
     api.include_router(site_router(auth))
     api.include_router(audit_router(auth))
     api.include_router(accounts_router(auth))
-    api.include_router(reader_router(auth, live_assets, egress, readers, claims))
+    api.include_router(reader_router(auth, live_assets, egress, readers, claims, keys))
     app.include_router(api)
     if machine_enabled:
         app.include_router(machine_router(database, verify_volume, catalog, clock))
