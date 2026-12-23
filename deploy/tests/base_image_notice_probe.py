@@ -111,7 +111,7 @@ def debian_notices(packages: list[Package], read: Callable[[str], bytes]) -> Deb
             "copyright": text_record(copyright_path, data),
             "references": delegated_paths(data),
         })
-    references: list[str] = []
+    references = sorted({path for row in rows for path in row["references"]})
     return {"packages": rows, "common": {path: text_digest(path, read(path)) for path in references}}
 
 
