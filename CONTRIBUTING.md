@@ -29,7 +29,7 @@ Import UI primitives through `@/components/ui` and keep Radix imports inside tha
 
 1. Find or open an issue describing the change, then work on a branch from `master`.
 2. Use the [deployment guide](docs/DEPLOYMENT.md#start) to start the application. See [Engineering checks](docs/ENGINEERING.md) for the packaged synthetic-site cases.
-3. See [Engineering checks](docs/ENGINEERING.md) for the maintainer sequence and its focused cases. The [project block](AGENTS.md) lists the changes that can use focused cases before the merge gate. The full sequence requires Docker with Compose 2.24.4 or later and installs Chromium and Firefox for browser validation.
+3. See [Engineering checks](docs/ENGINEERING.md) for the maintainer sequence and its focused cases. The [project block](AGENTS.md) lists the focused cases to run for a change before the merge gate runs the full sequence. The full sequence requires Docker with Compose 2.24.4 or later and installs Chromium and Firefox for browser validation.
 4. Open a pull request that links the issue and records the checks you ran.
 
 Use fully invented sites and payloads for fixtures. Keep real site configuration, identifiers, device captures, credentials, and backups outside the repository and tracker. Record fixture provenance in [the fixture guide](fixtures/README.md).
