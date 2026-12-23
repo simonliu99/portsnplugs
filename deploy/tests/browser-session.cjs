@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdirSync } = require("node:fs");
+const { existsSync, mkdirSync } = require("node:fs");
 const { createRequire } = require("node:module");
 const { join } = require("node:path");
 
@@ -76,9 +76,20 @@ async function withBrowser(artifact, check, args = [], engine = chromium) {
     const browser = await engine.launch({
         ...(engine === chromium ? { args } : {}),
         timeout: 20_000,
-        env: { ...process.env, HOME: browserHome, TMPDIR: browserHome },
+        env: {
+            ...process.env,
+            HOME: browserHome,
+            TMPDIR: browserHome,
+            ...(engine === firefox ? { CFFIXED_USER_HOME: browserHome } : {}),
+        },
     });
     try {
+        if (engine === firefox && process.platform === "darwin") {
+            assert.ok(
+                existsSync(join(browserHome, "Library/Application Support/Firefox")),
+                "Firefox did not create its folder inside the browser home",
+            );
+        }
         await check(browser);
     } finally {
         await browser.close();

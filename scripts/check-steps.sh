@@ -7,7 +7,8 @@ run_portable_phase() {
     local python="$work/venv/bin/python"
     local hub_sources=(hub scripts/check_dependency_advisories.py scripts/dependency_licenses.py scripts/image-inputs deploy/debian/install.py
         scripts/check_bash_statements.py scripts/sequence_evidence.py deploy/tests/bash_statements.py
-        scripts/release_check.py deploy/tests/release_check.py)
+        scripts/release_check.py deploy/tests/release_check.py deploy/tests/release_check_processes.py
+        deploy/tests/release_check_runner.py)
     shift 4
     case "$phase" in
         python-env) "$execute" "$phase" 45 python3.13 -m venv "$work/venv" ;;

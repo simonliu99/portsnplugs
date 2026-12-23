@@ -61,6 +61,11 @@ def decode_response(packet: bytes) -> Response:
     message, community = _message(packet)
     pdu = message.nested(ber.RESPONSE)
     message.finish()
+    request_id, status, bindings = decode_pdu(pdu)
+    return Response(request_id, community, status, bindings)
+
+
+def decode_pdu(pdu: Cursor) -> tuple[int, int, tuple[Binding, ...]]:
     request_id, status, index = pdu.integer(), pdu.integer(), pdu.integer()
     bindings = pdu.nested(ber.SEQUENCE)
     pdu.finish()
@@ -79,16 +84,21 @@ def decode_response(packet: bytes) -> Response:
         if tag in (ber.NULL, 0x80, 0x81, END_OF_MIB) and value:
             raise DecodeError("Unexpected SNMP exception content")
         rows.append(Binding(name, tag, value))
-    return Response(request_id, community, status, tuple(rows))
+    return request_id, status, tuple(rows)
 
 
-def _request(tag: int, request_id: int, community: bytes, names: tuple[OID, ...]) -> bytes:
+def request_pdu(tag: int, request_id: int, names: tuple[OID, ...]) -> bytes:
     bindings = b"".join(ber.tlv(ber.SEQUENCE, ber.oid(name) + ber.tlv(ber.NULL, b"")) for name in names)
     pdu = (
         ber.integer(request_id) + ber.integer(0) + ber.integer(REPETITIONS if tag == ber.BULK else 0)
         + ber.tlv(ber.SEQUENCE, bindings)
     )
-    return ber.tlv(ber.SEQUENCE, ber.integer(1) + ber.tlv(ber.OCTETS, community) + ber.tlv(tag, pdu))
+    return ber.tlv(tag, pdu)
+
+
+def _request(tag: int, request_id: int, community: bytes, names: tuple[OID, ...]) -> bytes:
+    body = ber.integer(1) + ber.tlv(ber.OCTETS, community) + request_pdu(tag, request_id, names)
+    return ber.tlv(ber.SEQUENCE, body)
 
 
 class Client:
@@ -103,6 +113,9 @@ class Client:
         message.finish()
         if tag not in ber.READ_PDUS:
             raise ValueError("Only SNMP read requests may be sent")
+        self._transmit(datagram)
+
+    def _transmit(self, datagram: bytes) -> None:
         if self._requests >= REQUEST_LIMIT or len(datagram) > DATAGRAM_LIMIT:
             raise ReaderFailure("too_large")
         self._requests += 1
@@ -163,12 +176,18 @@ class Client:
 
 
 @asynccontextmanager
-async def connect(target: Target) -> AsyncIterator[Client]:
-    if target.community is None:
-        raise ReaderFailure("auth_failed")
+async def open_socket(target: Target) -> AsyncIterator[socket.socket]:
     address = ipaddress.ip_address(target.host)
     family = socket.AF_INET if address.version == 4 else socket.AF_INET6
     with socket.socket(family, socket.SOCK_DGRAM) as peer:
         peer.setblocking(False)
         await asyncio.get_running_loop().sock_connect(peer, (str(address), target.port))
+        yield peer
+
+
+@asynccontextmanager
+async def connect(target: Target) -> AsyncIterator[Client]:
+    if target.community is None:
+        raise ReaderFailure("auth_failed")
+    async with open_socket(target) as peer:
         yield Client(peer, target.community.encode("ascii"))

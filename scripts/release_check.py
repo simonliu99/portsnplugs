@@ -13,9 +13,10 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -179,8 +180,10 @@ def sessions(work_root: Path | None, log: BinaryIO) -> Iterator[Session]:
             raise Interrupted(signum)
         session.interrupt(signum)
 
-    previous = {sig: signal.signal(sig, interrupt) for sig in TERMINATION_SIGNALS}
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGCHLD, *TERMINATION_SIGNALS)}
     try:
+        for sig in previous:
+            signal.signal(sig, signal.SIG_DFL if sig == signal.SIGCHLD else interrupt)
         with tempfile.TemporaryDirectory(prefix="release-check-", dir=work_root) as name:
             session = Session(Path(name), log)
             try:
@@ -234,8 +237,11 @@ class Session:
             finally:
                 self.defer_interrupts = False
         self.raise_pending_interrupt()
-        out, _ = child.communicate()
+        assert child.stdout is not None
+        out = child.stdout.read()
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
         self.active = None
+        child.communicate()
         self.log.write(out)
         return child.returncode, out
 
@@ -244,18 +250,14 @@ class Session:
             return
         child = self.active
         self.active = None
-        try:
+        observe = os.WEXITED | os.WNOWAIT | os.WNOHANG
+        with suppress(PermissionError):
             os.killpg(child.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            child.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
-        try:
+        deadline = time.monotonic() + 5
+        while not os.waitid(os.P_PID, child.pid, observe) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with suppress(PermissionError):
             os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         child.wait()
         for stream in (child.stdin, child.stdout, child.stderr):
             if stream is not None:

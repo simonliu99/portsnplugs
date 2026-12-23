@@ -29,6 +29,7 @@ _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _AUTH_HEADERS = {"host", "origin", "cookie", CSRF_HEADER, "if-match", "authorization"}
 _BOOTSTRAP_VALUE = re.compile(r"([0-9]{1,12})\.([0-9a-f]{64})\.([0-9a-f]{64})")
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,28 @@ def canonical_origin(value: str) -> Origin:
     default = 80 if url.scheme == "http" else 443
     authority = f"{host}:{port}" if port is not None and port != default else host
     return Origin(f"{url.scheme}://{authority}", authority)
+
+
+def parse_address(value: str) -> Address:
+    if "%" in value:
+        raise ValueError("Address scopes are refused")
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def address_key(address: Address) -> str:
+    if isinstance(address, ipaddress.IPv6Address):
+        return str(ipaddress.IPv6Network((int(address), 64), strict=False))
+    return str(address)
+
+
+def peer_address(request: Request) -> Address | None:
+    try:
+        return parse_address(request.client.host) if request.client is not None else None
+    except ValueError:
+        return None
 
 
 class Credentials(StrictModel):
@@ -132,11 +155,27 @@ def _csrf_matches(request: Request, expected: str) -> bool:
 
 
 class AuthHTTP:
-    def __init__(self, store: Store, origin: Origin | None, *, machine_enabled: bool = False) -> None:
+    def __init__(
+        self, store: Store, origin: Origin | None, *, machine_enabled: bool = False,
+        trusted_proxy: Address | None = None,
+    ) -> None:
         self.store = store
         self.origin = origin
         self.machine_enabled = machine_enabled
+        self.trusted_proxy = trusted_proxy
         self.bootstrap_key = token_bytes(32)
+
+    def from_proxy(self, request: Request) -> bool:
+        return self.trusted_proxy is not None and peer_address(request) == self.trusted_proxy
+
+    def client_address(self, request: Request) -> str:
+        if self.from_proxy(request):
+            try:
+                return address_key(parse_address(request.headers.get("x-forwarded-for", "")))
+            except ValueError:
+                raise HTTPException(400, "The trusted proxy must send one client address") from None
+        peer = peer_address(request)
+        return "unidentified" if peer is None else address_key(peer)
 
     async def guard(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -146,7 +185,11 @@ class AuthHTTP:
         seen: set[str] = set()
         for raw_name, _ in request.headers.raw:
             name = raw_name.decode("latin1").lower()
-            if name == "forwarded" or name.startswith("x-forwarded-") or name == "x-real-ip":
+            if name == "x-forwarded-for" and self.from_proxy(request):
+                if name in seen:
+                    return JSONResponse({"detail": "Duplicate security header"}, 400, headers=error_headers)
+                seen.add(name)
+            elif name == "forwarded" or name.startswith("x-forwarded-") or name == "x-real-ip":
                 return JSONResponse({"detail": "Forwarding headers are refused"}, 400, headers=error_headers)
             if name in _AUTH_HEADERS:
                 if name in seen:
@@ -239,11 +282,12 @@ class AuthHTTP:
         @router.post("/login")
         def login(request: Request, response: Response, credentials: Credentials) -> SessionView:
             self.require_bootstrap_csrf(request)
+            address = (self.client_address(request),) if self.store.address_limit else ()
             try:
                 cookies: dict[str, str] = request.state.browser_cookies
                 result = self.store.login(
                     credentials.username, credentials.password, self.session_token(request),
-                    cookies.get(DEVICE_COOKIE),
+                    cookies.get(DEVICE_COOKIE), *address,
                 )
             except (FixtureUnavailable, sqlite3.Error) as exc:
                 raise HTTPException(503, "Sign-in is unavailable") from exc

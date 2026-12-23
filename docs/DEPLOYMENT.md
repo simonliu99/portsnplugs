@@ -88,13 +88,71 @@ For a legacy account marked **Recovery pending**, the host operator uses the `re
 
 ## Sign-in limits
 
-Sign-in attempts from a browser without a remembered sign-in are counted in 32 username groups. The group depends only on the username entered, whether or not an account uses it. Each group accepts five attempts a minute. Once a group's allowance is spent, every sign-in to a username in that group is refused until the minute ends, including one with the correct password. The Audit page records one refusal for that group in that minute.
+Sign-in attempts from a browser without a remembered sign-in are counted in 32 username groups. The group depends only on the username entered, whether or not an account uses it. Each group accepts five attempts a minute. Once a group's allowance is spent, every sign-in to a username in that group is refused until the minute ends, including one with the correct password. The Audit page records one refusal for that group in that minute. An optional setting [limits sign-ins by address](#limit-sign-ins-by-address-optional) as well.
 
 A client that knows no usernames can keep all 32 groups spent with 192 requests a minute, about 3 a second. While it does, sign-in is refused from a new browser or one with cleared cookies, and for the first sign-in after setup, a restore or an editor password reset. Spending the group of one known username takes six requests a minute. Earlier versions gave usernames that match no account one shared allowance, so a client that knew no usernames could not refuse sign-in to an existing account. Keeping every group spent adds about 276,000 failed sign-in records a day to the audit log, and the audit log keeps every record. To prevent this, restrict which clients can reach the hub's port.
 
 Those 192 requests include 160 admitted attempts. The daily audit figure is a sustained rate through the first refusal in each group's window. Under the same conditions, the previous shared allowance for unknown usernames produced about 8,640 failed sign-in records per day.
 
+With the address limit on, keeping all 32 groups spent takes at least 40 client addresses, and spending the group of one known username takes two. An IPv6 client that reaches the hub through a trusted proxy from many /64 networks can still do either. The Audit page records no refusal caused by the address limit.
+
+Refused sign-ins skip the password check for every username, whether or not an account uses it or can sign in. Response times can still differ.
+
 Browsers that have signed in to an account successfully share a separate allowance of five attempts a minute for that account, so they can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. After a personal password change, the browser that made the change keeps its eligibility and uses any attempts left in the current remembered-browser window. Other browsers need a successful sign-in within their username group's allowance. That also applies to all browsers after an editor resets the password or after a restore, and to a browser with a new profile or cleared cookies. A browser remembers one account at a time. Personal password changes have a separate allowance of five current-password checks a minute per account.
+
+### Limit sign-ins by address (optional)
+
+This limit is off until you set `PORTSNPLUGS_ADDRESS_LIMIT=1`. With it on, each client address gets four sign-in checks a minute across all usernames, correct passwords included. If one address made all four checks in a fresh username group, another address with room can use the fifth. Browsers with a remembered sign-in keep their own allowance.
+
+Devices share the four checks when the hub sees them at one address. That happens behind one gateway and, behind a proxy, within one IPv6 /64. The packaged hub listens on IPv4. If Docker relays direct IPv6 connections from one IPv4 address, those clients share one allowance. We expect that on the published port but have not measured it. The /64 rule applies when a trusted proxy forwards an IPv6 address. If every device looks like one address, four sign-ins a minute block new sign-ins for the whole site. The check below shows whether two devices share an address.
+
+**If you use a proxy,** make it replace `X-Forwarded-For` with the one address it sees, remove `Forwarded`, `X-Real-IP` and every other `X-Forwarded-` header, and keep `Host`. Set `PORTSNPLUGS_TRUSTED_PROXY` in the hub service's environment to the address the proxy connects from. If the proxy is a container, give it a fixed address on the network it shares with the hub. Never use a Docker gateway address, because other clients can arrive from it. Set the address only if your network rules let nothing but the proxy connect from it. Make the proxy and hub changes together. Until both are in place, pages or sign-in through the proxy can return 400.
+
+**Turn it on** at a quiet time. Add `PORTSNPLUGS_ADDRESS_LIMIT: "1"` to the hub service's environment in your Compose file. Define `serving_compose` as shown under [Upgrade](#upgrade), then recreate the hub. A restart alone does not apply the change.
+
+```sh
+serving_compose up -d --wait --pull never hub
+```
+
+Check at a quiet time. Keep host access so you can undo the change. The check records failed sign-ins in Audit and can block new-browser sign-in for everyone sharing A's address for about a minute. Close all private windows on both devices first. Use fresh private sessions, the same username and the same site URL. Prepare the commands before starting. Finish in less than 60 seconds from A's first attempt.
+
+1. On A enter a wrong password four times. Each try must say "Could not sign in".
+2. Try once more on A. It must say "Too many sign-in attempts".
+3. Without a proxy, skip this step. With one, run this on A through that proxy before B signs in. Use the same username and HTTPS origin, without a path or trailing slash. Use an unused example address different from A and B. Expect 429.
+
+If curl does not trust the proxy's certificate, add `--cacert` and the certificate's path to both curl commands below.
+
+```sh
+SITE_URL=https://inventory.example.net
+SITE_USER=admin
+COOKIES=$(mktemp)
+TOKEN=$(curl -sS -c "$COOKIES" "$SITE_URL/auth/bootstrap" | sed 's/.*"csrf_token":"\([^"]*\)".*/\1/')
+curl -sS -o /dev/null -w '%{http_code}\n' -b "$COOKIES" -H "Origin: $SITE_URL" -H "X-CSRF-Token: $TOKEN" -H 'Content-Type: application/json' -H 'X-Forwarded-For: 203.0.113.9' --data "{\"username\":\"$SITE_USER\",\"password\":\"wrong\"}" "$SITE_URL/auth/login"
+rm -f "$COOKIES"
+```
+
+4. Now sign in on B with the right password. Success confirms that B had a separate allowance in this run. With a proxy, require both the 429 in step 3 and B's success. If a step fails or time runs out, wait two quiet minutes and repeat with fresh private sessions. A repeated refusal can mean a shared address or other activity. Treat separation as unverified. Turn the limit off unless you accept sharing. Sharing never waives the proxy checks.
+
+A 401 in step 3 means the attempt reached a password check. The proxy may have passed through the supplied address, or curl may have taken a different path. A 400 can mean an appended or disallowed header. Check the proxy configuration and repeat. Any unexpected result is inconclusive. If proxy handling cannot be verified, turn off the limit, remove trust and stop sending forwarding headers together.
+
+5. Check your network rules first. Only the proxy may connect from its address. From another device try the hub directly, bypassing any client proxy. Use the hub's own certificate name and port and its direct IP. For a private certificate add `--cacert` with the trusted public certificate file. If network rules block the path, confirm the connection is blocked as intended. Otherwise require HTTP 400 with "Forwarding headers are refused".
+
+```sh
+HUB_NAME=inventory.example.net
+HUB_PORT=8443
+HUB_IP=192.0.2.10
+curl -q -sS --noproxy '*' --max-time 10 --resolve "$HUB_NAME:$HUB_PORT:$HUB_IP" -w '\n%{http_code}\n' -H 'X-Forwarded-For: 203.0.113.9' "https://$HUB_NAME:$HUB_PORT/readyz"
+```
+
+This result checks only the path you tried. It cannot prove exclusive control of the proxy address. A certificate error, unexplained connection failure or any other reply leaves the check unverified. If you cannot establish exclusive control, remove trust, stop sending forwarding headers and turn off the limit until corrected.
+
+Repeat the checks after changing Docker networking, the published port or the proxy.
+
+**Turn it off** by setting the value to `"0"` and recreating the hub. A checked proxy setting can stay. To stop trusting a proxy, remove its setting and stop it sending `X-Forwarded-For` together. Otherwise its pages return 400.
+
+**Backups and rollback.** While the limit is on, the database and its backups contain client addresses. Starting the hub with the limit off deletes them from the running database, not from existing backups. Deleted addresses can remain in unused parts of the file for a while, so a new backup can contain them even while the limit is off. Before you [roll back](#upgrade) to a version without these settings, stop the proxy sending `X-Forwarded-For`, because that version refuses it.
+
+Do not log request headers or bodies to investigate. They contain passwords and cookies.
 
 ## Fill the inventory
 
@@ -196,6 +254,8 @@ To accept one name only, uncomment `PORTSNPLUGS_ORIGIN` in the Compose file and 
 
 To listen on the local machine only, change the port line to `127.0.0.1:8443:8443`.
 
+The hub refuses forwarding headers unless you name the one proxy that may send `X-Forwarded-For`. See [Limit sign-ins by address](#limit-sign-ins-by-address-optional) before you put a proxy in front of it.
+
 The generated certificate names the origin from the first start. If you set `PORTSNPLUGS_ORIGIN` after the first start, remove `/data/tls` from the data volume and restart to generate a certificate for the new name.
 
 ## Machine access
@@ -253,7 +313,7 @@ hub_compose -f "$PORTSNPLUGS_SERVING_OVERRIDE" up -d --wait --pull never hub
 
 ## Back up
 
-A backup is a full, unencrypted SQLite file. It contains inventory, audit records, accounts and password hashes, stored session records, attempt counters, and reader credentials when configured. Restore clears sessions and invalidates remembered browsers. The backup covers the database alone. Keep the site configuration and any custom TLS files in protected storage separately. Keep every copy out of source control. The [Settings inventory export](#move-inventory-to-an-empty-site) carries inventory and link evidence.
+A backup is a full, unencrypted SQLite file. It contains inventory, audit records, accounts and password hashes, stored session records, attempt counters, and reader credentials when configured. Restore clears sessions and invalidates remembered browsers. A backup can contain client addresses if the [address limit](#limit-sign-ins-by-address-optional) is or was on. The backup covers the database alone. Keep the site configuration and any custom TLS files in protected storage separately. Keep every copy out of source control. The [Settings inventory export](#move-inventory-to-an-empty-site) carries inventory and link evidence.
 
 Create separate directories on local storage. The files are mode `0600`, and the directories are mode `0700` and owned by UID 10001. A root-only parent prevents other host accounts, including accounts using UID 10001, from reaching the files. Run the Compose examples under the account that operates the service.
 
