@@ -180,9 +180,10 @@ def sessions(work_root: Path | None, log: BinaryIO) -> Iterator[Session]:
             raise Interrupted(signum)
         session.interrupt(signum)
 
-    previous = {sig: signal.signal(sig, signal.SIG_DFL if sig == signal.SIGCHLD else interrupt)
-                for sig in (signal.SIGCHLD, *TERMINATION_SIGNALS)}
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGCHLD, *TERMINATION_SIGNALS)}
     try:
+        for sig in previous:
+            signal.signal(sig, signal.SIG_DFL if sig == signal.SIGCHLD else interrupt)
         with tempfile.TemporaryDirectory(prefix="release-check-", dir=work_root) as name:
             session = Session(Path(name), log)
             try:

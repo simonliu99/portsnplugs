@@ -2132,6 +2132,36 @@ def ignored_child_signal(f: Fixture, label: str) -> None:
     assert signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN, "SIGCHLD was not restored"
 
 
+@case("D3q")
+def interrupted_setup(f: Fixture, label: str) -> None:
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    for sig in rc.TERMINATION_SIGNALS:
+        signal.signal(sig, lambda signum, frame: None)
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGCHLD, *rc.TERMINATION_SIGNALS)}
+    install = signal.signal
+    fired = entered = propagated = False
+
+    def interrupted(sig: int, handler: Any) -> Any:
+        nonlocal fired
+        if sig == signal.SIGTERM and not fired:
+            fired = True
+            current = signal.getsignal(signal.SIGINT)
+            assert callable(current)
+            current(signal.SIGINT, None)
+        return install(sig, handler)
+
+    try:
+        with patch.object(signal, "signal", interrupted), rc.sessions(f.work_root, io.BytesIO()):
+            entered = True
+    except rc.Interrupted:
+        propagated = True
+    assert fired, "the interrupt never reached the setup"
+    assert not entered, "the session started after an interrupted setup"
+    assert propagated, "the interrupt was not reported"
+    changed = [sig.name for sig, handler in before.items() if signal.getsignal(sig) != handler]
+    assert not changed, f"not restored after an interrupted setup: {' '.join(changed)}"
+
+
 @case("D3k", "D3l")
 def interrupted_collection(f: Fixture, label: str) -> None:
     survivor = waiting(setup="signal.signal(signal.SIGTERM, signal.SIG_IGN)\n")
