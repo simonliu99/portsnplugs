@@ -39,3 +39,7 @@ Sentry4 appends the unit index to the serial column and the unit, cord, and outl
 | `dot1qVlanStaticEgressPorts` | `dot1qVlanStaticEntry 2` | `1.3.6.1.2.1.17.7.1.4.3.1.2` | [RFC 4363](https://www.rfc-editor.org/rfc/rfc4363.html) |
 
 Interface rows use an `ifIndex` and the bridge mapping uses a bridge-port index. BRIDGE-MIB forwarding rows use six MAC octets. Q-BRIDGE-MIB adds the forwarding database ID before the MAC octets. Both status columns use `learned(3)` for dynamically learned rows. Current and static egress `PortList` values place the first port in the high bit of the first octet.
+
+## SNMPv3 messages
+
+`usm-net-snmp.json` holds one SNMPv3 Get recorded on loopback between Apple's Net-SNMP 5.6.2.1 `snmpget` and `snmpd`, using HMAC-SHA-1-96 and AES-128-CFB. The engine ID, username, passphrases and value are invented. `first_request` carries boot count and time 0, `report` is the agent's signed time Report, `request` is the resend and `response` is its answer.

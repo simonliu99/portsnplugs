@@ -9,7 +9,7 @@ umask 077
 source deploy/tests/support.sh
 kind=${4:-nut}
 case "$kind" in
-    pdu|switch|redfish|bmc) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
+    pdu|switch|snmpv3|redfish|bmc) configure_test readers "$1" "$2/readers-$kind" "$3-readers-$kind" ;;
     nut) configure_test readers "$1" "$2/readers" "$3-readers" ;;
     *) exit 2 ;;
 esac
@@ -28,6 +28,7 @@ if [[ "$kind" == redfish || "$kind" == bmc ]]; then
 elif [[ "$kind" != nut ]]; then
     export PORTSNPLUGS_SNMP_IMAGE="portsnplugs-snmp:$project" PORTSNPLUGS_SNMP_SIM="$PWD/hub/tests/sim/snmp.py"
     compose+=(-f deploy/tests/compose.pdu-test.yaml)
+    if [[ "$kind" == snmpv3 ]]; then export PORTSNPLUGS_READERS_DRIVER="$PWD/deploy/tests/snmp/usm-driver.py"; fi
 fi
 
 run_cli() {
@@ -62,6 +63,8 @@ else
     test_images+=("$PORTSNPLUGS_SNMP_IMAGE")
     if [[ "$kind" == pdu ]]; then
         services=(sentry4 sentry3 other snmp-sim hub)
+    elif [[ "$kind" == snmpv3 ]]; then
+        services=(switch-v3-boots-7 switch-v3-boots-8 switch-v3-boots-3 hub)
     else
         services=(switch hub)
     fi
@@ -104,6 +107,22 @@ if [[ "$kind" == pdu ]]; then
 elif [[ "$kind" == switch ]]; then
     drive switch > "$artifact/switch.json"
     result='1 case passed: Dell OS9 switch on net-snmp, confirmed identity, discovered Ethernet ports and linked port speed, VLANs and MACs'
+elif [[ "$kind" == snmpv3 ]]; then
+    drive_client() {
+        "${compose[@]}" run --rm --no-deps -T --pull never -e PYTHONPATH=/app driver python /driver/readers-driver.py "$1"
+    }
+    drive_client sequence > "$artifact/snmpv3.json"
+    drive_client fresh > "$artifact/snmpv3-fresh.json"
+    python3 - "$artifact/snmpv3.json" "$artifact/snmpv3-fresh.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+sequence, fresh = [json.loads(Path(arg).read_text()) for arg in sys.argv[1:]]
+assert sequence["lower_boots"] == "engine_time", sequence
+assert fresh["new_process_boots"] == 3, fresh
+PY
+    result='1 case passed: SNMPv3 authPriv switch reads on net-snmp, equal to v2c, wrong passphrases, boot counts 7, 8 and 3, and a new process'
 elif [[ "$kind" == redfish ]]; then
     drive redfish > "$artifact/redfish.json"
     "${compose[@]}" logs --no-color --no-log-prefix redfish > "$artifact/redfish-wire.jsonl"
@@ -144,7 +163,9 @@ fi
 
 if [[ "$kind" != nut ]]; then
     "${compose[@]}" logs --no-color "${services[@]}" | redact_codes > "$artifact/services.log"
-    if grep -Fq -- SYNTH-RO-COMMUNITY-42 "$artifact/services.log" "$artifact/$kind.json"; then
+    outputs=("$artifact/services.log" "$artifact/$kind.json")
+    if [[ "$kind" == snmpv3 ]]; then outputs+=("$artifact/snmpv3-fresh.json"); fi
+    if grep -Fq -- SYNTH-RO-COMMUNITY-42 "${outputs[@]}"; then
         printf 'SNMP community canary found in packaged artifacts\n' >&2
         trap 'cleanup_test --skip-logs' EXIT
         exit 1

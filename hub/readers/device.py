@@ -11,6 +11,7 @@ FailureCode = Literal[
     "timeout", "unavailable", "invalid_reply", "identity_mismatch", "clock_uncertain",
     "too_large", "auth_failed", "refused", "unsupported", "reader_error",
     "certificate_unconfirmed", "certificate_mismatch", "credential_missing",
+    "engine_time",
 ]
 DEVICE_TEXT_LIMIT = 64
 

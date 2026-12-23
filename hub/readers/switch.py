@@ -2,6 +2,8 @@
 
 import logging
 from collections import Counter, defaultdict
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 
 from hub.inventory.write import DiscoveredComponent
 from hub.readers import ber, snmp
@@ -101,8 +103,11 @@ async def membership(client: snmp.Client, bridge: dict[int, int]) -> dict[int, s
     return result
 
 
-async def read(target: Target, identity: str | None) -> Found:
-    async with snmp.connect(target) as client:
+async def read(
+    target: Target, identity: str | None,
+    connect: Callable[[Target], AbstractAsyncContextManager[snmp.Client]] = snmp.connect,
+) -> Found:
+    async with connect(target) as client:
         address, = await client.get((BRIDGE_ADDRESS,))
         if address.tag in (0x80, 0x81):
             raise ReaderFailure("identity_mismatch")

@@ -405,6 +405,7 @@ for phase in "${steps[@]}"; do
                                      hub/tests/test_refresh.py::test_ups_identity_mismatch_during_clock_rollback) ;;
                 bmc-node) tests=(hub/tests/test_bmc_reader.py::test_bmc_node_projection) ;;
                 snmp-client) tests=(hub/tests/test_snmp_client.py) ;;
+                snmpv3-client) tests=(hub/tests/test_usm.py) ;;
                 pdu-read) tests=(hub/tests/test_sentry_reader.py) ;;
                 switch-read) tests=(hub/tests/test_switch_reader.py) ;;
                 switch-same-sample) tests=(hub/tests/test_switch_reader.py::test_reader_equals_snapshot_import) ;;
@@ -518,6 +519,7 @@ for phase in "${steps[@]}"; do
         readers) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" ;;
         readers-pdu) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" pdu ;;
         readers-switch) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" switch ;;
+        readers-snmpv3) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" snmpv3 ;;
         readers-redfish) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" redfish ;;
         readers-bmc) check "$phase" 600 deploy/tests/readers.sh "$image" "$run" "$project" bmc ;;
         ipmi-peer-build)
