@@ -10,6 +10,8 @@ The full sequence checks dependency advisories, installs the Python and web lock
 
 Before approving a migration that adds a SQLite trigger or constraint, check production writes, compatibility fixture SQL, and test setup SQL against the proposed schema. If test setup needs to change, preserve the behavioral assertions it enables.
 
+When stopping another process, signal only a child you started and have not yet reaped, or that child's process group while the child remains unreaped. Apply this rule in tests too. A saved process number, a process listing or a working directory alone cannot establish ownership. Signal zero can check for absence but cannot establish ownership. State which processes cleanup cannot reach.
+
 ## Sequence run layout
 
 - **Run directory.** Pass a fresh absolute path with `scripts/sequence --run <directory>`. When the worker provides `RUN_QUEUE_OUT` and the invocation omits `--run`, the default is `$RUN_QUEUE_OUT/sequence`. The sequence rejects relative paths and uses `mkdir` to create the directory, so the parent must exist and the run directory must be new.
