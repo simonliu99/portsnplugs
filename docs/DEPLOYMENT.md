@@ -41,7 +41,7 @@ IMAGE_DIGEST=$(docker buildx imagetools inspect --raw "$IMAGE" | python3 -c 'imp
 gh attestation verify "oci://ghcr.io/simonliu99/portsnplugs@$IMAGE_DIGEST" --bundle-from-oci --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/release-image.yml --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
 ```
 
-The attestation names the commit and the branch or tag the workflow built. To run exactly the verified build, set `image` in your copy of the Compose file to `ghcr.io/simonliu99/portsnplugs@` followed by the printed digest.
+The attestation names the commit and the branch or tag the workflow built. The [release source index](RELEASE-SOURCE.md) links each published digest to its source. To run exactly the verified build, set `image` in your copy of the Compose file to `ghcr.io/simonliu99/portsnplugs@` followed by the printed digest.
 
 For historical images with provenance, use the original signer workflow for that digest. For images attested by Container image, the signer is `simonliu99/portsnplugs/.github/workflows/image.yml`.
 
@@ -443,7 +443,7 @@ Official releases display their stable version tag and link to the immutable ups
 
 For a fork or an offer hosted elsewhere, add `--build-arg "SOURCE_URL=https://source.example.test/portsnplugs/build-42"` to the [local build](#local-build) command, substituting your public HTTPS URL without credentials. `SOURCE_URL`, `VCS_REF`, and the release tag input `APP_VERSION` are build inputs. Rebuild the image to change the offer. Compose environment variables, profile selection, image aliases, and volume restores leave the embedded values intact.
 
-Release maintainers verify public availability and completeness for each published image digest under [#67](https://github.com/simonliu99/portsnplugs/issues/67).
+The [release source index](RELEASE-SOURCE.md) records the checked source of each published image digest, including its Debian packages, Python runtime, dependencies and browser code.
 
 ## Not yet documented
 

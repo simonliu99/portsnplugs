@@ -72,6 +72,7 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.
 - Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its steps against a synthetic registry, attestation store and verifier, from staging by digest through attestation, verification and promotion. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision, source, and license labels. Every sequence selection that builds the image checks those labels.
 - Claim Docker resources for `dependency-licenses`. It builds the final ARM64 and AMD64 images and checks the installed notices and project license as each image's serving user. It compares each image's Debian, CPython and pip notices and its ordered layers with the committed base-image inventory, and compares the exported ARM64 and AMD64 reports with the committed audit. The full sequence runs these checks too. Run the offline policy tests with `dependency-license-policy`.
+- Check the source manifests, resolver, release readiness and digest records offline with `published-source-policy`. The full hub suite runs the same file.
 - Check the runtime policy probe with `runtime-policy`. It runs the probe's host mode against a synthetic container and requires a named failure, and no success line, for a missing, ambiguous or malformed serving-process result and for each invalid `/tmp` size, mode or mount flag.
 - Claim the Docker resource for `image-inputs`, which checks the pinned base digests, the frozen Debian sources and package pins, and the hashed runtime lock offline, compares the staged image's installed versions with the pins, builds the runtime stage for `linux/amd64` without cache, and requires build refusals for an unavailable base digest, a nonexistent Debian version, a mismatched wheel hash and a lock without hashes. Claim it for `image-promotion`, which runs the workflow's promotion step against a registry on an ephemeral loopback port and requires a digest mismatch without `--prefer-index=false`. Both need Docker Hub, `snapshot.debian.org` and PyPI.
 - Run `image-inputs-reproduce` as a focused job on a pushed head that changes image inputs. It runs `scripts/image-inputs check`, which re-derives the base platform manifests, the Debian transaction on both architectures and the hashed lock from the recorded digests and snapshot date, and fails on any difference. It stays out of the full sequence because it depends on those services' current content.
@@ -145,6 +146,60 @@ python3.13 -m deploy.tests.base_image_notices resolve --revision "$REVISION" --t
 ```
 
 Review the proposed `base-image-amd64.json` and `base-image-arm64.json` against the previous inventories and the exact release inputs. Copy both approved files into `deploy/licenses/` and rerun `dependency-licenses` and the full sequence on the pushed revision. Each file retains the schema and contains exactly one entry in `platforms` for the platform named by its filename.
+
+### Refresh the source manifests
+
+The [source index](RELEASE-SOURCE.md) depends on `deploy/licenses/release-sources.json` and `deploy/licenses/release-sources-debian.json`. They hold one row for each component in the base-image inventories and the application license audit. A changed version without a matching row fails `published-source-policy`. After approving an updated inventory or audit, set `RUN` to a new absolute directory on a disk with 2 GB free and generate the proposed files. The command downloads roughly 1 GB from public registries without credentials and starts no new download after 90 minutes.
+
+```sh
+python3.13 -m scripts.check_published_source resolve --run "$RUN"
+```
+
+Review the differences, copy both files into `deploy/licenses/` and run `published-source-policy` and the full sequence on the pushed revision.
+
+The resolver downloads each source from the committed version, commit or checksum, and checks its content by ecosystem.
+
+| Component | Required source |
+| --- | --- |
+| Debian | The exact `.dsc` from Debian Snapshot, every file it lists by SHA-256, the packaging rules, the copyright file and every patch in the series |
+| CPython | The python.org release, the source of each incorporated component, and the Docker Official Image recipe that pins the same archive |
+| Python packages, pip and its vendored packages | The PyPI source distribution by SHA-256, with its metadata, build file and code, and pip's vendoring list and patches |
+| Rust crates | The crates.io archive at the checksum locked by the owning wheel or its Rust release |
+| Rust standard library and `compiler_builtins` | The Rust source release whose recorded commit matches the wheel's compiler |
+| Other native libraries | The GitHub archive of the exact commit, with a C or Cargo build file |
+| Browser packages | The GitHub archive of the commit named by the publisher's provenance, a reviewed release tag or the registry's `gitHead`, with authored code and a build script. A registry package alone is never enough. The provenance must name the locked archive's SHA-512 and the package's repository. Its signature is not verified. |
+
+`deploy/licenses/source-overrides.json` holds reviewed facts for exact versions that the registries do not supply. Each entry applies to one version, so an upgrade needs a new review. Record the reason in the entry.
+
+The resolver lists a component whose source it cannot show under `unresolved` with the reason. An entry there passes the ordinary checks and fails release readiness by name. Take it to the owner. A failed connection stops the run instead, so rerun it. Check the committed files for release with the offline coverage command.
+
+```sh
+python3.13 -m scripts.check_published_source coverage
+```
+
+### Record the source of a release
+
+The owner runs these steps around [the release check](#check-the-release-candidate). The commit to be tagged must already be public on `master`. Before tagging, confirm as a signed-out visitor that the source index and both manifests are readable at that commit.
+
+**Check the source.** Create the annotated tag locally at the clean candidate checkout. Set `VERSION` to its name and `SOURCE_RUN` to a new absolute directory.
+
+```sh
+python3.13 -m scripts.check_published_source release --tag "$VERSION" --run "$SOURCE_RUN"
+```
+
+The command downloads the project archive for the tagged commit and compares its commit, paths, modes and contents with the tag. It then requires the parent commit's archive to fail that same check. Finally it downloads every component source again and compares the result with the committed manifests. It writes `source-readiness.json` only after everything passes. Exit 1 means the source is wrong or missing, and exit 2 means the check could not finish.
+
+**Run the release check and publish.** Run the release check on the same tag. Compare the tag object, commit and tree in `source-readiness.json` with the `candidate` and `revision` lines in `receipt.txt` before asking for approval to push. Then follow [Publish the approved tag](#publish-the-approved-tag) through postflight.
+
+**Record the digest.** Wait for the image workflow to finish, then read the digest of the release tag from the registry. Set `RUN` to the release check directory, `RECEIPT_SHA256` to its approved digest and `IMAGE_DIGEST` to the image digest. Run the command on a new branch from `master`.
+
+```sh
+python3.13 -m scripts.check_published_source record --readiness "$SOURCE_RUN/source-readiness.json" --release-check "$RUN" --receipt-sha256 "$RECEIPT_SHA256" --digest "$IMAGE_DIGEST"
+```
+
+The command requires the same tag object, commit and tree in both receipts, both release check confirmations, the registry manifest and release tag at that digest, and valid build provenance. It adds one table row and `docs/release-sources/<tag>.json`. A matching rerun changes nothing, and a conflicting record is refused. Open a documentation pull request with those two files. After it merges, open every link in the new row as a signed-out visitor.
+
+If the package is private, record the digest before making it public. If it is already public, people can pull the image before its row is merged. The source index tells them how to find the commit from the image itself, so check those instructions as a signed-out visitor before tagging. Keep the source of every digest that has been public. Take an older digest without a complete record to the owner before changing visibility.
 
 ## Release check
 

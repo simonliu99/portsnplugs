@@ -1,0 +1,96 @@
+{
+  "bases": {
+    "sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3": {
+      "repository": "docker-library/python",
+      "commit": "152874b138f0b1c4699fbdcb52b174608cfbfff5",
+      "paths": ["3.13/slim-bookworm/Dockerfile"],
+      "reason": "Both platform manifests under this index digest name this commit and folder in org.opencontainers.image.source."
+    }
+  },
+  "binaries": {
+    "cffi==2.0.0": {
+      "paths": [],
+      "reason": "The archive holds a libffi import library for Windows on Arm. The Linux wheels do not contain it."
+    },
+    "distlib==0.4.2": {
+      "paths": ["PC/launcher.c", "PC/launcher.rc", "PC/SimpleLauncher.sln"],
+      "reason": "The Windows launchers ship in pip. Their source and build project are in this archive."
+    },
+    "pip==26.2.2": {
+      "paths": [],
+      "reason": "The Windows launchers come from distlib 0.4.2, whose own row names their source."
+    },
+    "setuptools==70.3.0": {
+      "paths": [],
+      "reason": "pip vendors only pkg_resources. The Windows installers and launchers are not in the pip wheel."
+    }
+  },
+  "npm": {
+    "class-variance-authority==0.7.1": {
+      "tag": "v0.7.1",
+      "directory": "packages/class-variance-authority",
+      "reason": "The registry entry names the repository without a commit or package folder."
+    },
+    "lucide-react==0.468.0": {
+      "tag": "0.468.0",
+      "source_version": "0.0.1",
+      "paths": ["icons/server.svg", "packages/lucide-react/scripts/exportTemplate.mjs"],
+      "reason": "The registry entry names no commit. The tag's release workflow sets the package version from the tag."
+    },
+    "react==19.1.1": {
+      "tag": "v19.1.1",
+      "reason": "The registry's gitHead is not in the public repository."
+    },
+    "react-dom==19.1.1": {
+      "tag": "v19.1.1",
+      "reason": "The registry's gitHead is not in the public repository."
+    },
+    "react-style-singleton==2.2.3": {
+      "tag": "v2.2.2",
+      "source_version": "2.2.2",
+      "same_build": "2.2.2",
+      "reason": "The registry's gitHead is not public and 2.2.3 has no tag. The published 2.2.2 and 2.2.3 archives differ only in package.json."
+    },
+    "scheduler==0.26.0": {
+      "source_version": "0.25.0",
+      "paths": ["ReactVersions.js"],
+      "reason": "React sets the published version during release. ReactVersions.js at the registry's gitHead maps scheduler to 0.26.0."
+    },
+    "tslib==2.9.1": {
+      "tag": "v2.9.1",
+      "handwritten": true,
+      "paths": ["tslib.js", "tslib.es6.js", "tslib.es6.mjs"],
+      "reason": "The registry entry names no commit. The library files are written by hand and need no build."
+    },
+    "vite==7.3.8": {
+      "helpers": {
+        "commonjsHelpers.js": {
+          "repository": "rollup/plugins",
+          "tag": "commonjs-v29.0.0",
+          "paths": ["packages/commonjs/src/helpers.js", "packages/commonjs/package.json"]
+        },
+        "vite/modulepreload-polyfill.js": {
+          "paths": ["packages/vite/src/node/plugins/modulePreloadPolyfill.ts"]
+        }
+      },
+      "reason": "Vite's pnpm-lock.yaml at this release pins @rollup/plugin-commonjs 29.0.0, which supplies the CommonJS helper."
+    }
+  },
+  "pip-patches": {
+    "setuptools": "pkg_resources"
+  },
+  "recipes": {
+    "OpenSSL==4.1.1": {
+      "repository": "pyca/infra",
+      "commit": "aaac3e365ed9be0dcbc9cf015a4143b90ca28341",
+      "paths": ["cryptography-linux/openssl-version.sh"],
+      "contains": "openssl-4.1.1"
+    },
+    "libffi==3.4.6": {
+      "repository": "python-cffi/cffi",
+      "tag": "v2.0.0",
+      "paths": [".github/workflows/ci.yaml"],
+      "contains": "libffi/archive/v3.4.6.tar.gz"
+    }
+  }
+}
