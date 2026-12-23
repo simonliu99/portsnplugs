@@ -272,6 +272,7 @@ if "--worker" not in sys.argv:
             original(*args, **kwargs, pass_fds=[os.dup(2)])
             os.kill(os.getpid(), signal.SIGKILL)
         subprocess.Popen = start
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
 raise SystemExit(harness.main())
 """)
     waits = {"H-limit": 2, "H-stubborn": 2}.get(label, 0)
