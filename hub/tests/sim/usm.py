@@ -124,9 +124,9 @@ def response_pdu(request_id: int, rows: ReplyRows, *, status: int = 0) -> bytes:
     return pdu
 
 
-def report_pdu(request_id: int, counters: Iterable[OID]) -> bytes:
+def report_pdu(request_id: int, counters: Iterable[OID], *, value: bytes = b"\x01") -> bytes:
     rows = b"".join(
-        snmp.field(0x30, object_id(name) + snmp.field(0x41, b"\x01")) for name in counters
+        snmp.field(0x30, object_id(name) + snmp.field(0x41, value)) for name in counters
     )
     return snmp.field(REPORT, integer(request_id) + integer(0) + integer(0) + snmp.field(0x30, rows))
 

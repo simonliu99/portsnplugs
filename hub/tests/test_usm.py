@@ -164,8 +164,11 @@ def valid(request: Request, seconds: int = 10) -> bytes:
     return response(request, seconds=seconds)
 
 
-def report(request: Request, identity: int = 0, *counters: ber.OID, level: int = SIGNED, seconds: int = 50, boots: int = 3) -> bytes:
-    pdu = sim.report_pdu(identity, counters or (sim.TIME_WINDOWS,))
+def report(
+    request: Request, identity: int = 0, *counters: ber.OID, level: int = SIGNED,
+    seconds: int = 50, boots: int = 3, value: bytes = b"\x01",
+) -> bytes:
+    pdu = sim.report_pdu(identity, counters or (sim.TIME_WINDOWS,), value=value)
     return sim.reply(ACCOUNT, request.message_id, pdu, level=level, seconds=seconds, boots=boots)
 
 
@@ -206,6 +209,9 @@ DISCARDED: dict[str, Callable[[Request], bytes]] = {
     "signed-two-counter-report": lambda request: report(request, 0, sim.TIME_WINDOWS, sim.TIME_WINDOWS),
     "signed-long-report": lambda request: report(request, 0, *[sim.TIME_WINDOWS] * 101),
     "time-report-other-request": lambda request: report(request, REQUEST_ID + 1),
+    "time-report-empty-counter": lambda request: report(request, value=b""),
+    "time-report-negative-counter": lambda request: report(request, value=b"\xff"),
+    "time-report-counter-above-maximum": lambda request: report(request, value=b"\x01\x00\x00\x00\x00"),
     "encrypted-time-report": lambda request: report(request, level=SIGNED | PRIVATE),
     "response-other-request": other_request,
     "response-other-context": lambda request: response(request, context=b"other"),
@@ -299,6 +305,18 @@ def test_time_report_resends_once(
 
 
 @pytest.mark.parametrize("warm", [None, WARM], ids=["cold", "warm"])
+@pytest.mark.parametrize("value", [b"\x00", b"\x00\xff\xff\xff\xff"], ids=["zero", "maximum"])
+def test_time_report_accepts_the_counter_range(value: bytes, warm: tuple[int, int] | None) -> None:
+    outcome = scripted(
+        lambda sent, request: [report(request, seconds=400, value=value) if sent == 1 else valid(request, 401)],
+        warm=warm,
+    )
+    assert not isinstance(outcome.result, str)
+    assert [(item.boots, item.seconds) for item in outcome.requests] == [warm or (0, 0), (3, 400)]
+    assert recorded() == (3, 401)
+
+
+@pytest.mark.parametrize("warm", [None, WARM], ids=["cold", "warm"])
 def test_second_time_report_is_discarded(warm: tuple[int, int] | None) -> None:
     def answer(sent: int, request: Request) -> list[bytes]:
         if sent == 1:
@@ -343,6 +361,11 @@ def test_discard_limit() -> None:
     assert (outcome.result, len(outcome.requests), recorded()) == ("invalid_reply", 1, None)
     outcome = scripted(lambda sent, request: [b"x"] * 15 + [valid(request)])
     assert not isinstance(outcome.result, str)
+
+
+def test_discard_limit_spans_sends() -> None:
+    outcome = scripted(lambda sent, request: [b"x"] * 8)
+    assert (outcome.result, len(outcome.requests), recorded()) == ("invalid_reply", 2, None)
 
 
 def test_oversized_datagram_is_discarded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -467,6 +490,16 @@ def test_higher_boots_recover_and_lower_boots_fail(clock: Clock) -> None:
     agent.boots = 3
     assert exchange(agent.answer) == "engine_time"
     assert recorded() == (8, 2)
+
+
+def test_idle_read_sends_the_estimated_time(clock: Clock) -> None:
+    agent = Agent(ACCOUNT, {NAME: "synthetic"})
+    assert not isinstance(exchange(agent.answer), str)
+    clock.now += 600
+    agent.seconds += 600
+    assert not isinstance(exchange(agent.answer), str)
+    assert [(item.boots, item.seconds) for item in agent.requests] == [(0, 0), (3, 1000), (3, 1600)]
+    assert agent.reports == [sim.TIME_WINDOWS]
 
 
 @pytest.mark.parametrize(("change", "counter"), [
