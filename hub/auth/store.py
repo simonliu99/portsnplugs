@@ -1,4 +1,5 @@
 import hmac
+import math
 import re
 import sqlite3
 from base64 import b64decode, b64encode
@@ -28,6 +29,7 @@ AccountMutation = AccountAction | Literal["password.change", "sessions.revoke"]
 SESSION_SECONDS = 8 * 60 * 60
 WINDOW_SECONDS = 60
 ACCOUNT_LIMIT = 5
+ADDRESS_LIMIT = 4
 DEVICE_SECONDS = 90 * 24 * 60 * 60
 _LOGIN_SHARDS = 32
 _TOKEN = re.compile(r"[0-9a-f]{64}")
@@ -296,6 +298,23 @@ def reserve_attempt(
     return "admitted" if count < ACCOUNT_LIMIT else "refused"
 
 
+def free_address_slot(conn: sqlite3.Connection, address: str, now: datetime) -> str | None:
+    moment = now.timestamp()
+    conn.execute(
+        "DELETE FROM login_attempts WHERE substr(bucket, 1, 8) = 'address:' AND (window_start <= ? OR window_start > ?)",
+        (int(moment) - WINDOW_SECONDS, math.ceil(moment) + WINDOW_SECONDS),
+    )
+    for index in range(ADDRESS_LIMIT):
+        slot = f"address:{index}:{address}"
+        if conn.execute("SELECT 1 FROM login_attempts WHERE bucket = ?", (slot,)).fetchone() is None:
+            return slot
+    return None
+
+
+def charge_address(conn: sqlite3.Connection, slot: str, now: datetime) -> None:
+    conn.execute("INSERT INTO login_attempts VALUES (?, ?, 1)", (slot, math.ceil(now.timestamp())))
+
+
 def reserve_password_check(conn: sqlite3.Connection, account_id: str, now: datetime) -> bool:
     return reserve_attempt(conn, f"password-change:{account_id}", now) == "admitted"
 
@@ -354,15 +373,19 @@ def device_matches(claim: tuple[int, str], credential_hash: str, generation: str
 
 
 class Store:
-    def __init__(self, database: Path, clock: Clock, verify_site: SiteCheck) -> None:
+    def __init__(self, database: Path, clock: Clock, verify_site: SiteCheck, *, address_limit: bool = False) -> None:
         self.database = database
         self.clock = clock
         self.verify_site = verify_site
+        self.address_limit = address_limit
         self.hash_slots = BoundedSemaphore(2)
         self.dummy_hash = ""
 
     def prepare(self) -> None:
         self.dummy_hash = hash_password(token_hex(32))
+        if not self.address_limit:
+            with closing(connect(self.database)) as conn, transaction(conn, write=True):
+                conn.execute("DELETE FROM login_attempts WHERE substr(bucket, 1, 8) = 'address:'")
 
     def eligible_verifier(self, account: sqlite3.Row | None) -> str | None:
         credential = login_credential(account)
@@ -387,6 +410,7 @@ class Store:
 
     def login(
         self, username: str, password: str, previous_token: str | None, device: str | None,
+        address: str | None = None,
     ) -> LoginResult:
         with closing(connect(self.database)) as conn, transaction(conn, write=True):
             self.verify_site(conn)
@@ -401,12 +425,19 @@ class Store:
                 verifier = self.eligible_verifier(candidate)
                 valid_device = device_matches(claim, verifier or self.dummy_hash, generation)
                 if verifier is not None and valid_device:
-                    bucket = f"known:{candidate_id}"
+                    bucket, address = f"known:{candidate_id}", None
+            slot = None
+            if address is not None:
+                slot = free_address_slot(conn, address, now)
+                if slot is None:
+                    return LoginResult(throttled=True)
             outcome = reserve_attempt(conn, bucket, now)
             if outcome != "admitted":
                 if outcome == "refused":
                     audit.append(conn, _ANONYMOUS, now, audit.LoginEvent(candidate_id, "throttled"))
                 return LoginResult(throttled=True)
+            if slot is not None:
+                charge_address(conn, slot, now)
 
         if claim is None:
             verifier = self.eligible_verifier(candidate)
