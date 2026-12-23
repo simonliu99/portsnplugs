@@ -226,7 +226,7 @@ for phase in "${steps[@]}"; do
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static"
             export PORTSNPLUGS_BROWSER_REVISION="$revision" ;;
         web-build) step "$phase" 120 env APP_VERSION= VCS_REF= SOURCE_URL= npm --prefix web run build -- --outDir "$run/static" ;;
-        hub-lint|hub-types|web-lint|web-types|api-types|bash-statements) run_portable_phase "$phase" check "$run" "$work" ;;
+        file-sizes|hub-lint|hub-types|web-lint|web-types|api-types|bash-statements) run_portable_phase "$phase" check "$run" "$work" ;;
         hub-tests)
             tests=()
             verbosity=-q

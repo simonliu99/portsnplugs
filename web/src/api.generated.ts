@@ -4,3234 +4,3234 @@
  */
 
 export interface paths {
-    "/auth/bootstrap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Bootstrap */
-        get: operations["bootstrap_auth_bootstrap_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Login */
-        post: operations["login_auth_login_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/session": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Session */
-        get: operations["session_auth_session_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/logout": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Logout */
-        post: operations["logout_auth_logout_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/setup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Setup Status */
-        get: operations["setup_status_auth_setup_get"];
-        put?: never;
-        /** Create First Account */
-        post: operations["create_first_account_auth_setup_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/networking": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Networking */
-        get: operations["networking_api_v1_networking_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/power": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Power */
-        get: operations["power_api_v1_power_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/nodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Nodes */
-        get: operations["nodes_api_v1_nodes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/nodes/{node_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Node */
-        get: operations["node_api_v1_nodes__node_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Sources */
-        get: operations["sources_api_v1_sources_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inventory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read Inventory */
-        get: operations["read_inventory_api_v1_inventory_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inventory/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Import Inventory */
-        post: operations["import_inventory_api_v1_inventory_import_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inventory/assets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create Asset */
-        post: operations["create_asset_api_v1_inventory_assets_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inventory/assets/{asset_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Change Asset */
-        patch: operations["change_asset_api_v1_inventory_assets__asset_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/inventory/assets/{asset_id}/components": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create Component */
-        post: operations["create_component_api_v1_inventory_assets__asset_id__components_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inventory/assets/{asset_id}/components/{component_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Change Component */
-        patch: operations["change_component_api_v1_inventory_assets__asset_id__components__component_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/inventory/links": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create Link */
-        post: operations["create_link_api_v1_inventory_links_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inventory/links/{link_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Change Link */
-        patch: operations["change_link_api_v1_inventory_links__link_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/site": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read Site */
-        get: operations["read_site_api_v1_site_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update Site */
-        patch: operations["update_site_api_v1_site_patch"];
-        trace?: never;
-    };
-    "/api/v1/audit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Audit Log */
-        get: operations["audit_log_api_v1_audit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/accounts/list": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** List Accounts */
-        post: operations["list_accounts_api_v1_accounts_list_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/accounts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create Account */
-        post: operations["create_account_api_v1_accounts_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/accounts/{account_id}/disable": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Disable Account */
-        post: operations["disable_account_api_v1_accounts__account_id__disable_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/accounts/{account_id}/role": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Change Account Role */
-        patch: operations["change_account_role_api_v1_accounts__account_id__role_patch"];
-        trace?: never;
-    };
-    "/api/v1/accounts/{account_id}/reset": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reset Account Password */
-        post: operations["reset_account_password_api_v1_accounts__account_id__reset_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/accounts/{account_id}/sessions/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke Account Sessions */
-        post: operations["revoke_account_sessions_api_v1_accounts__account_id__sessions_revoke_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/password": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Change Password */
-        post: operations["change_password_api_v1_me_password_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/sessions/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke My Sessions */
-        post: operations["revoke_my_sessions_api_v1_me_sessions_revoke_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/reader-sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Sources */
-        get: operations["list_sources_api_v1_reader_sources_get"];
-        put?: never;
-        /** Create Source */
-        post: operations["create_source_api_v1_reader_sources_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/reader-sources/{source_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Source */
-        delete: operations["delete_source_api_v1_reader_sources__source_id__delete"];
-        options?: never;
-        head?: never;
-        /** Change Source */
-        patch: operations["change_source_api_v1_reader_sources__source_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/reader-sources/{source_id}/disable": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Disable Source */
-        post: operations["disable_source_api_v1_reader_sources__source_id__disable_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/reader-sources/{source_id}/discover": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Discover Source */
-        post: operations["discover_source_api_v1_reader_sources__source_id__discover_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/reader-sources/{source_id}/enable": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Enable Source */
-        post: operations["enable_source_api_v1_reader_sources__source_id__enable_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/machine/v1/networking": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Networking */
-        get: operations["networking_api_machine_v1_networking_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/machine/v1/power": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Power */
-        get: operations["power_api_machine_v1_power_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/machine/v1/nodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Nodes */
-        get: operations["nodes_api_machine_v1_nodes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/machine/v1/nodes/{node_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Node */
-        get: operations["node_api_machine_v1_nodes__node_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/machine/v1/sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Sources */
-        get: operations["sources_api_machine_v1_sources_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
+	"/auth/bootstrap": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Bootstrap */
+		get: operations["bootstrap_auth_bootstrap_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/auth/login": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Login */
+		post: operations["login_auth_login_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/auth/session": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Session */
+		get: operations["session_auth_session_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/auth/logout": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Logout */
+		post: operations["logout_auth_logout_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/auth/setup": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Setup Status */
+		get: operations["setup_status_auth_setup_get"];
+		put?: never;
+		/** Create First Account */
+		post: operations["create_first_account_auth_setup_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/networking": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Networking */
+		get: operations["networking_api_v1_networking_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/power": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Power */
+		get: operations["power_api_v1_power_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/nodes": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Nodes */
+		get: operations["nodes_api_v1_nodes_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/nodes/{node_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Node */
+		get: operations["node_api_v1_nodes__node_id__get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/sources": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Sources */
+		get: operations["sources_api_v1_sources_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/inventory": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Read Inventory */
+		get: operations["read_inventory_api_v1_inventory_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/inventory/import": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Import Inventory */
+		post: operations["import_inventory_api_v1_inventory_import_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/inventory/assets": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Create Asset */
+		post: operations["create_asset_api_v1_inventory_assets_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/inventory/assets/{asset_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Change Asset */
+		patch: operations["change_asset_api_v1_inventory_assets__asset_id__patch"];
+		trace?: never;
+	};
+	"/api/v1/inventory/assets/{asset_id}/components": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Create Component */
+		post: operations["create_component_api_v1_inventory_assets__asset_id__components_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/inventory/assets/{asset_id}/components/{component_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Change Component */
+		patch: operations["change_component_api_v1_inventory_assets__asset_id__components__component_id__patch"];
+		trace?: never;
+	};
+	"/api/v1/inventory/links": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Create Link */
+		post: operations["create_link_api_v1_inventory_links_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/inventory/links/{link_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Change Link */
+		patch: operations["change_link_api_v1_inventory_links__link_id__patch"];
+		trace?: never;
+	};
+	"/api/v1/site": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Read Site */
+		get: operations["read_site_api_v1_site_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Update Site */
+		patch: operations["update_site_api_v1_site_patch"];
+		trace?: never;
+	};
+	"/api/v1/audit": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Audit Log */
+		get: operations["audit_log_api_v1_audit_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/accounts/list": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** List Accounts */
+		post: operations["list_accounts_api_v1_accounts_list_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/accounts": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Create Account */
+		post: operations["create_account_api_v1_accounts_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/accounts/{account_id}/disable": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Disable Account */
+		post: operations["disable_account_api_v1_accounts__account_id__disable_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/accounts/{account_id}/role": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Change Account Role */
+		patch: operations["change_account_role_api_v1_accounts__account_id__role_patch"];
+		trace?: never;
+	};
+	"/api/v1/accounts/{account_id}/reset": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Reset Account Password */
+		post: operations["reset_account_password_api_v1_accounts__account_id__reset_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/accounts/{account_id}/sessions/revoke": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Revoke Account Sessions */
+		post: operations["revoke_account_sessions_api_v1_accounts__account_id__sessions_revoke_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/password": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Change Password */
+		post: operations["change_password_api_v1_me_password_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/sessions/revoke": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Revoke My Sessions */
+		post: operations["revoke_my_sessions_api_v1_me_sessions_revoke_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/reader-sources": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** List Sources */
+		get: operations["list_sources_api_v1_reader_sources_get"];
+		put?: never;
+		/** Create Source */
+		post: operations["create_source_api_v1_reader_sources_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/reader-sources/{source_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete Source */
+		delete: operations["delete_source_api_v1_reader_sources__source_id__delete"];
+		options?: never;
+		head?: never;
+		/** Change Source */
+		patch: operations["change_source_api_v1_reader_sources__source_id__patch"];
+		trace?: never;
+	};
+	"/api/v1/reader-sources/{source_id}/disable": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Disable Source */
+		post: operations["disable_source_api_v1_reader_sources__source_id__disable_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/reader-sources/{source_id}/discover": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Discover Source */
+		post: operations["discover_source_api_v1_reader_sources__source_id__discover_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/reader-sources/{source_id}/enable": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Enable Source */
+		post: operations["enable_source_api_v1_reader_sources__source_id__enable_post"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/machine/v1/networking": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Networking */
+		get: operations["networking_api_machine_v1_networking_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/machine/v1/power": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Power */
+		get: operations["power_api_machine_v1_power_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/machine/v1/nodes": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Nodes */
+		get: operations["nodes_api_machine_v1_nodes_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/machine/v1/nodes/{node_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Node */
+		get: operations["node_api_machine_v1_nodes__node_id__get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/machine/v1/sources": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Sources */
+		get: operations["sources_api_machine_v1_sources_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: {
-        /** AccountCreate */
-        AccountCreate: {
-            /** Username */
-            username: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "viewer" | "editor";
-            /** Password */
-            password: string;
-        };
-        /** AccountList */
-        AccountList: {
-            /** Accounts */
-            accounts: components["schemas"]["AccountView"][];
-        };
-        /** AccountRole */
-        AccountRole: {
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "viewer" | "editor";
-        };
-        /** AccountView */
-        AccountView: {
-            /** Id */
-            id: string;
-            /** Username */
-            username: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "viewer" | "editor";
-            /** Enabled */
-            enabled: boolean;
-            /** Recovery Pending */
-            recovery_pending: boolean;
-        };
-        /** AssetDraft */
-        AssetDraft: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "node" | "switch" | "pdu" | "ups";
-            /** Name */
-            name: string;
-            /** Management Address */
-            management_address?: string | null;
-        };
-        /** AssetSummary */
-        AssetSummary: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "node" | "switch" | "pdu" | "ups";
-        };
-        /** AssetUpdate */
-        AssetUpdate: {
-            /** Name */
-            name?: string | null;
-            /** Management Address */
-            management_address?: string | null;
-        };
-        /** AuditAccountState */
-        AuditAccountState: {
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "viewer" | "editor";
-            /** Enabled */
-            enabled: boolean;
-        };
-        /** AuditActor */
-        AuditActor: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "host" | "account" | "unauthenticated";
-            /** Id */
-            id: string | null;
-            /** Label */
-            label: string;
-        };
-        /** AuditAssetRetirement */
-        AuditAssetRetirement: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "node" | "switch" | "pdu" | "ups";
-            /** Name */
-            name: string;
-            /** Has Management Address */
-            has_management_address: boolean;
-            /** Retired */
-            retired: boolean;
-            /** Ended Links */
-            ended_links?: string[];
-        };
-        /** AuditAssetState */
-        AuditAssetState: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "node" | "switch" | "pdu" | "ups";
-            /** Name */
-            name: string;
-            /** Has Management Address */
-            has_management_address: boolean;
-            /** Retired */
-            retired: boolean;
-        };
-        /** AuditAssetUpdate */
-        AuditAssetUpdate: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "node" | "switch" | "pdu" | "ups";
-            /** Name */
-            name: string;
-            /** Has Management Address */
-            has_management_address: boolean;
-            /** Retired */
-            retired: boolean;
-            /** Management Address Changed */
-            management_address_changed?: boolean;
-        };
-        /** AuditCommission */
-        AuditCommission: {
-            /** Source Id */
-            source_id: string;
-            /** Asset Id */
-            asset_id: string | null;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "accepted" | "refused";
-            /** Code */
-            code: ("unknown_source" | "association_changed" | "asset_unavailable" | "port_unavailable" | "drift_suspended" | "already_active") | null;
-            /** Generation */
-            generation: number | null;
-            /** Digest */
-            digest: string | null;
-        };
-        /** AuditComponentRetirement */
-        AuditComponentRetirement: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "port" | "lag" | "interface" | "psu" | "bank" | "outlet";
-            /** Label */
-            label: string;
-            /** Bank Id */
-            bank_id: string | null;
-            /** Retired */
-            retired: boolean;
-            /** Ended Links */
-            ended_links?: string[];
-            /** Retired Components */
-            retired_components?: string[];
-        };
-        /** AuditComponentState */
-        AuditComponentState: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "port" | "lag" | "interface" | "psu" | "bank" | "outlet";
-            /** Label */
-            label: string;
-            /** Bank Id */
-            bank_id: string | null;
-            /** Retired */
-            retired: boolean;
-        };
-        /** AuditDrift */
-        AuditDrift: {
-            /** Source Ids */
-            source_ids: string[];
-            /** Assets */
-            assets: string[];
-        };
-        /** AuditEntry */
-        AuditEntry: {
-            /** Id */
-            id: number;
-            /**
-             * Occurred At
-             * Format: date-time
-             */
-            occurred_at: string;
-            actor: components["schemas"]["AuditActor"];
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "machine_credential.issue" | "machine_credential.rotate" | "machine_credential.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import";
-            subject: components["schemas"]["AuditSubject"];
-            /** Revision */
-            revision: number | null;
-            /** Before */
-            before: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | components["schemas"]["AuditMachineCredential"] | null;
-            /** After */
-            after: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | components["schemas"]["AuditMachineCredential"] | null;
-        };
-        /** AuditInventoryImport */
-        AuditInventoryImport: {
-            /** Seed Sha256 */
-            seed_sha256: string;
-            /** Inventory Revision */
-            inventory_revision: string;
-            /** Source Site Name */
-            source_site_name: string;
-        };
-        /** AuditLinkEnd */
-        AuditLinkEnd: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ethernet" | "power_feed";
-            /** A Asset */
-            a_asset: string;
-            /** A Component */
-            a_component: string;
-            /** B Asset */
-            b_asset: string;
-            /** B Component */
-            b_component: string;
-            /** Ended */
-            ended: boolean;
-            /** Ended Links */
-            ended_links: string[];
-        };
-        /** AuditLinkReplacement */
-        AuditLinkReplacement: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ethernet" | "power_feed";
-            /** A Asset */
-            a_asset: string;
-            /** A Component */
-            a_component: string;
-            /** B Asset */
-            b_asset: string;
-            /** B Component */
-            b_component: string;
-            /** Ended */
-            ended: boolean;
-            /** Ended Links */
-            ended_links: string[];
-            /** Replacement Id */
-            replacement_id: string;
-        };
-        /** AuditLinkState */
-        AuditLinkState: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ethernet" | "power_feed";
-            /** A Asset */
-            a_asset: string;
-            /** A Component */
-            a_component: string;
-            /** B Asset */
-            b_asset: string;
-            /** B Component */
-            b_component: string;
-            /** Ended */
-            ended: boolean;
-        };
-        /** AuditLogin */
-        AuditLogin: {
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "success" | "rejected" | "throttled";
-        };
-        /** AuditMachineCredential */
-        AuditMachineCredential: {
-            /** Scopes */
-            scopes: "inventory:read"[];
-        };
-        /** AuditPage */
-        AuditPage: {
-            /** Events */
-            events: (components["schemas"]["AuditEntry"] | components["schemas"]["UnavailableAuditEntry"])[];
-            /** Next Cursor */
-            next_cursor: number | null;
-        };
-        /** AuditReaderSource */
-        AuditReaderSource: {
-            /**
-             * Adapter
-             * @enum {string}
-             */
-            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
-            /** Changed */
-            changed: string[];
-            /** Target Changed */
-            target_changed: boolean;
-            /**
-             * Credential Changed
-             * @default false
-             */
-            credential_changed: boolean;
-            /** Generation */
-            generation: number | null;
-            /** Identity Pinned */
-            identity_pinned: boolean | null;
-            /** Created Components */
-            created_components: string[];
-            /** Adopted Components */
-            adopted_components: string[];
-            /** Missing */
-            missing: number | null;
-            /** Inventory Revision */
-            inventory_revision: number | null;
-        };
-        /** AuditReaders */
-        AuditReaders: {
-            /** Reenabled */
-            reenabled: string[];
-            /** Refused */
-            refused: string[];
-        };
-        /** AuditRestore */
-        AuditRestore: {
-            /** Artifact Sha256 */
-            artifact_sha256: string;
-            /** Prior Event Id */
-            prior_event_id: number | null;
-        };
-        /** AuditSeed */
-        AuditSeed: {
-            /** Seed Sha256 */
-            seed_sha256: string;
-            /** Inventory Revision */
-            inventory_revision: string;
-        };
-        /** AuditSiteState */
-        AuditSiteState: {
-            /** Name */
-            name: string;
-            /** Description */
-            description: string;
-        };
-        /** AuditSnapshot */
-        AuditSnapshot: {
-            /** Source Id */
-            source_id: string;
-            /** Asset Id */
-            asset_id: string | null;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "accepted" | "refused";
-            /** Code */
-            code: ("unknown_source" | "not_commissioned" | "drift_suspended" | "ineligible" | "too_large" | "invalid_snapshot" | "source_mismatch" | "identity_mismatch" | "unmapped_port" | "clock_behind" | "future_capture" | "not_newer" | "undated_replacement") | null;
-            /** Generation */
-            generation: number | null;
-            /** Captured At */
-            captured_at: string | null;
-            /** File Sha256 */
-            file_sha256: string | null;
-        };
-        /** AuditSubject */
-        AuditSubject: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "site" | "account" | "asset" | "component" | "link" | "readers" | "machine_credential";
-            /** Id */
-            id: string | null;
-        };
-        /** Bank */
-        Bank: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Outlets */
-            outlets: components["schemas"]["Outlet"][];
-        };
-        /** BmcCredential */
-        BmcCredential: {
-            /** Redfish */
-            redfish: components["schemas"]["RedfishCredential"];
-            /** Ipmi */
-            ipmi?: components["schemas"]["IpmiCredential"];
-        } | {
-            /** Redfish */
-            redfish?: components["schemas"]["RedfishCredential"];
-            /** Ipmi */
-            ipmi: components["schemas"]["IpmiCredential"];
-        };
-        /** BmcOptions */
-        BmcOptions: {
-            /**
-             * Protocol
-             * @enum {string}
-             */
-            protocol: "auto" | "redfish" | "ipmi";
-            /**
-             * Ipmi Port
-             * @default 623
-             */
-            ipmi_port: number;
-            /** Redfish Sha256 */
-            redfish_sha256?: string | null;
-        };
-        /** BmcView */
-        BmcView: {
-            observation: components["schemas"]["SourceState"];
-            power: components["schemas"]["Value_str_"];
-            health: components["schemas"]["Value_str_"];
-        };
-        /** Bootstrap */
-        Bootstrap: {
-            /** Csrf Token */
-            csrf_token: string;
-        };
-        /** ComponentDraft */
-        ComponentDraft: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "port" | "interface" | "psu" | "bank" | "outlet";
-            /** Label */
-            label: string;
-            /** Bank Id */
-            bank_id?: string | null;
-        };
-        /** ComponentUpdate */
-        ComponentUpdate: {
-            /** Label */
-            label?: string | null;
-            /** Bank Id */
-            bank_id?: string | null;
-        };
-        /** Credential */
-        Credential: {
-            /** Community */
-            community: string;
-        };
-        /** Credentials */
-        Credentials: {
-            /** Username */
-            username: string;
-            /** Password */
-            password: string;
-        };
-        /** DiscoverResult */
-        DiscoverResult: {
-            /** Identities */
-            identities: string[];
-            /** Provenance */
-            provenance: string;
-            /** Bound Identity */
-            bound_identity: string | null;
-            /** Revision */
-            revision: number;
-            /** Presented Certificate Sha256 */
-            presented_certificate_sha256?: string | null;
-        };
-        /** EditAsset */
-        EditAsset: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "node" | "switch" | "pdu" | "ups";
-            /** Name */
-            name: string;
-            /** Management Address */
-            management_address: string | null;
-            /** Retired At */
-            retired_at: string | null;
-            /** Components */
-            components: components["schemas"]["EditComponent"][];
-        };
-        /** EditComponent */
-        EditComponent: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "port" | "lag" | "interface" | "psu" | "bank" | "outlet";
-            /** Label */
-            label: string;
-            /** Device Key */
-            device_key: string | null;
-            /** Bank Id */
-            bank_id: string | null;
-            /** Retired At */
-            retired_at: string | null;
-        };
-        /** EditLink */
-        EditLink: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ethernet" | "power_feed";
-            a: components["schemas"]["LinkEndpoint"];
-            b: components["schemas"]["LinkEndpoint"];
-            /** Source */
-            source: string;
-            /** Verifier */
-            verifier: string;
-            /**
-             * Verified At
-             * Format: date-time
-             */
-            verified_at: string;
-            /** Evidence Note */
-            evidence_note: string | null;
-            /** Ended At */
-            ended_at: string | null;
-            /** Revision */
-            revision: number;
-            /** Source Revision */
-            source_revision: string | null;
-        };
-        /** EnableRequest */
-        EnableRequest: {
-            /** Identity */
-            identity?: string | null;
-        };
-        /** EnableResult */
-        EnableResult: {
-            /** Id */
-            id: string;
-            /** Asset Id */
-            asset_id: string;
-            /** Revision */
-            revision: number;
-            /** Generation */
-            generation: number;
-            /** Identity */
-            identity: string;
-            /** Created */
-            created: number;
-            /** Adopted */
-            adopted: number;
-            /** Missing */
-            missing: number;
-            /** Skipped */
-            skipped: number;
-        };
-        /** EndLink */
-        EndLink: {
-            /**
-             * End
-             * @constant
-             */
-            end: true;
-        };
-        /** Endpoint */
-        Endpoint: {
-            asset: components["schemas"]["AssetSummary"];
-            /** Component Id */
-            component_id: string;
-            /** Component Label */
-            component_label: string;
-        };
-        /** FilesystemSample */
-        FilesystemSample: {
-            /** Mount */
-            mount: string;
-            /** Used Bytes */
-            used_bytes: number;
-            /** Total Bytes */
-            total_bytes: number;
-        };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
-        };
-        /** InventoryFieldIssue */
-        InventoryFieldIssue: {
-            /**
-             * Type
-             * @default invalid_request
-             * @constant
-             */
-            type: "invalid_request";
-            /**
-             * Loc
-             * @default [
-             *       "body"
-             *     ]
-             */
-            loc: [
-                "body"
-            ];
-            /**
-             * Msg
-             * @default Invalid request
-             * @constant
-             */
-            msg: "Invalid request";
-            /**
-             * Field
-             * @enum {string}
-             */
-            field: "name" | "management_address" | "label" | "bank_id" | "kind" | "a" | "b" | "evidence_note" | "confirmed";
-        };
-        /** InventorySnapshot */
-        InventorySnapshot: {
-            /** Revision */
-            revision: number;
-            /** Assets */
-            assets: components["schemas"]["EditAsset"][];
-            /** Links */
-            links: components["schemas"]["EditLink"][];
-        };
-        /** InventoryValidationError */
-        InventoryValidationError: {
-            /** Detail */
-            detail: components["schemas"]["InventoryFieldIssue"][] | components["schemas"]["InventoryValidationIssue"][] | string;
-        };
-        /** InventoryValidationIssue */
-        InventoryValidationIssue: {
-            /**
-             * Type
-             * @default invalid_request
-             * @constant
-             */
-            type: "invalid_request";
-            /**
-             * Loc
-             * @default [
-             *       "body"
-             *     ]
-             */
-            loc: [
-                "body"
-            ];
-            /**
-             * Msg
-             * @default Invalid request
-             * @constant
-             */
-            msg: "Invalid request";
-        };
-        /** IpmiCredential */
-        IpmiCredential: {
-            /** Username */
-            username: string;
-            /** Password */
-            password: string;
-        };
-        /** Lag */
-        Lag: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Member Ids */
-            member_ids: string[];
-        };
-        /** LinkDraft */
-        LinkDraft: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ethernet" | "power_feed";
-            a: components["schemas"]["LinkEndpoint"];
-            b: components["schemas"]["LinkEndpoint"];
-            /**
-             * Confirmed
-             * @constant
-             */
-            confirmed: true;
-            /** Evidence Note */
-            evidence_note: string;
-        };
-        /** LinkEndpoint */
-        LinkEndpoint: {
-            /** Asset Id */
-            asset_id: string;
-            /** Component Id */
-            component_id: string;
-        };
-        /** MachineAsset */
-        MachineAsset: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "node" | "switch" | "pdu" | "ups";
-        };
-        /** MachineBank */
-        MachineBank: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Outlets */
-            outlets: components["schemas"]["MachineOutlet"][];
-        };
-        /** MachineBmc */
-        MachineBmc: {
-            observation: components["schemas"]["MachineSource"];
-            power: components["schemas"]["MachineValue_str_"];
-            health: components["schemas"]["MachineValue_str_"];
-        };
-        /** MachineEndpoint */
-        MachineEndpoint: {
-            asset: components["schemas"]["MachineAsset"];
-            /** Component Id */
-            component_id: string;
-        };
-        /** MachineLag */
-        MachineLag: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Member Ids */
-            member_ids: string[];
-        };
-        /** MachineLink */
-        MachineLink: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ethernet" | "power_feed";
-            a: components["schemas"]["MachineEndpoint"];
-            b: components["schemas"]["MachineEndpoint"];
-            /**
-             * Verified At
-             * Format: date-time
-             */
-            verified_at: string;
-            /** Revision */
-            revision: number;
-            /** Imported */
-            imported: boolean;
-        };
-        /** MachineNetworking */
-        MachineNetworking: {
-            site: components["schemas"]["MachineSite"];
-            /** Switches */
-            switches: components["schemas"]["MachineSwitch"][];
-        };
-        /** MachineNode */
-        MachineNode: {
-            asset: components["schemas"]["MachineAsset"];
-            observation: components["schemas"]["MachineSource"] | null;
-            cpu: components["schemas"]["MachineValue_float_"];
-            memory: components["schemas"]["MachineValue_int_"];
-            bmc: components["schemas"]["MachineBmc"] | null;
-            /** Interfaces */
-            interfaces: components["schemas"]["MachineNodeComponent"][];
-            /** Psus */
-            psus: components["schemas"]["MachineNodeComponent"][];
-            /** Switches */
-            switches: components["schemas"]["MachineSwitch"][];
-            /** Pdus */
-            pdus: components["schemas"]["MachinePdu"][];
-        };
-        /** MachineNodeComponent */
-        MachineNodeComponent: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            link: components["schemas"]["MachineLink"] | null;
-        };
-        /** MachineNodeDetail */
-        MachineNodeDetail: {
-            site: components["schemas"]["MachineSite"];
-            node: components["schemas"]["MachineNode"];
-        };
-        /** MachineNodes */
-        MachineNodes: {
-            site: components["schemas"]["MachineSite"];
-            /** Nodes */
-            nodes: components["schemas"]["MachineAsset"][];
-        };
-        /** MachineOutlet */
-        MachineOutlet: {
-            /** Id */
-            id: string;
-            energized: components["schemas"]["MachineValue_bool_"];
-            link: components["schemas"]["MachineLink"] | null;
-        };
-        /** MachinePdu */
-        MachinePdu: {
-            asset: components["schemas"]["MachineAsset"];
-            observation: components["schemas"]["MachineSource"] | null;
-            /** Banks */
-            banks: components["schemas"]["MachineBank"][];
-        };
-        /** MachinePort */
-        MachinePort: {
-            /** Id */
-            id: string;
-            speed: components["schemas"]["MachineValue_int_"];
-            vlans: components["schemas"]["MachineValue_tuple_int__________"];
-            link: components["schemas"]["MachineLink"] | null;
-        };
-        /** MachinePower */
-        MachinePower: {
-            site: components["schemas"]["MachineSite"];
-            /** Pdus */
-            pdus: components["schemas"]["MachinePdu"][];
-            /** Ups */
-            ups: components["schemas"]["MachineUps"][];
-        };
-        /** MachineSite */
-        MachineSite: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Revision */
-            revision: number;
-        };
-        /** MachineSource */
-        MachineSource: {
-            /** Id */
-            id: string;
-            /** Asset Id */
-            asset_id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "switch" | "pdu" | "ups" | "metrics" | "bmc";
-            /**
-             * Capability
-             * @enum {string}
-             */
-            capability: "fixture" | "snapshot" | "reader";
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "synthetic" | "captured_snapshot" | "live";
-            /**
-             * Identity
-             * @enum {string}
-             */
-            identity: "verified" | "mismatch" | "unknown" | "attested";
-            /**
-             * Quality
-             * @enum {string}
-             */
-            quality: "fresh" | "stale" | "unknown" | "uncertain" | "mismatch";
-            /** Sample At */
-            sample_at: string | null;
-            /** Collected At */
-            collected_at: string | null;
-            /** Last Attempt At */
-            last_attempt_at: string | null;
-            /** Failure */
-            failure: ("timeout" | "unavailable" | "invalid_reply" | "identity_mismatch" | "clock_uncertain" | "too_large" | "auth_failed" | "refused" | "unsupported" | "reader_error" | "certificate_unconfirmed" | "certificate_mismatch" | "credential_missing" | "engine_time") | null;
-            /** Reason Code */
-            reason_code: ("certificate_mismatch" | "identity_mismatch" | "time_uncertain" | "awaiting_observation" | "read_failed" | "capture_time_unknown" | "expired") | null;
-        };
-        /** MachineSources */
-        MachineSources: {
-            site: components["schemas"]["MachineSite"];
-            /** Sources */
-            sources: components["schemas"]["MachineSource"][];
-        };
-        /** MachineSwitch */
-        MachineSwitch: {
-            asset: components["schemas"]["MachineAsset"];
-            observation: components["schemas"]["MachineSource"] | null;
-            /** Ports */
-            ports: components["schemas"]["MachinePort"][];
-            /** Lags */
-            lags: components["schemas"]["MachineLag"][];
-        };
-        /** MachineUps */
-        MachineUps: {
-            asset: components["schemas"]["MachineAsset"];
-            observation: components["schemas"]["MachineSource"] | null;
-            state: components["schemas"]["MachineValue_str_"];
-            charge: components["schemas"]["MachineValue_float_"];
-            load: components["schemas"]["MachineValue_float_"];
-            runtime: components["schemas"]["MachineValue_int_"];
-        };
-        /** MachineValue[bool] */
-        MachineValue_bool_: {
-            /** Value */
-            value: boolean | null;
-            /** Unit */
-            unit: string | null;
-        };
-        /** MachineValue[float] */
-        MachineValue_float_: {
-            /** Value */
-            value: number | null;
-            /** Unit */
-            unit: string | null;
-        };
-        /** MachineValue[int] */
-        MachineValue_int_: {
-            /** Value */
-            value: number | null;
-            /** Unit */
-            unit: string | null;
-        };
-        /** MachineValue[str] */
-        MachineValue_str_: {
-            /** Value */
-            value: string | null;
-            /** Unit */
-            unit: string | null;
-        };
-        /** MachineValue[tuple[int, ...]] */
-        MachineValue_tuple_int__________: {
-            /** Value */
-            value: number[] | null;
-            /** Unit */
-            unit: string | null;
-        };
-        /** MutationResult */
-        MutationResult: {
-            /** Id */
-            id: string;
-            /** Revision */
-            revision: number;
-        };
-        /** Networking */
-        Networking: {
-            site: components["schemas"]["Site"];
-            /** Switches */
-            switches: components["schemas"]["SwitchView"][];
-        };
-        /** NodeDetail */
-        NodeDetail: {
-            site: components["schemas"]["Site"];
-            node: components["schemas"]["NodeView"];
-        };
-        /** NodeView */
-        NodeView: {
-            asset: components["schemas"]["AssetSummary"];
-            observation: components["schemas"]["SourceState"] | null;
-            cpu: components["schemas"]["Value_float_"];
-            memory: components["schemas"]["Value_int_"];
-            filesystems: components["schemas"]["Value_tuple_FilesystemSample__________"];
-            bmc: components["schemas"]["BmcView"] | null;
-            /** Grafana Url */
-            grafana_url: string | null;
-            /** Switches */
-            switches: components["schemas"]["SwitchView"][];
-            /** Pdus */
-            pdus: components["schemas"]["PduView"][];
-        };
-        /** Nodes */
-        Nodes: {
-            site: components["schemas"]["Site"];
-            /** Nodes */
-            nodes: components["schemas"]["AssetSummary"][];
-        };
-        /** NutOptions */
-        NutOptions: {
-            /** Ups Name */
-            ups_name: string;
-        };
-        /** Outlet */
-        Outlet: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            energized: components["schemas"]["Value_bool_"];
-            link: components["schemas"]["VerifiedLink"] | null;
-        };
-        /** PasswordChange */
-        PasswordChange: {
-            /** Current Password */
-            current_password: string;
-            /** New Password */
-            new_password: string;
-        };
-        /** PasswordReset */
-        PasswordReset: {
-            /** Password */
-            password: string;
-        };
-        /** PduView */
-        PduView: {
-            asset: components["schemas"]["AssetSummary"];
-            observation: components["schemas"]["SourceState"] | null;
-            /** Banks */
-            banks: components["schemas"]["Bank"][];
-        };
-        /** Port */
-        Port: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            admin_state: components["schemas"]["Value_Literal__up____down____testing___"];
-            speed: components["schemas"]["Value_int_"];
-            vlans: components["schemas"]["Value_tuple_int__________"];
-            macs: components["schemas"]["Value_tuple_str__________"];
-            link: components["schemas"]["VerifiedLink"] | null;
-        };
-        /** Power */
-        Power: {
-            site: components["schemas"]["Site"];
-            /** Pdus */
-            pdus: components["schemas"]["PduView"][];
-            /** Ups */
-            ups: components["schemas"]["UpsView"][];
-        };
-        /** ReaderSourceResult */
-        ReaderSourceResult: {
-            /** Id */
-            id: string;
-            /** Asset Id */
-            asset_id: string;
-            /** Revision */
-            revision: number;
-        };
-        /** ReaderSourceView */
-        ReaderSourceView: {
-            /** Id */
-            id: string;
-            /** Asset Id */
-            asset_id: string;
-            /**
-             * Adapter
-             * @enum {string}
-             */
-            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
-            /** Host */
-            host: string;
-            /** Port */
-            port: number;
-            /** Identity */
-            identity: string | null;
-            /** Options */
-            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
-            /** Interval Seconds */
-            interval_seconds: number;
-            /** Timeout Seconds */
-            timeout_seconds: number;
-            /** Freshness Seconds */
-            freshness_seconds: number;
-            /** Revision */
-            revision: number;
-            /** Enabled */
-            enabled: boolean;
-            /** Restore Inhibited */
-            restore_inhibited: boolean;
-            /** Credential Set */
-            credential_set: boolean;
-            /** Redfish Credential Set */
-            redfish_credential_set: boolean;
-            /** Ipmi Credential Set */
-            ipmi_credential_set: boolean;
-        };
-        /** ReaderSources */
-        ReaderSources: {
-            /** Sources */
-            sources: components["schemas"]["ReaderSourceView"][];
-        };
-        /** RedfishCredential */
-        RedfishCredential: {
-            /** Username */
-            username: string;
-            /** Password */
-            password: string;
-        };
-        /** Retirement */
-        Retirement: {
-            /**
-             * Retire
-             * @constant
-             */
-            retire: true;
-        };
-        /** SentryOptions */
-        SentryOptions: Record<string, never>;
-        /** SessionView */
-        SessionView: {
-            /** Csrf Token */
-            csrf_token: string;
-            /** Username */
-            username: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "viewer" | "editor";
-        };
-        /** SetupRequest */
-        SetupRequest: {
-            /** Setup Code */
-            setup_code: string;
-            /** Username */
-            username: string;
-            /** Password */
-            password: string;
-        };
-        /** SetupStatus */
-        SetupStatus: {
-            /** Required */
-            required: boolean;
-        };
-        /** Site */
-        Site: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Description */
-            description: string;
-            /** Revision */
-            revision: number;
-        };
-        /** SiteDraft */
-        SiteDraft: {
-            /** Name */
-            name: string;
-            /** Description */
-            description: string;
-        };
-        /** SiteSettings */
-        SiteSettings: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Description */
-            description: string;
-            /** Revision */
-            revision: number;
-            /** Import Available */
-            import_available: boolean;
-        };
-        /** SourceCreate */
-        SourceCreate: {
-            /** Host */
-            host: string;
-            /**
-             * Port
-             * @default 3493
-             */
-            port: number;
-            /**
-             * Options
-             * @default {}
-             */
-            options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
-            /**
-             * Interval Seconds
-             * @default 60
-             */
-            interval_seconds: number;
-            /**
-             * Timeout Seconds
-             * @default 10
-             */
-            timeout_seconds: number;
-            /**
-             * Freshness Seconds
-             * @default 300
-             */
-            freshness_seconds: number;
-            /**
-             * Adapter
-             * @enum {string}
-             */
-            adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
-            /** Name */
-            name?: string | null;
-            /** Asset Id */
-            asset_id?: string | null;
-            /** Credential */
-            credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
-        };
-        /** SourceState */
-        SourceState: {
-            /** Id */
-            id: string;
-            /** Asset Id */
-            asset_id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "switch" | "pdu" | "ups" | "metrics" | "bmc";
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "synthetic" | "captured_snapshot" | "live";
-            /**
-             * Capability
-             * @enum {string}
-             */
-            capability: "fixture" | "snapshot" | "reader";
-            /**
-             * Identity
-             * @enum {string}
-             */
-            identity: "verified" | "mismatch" | "unknown" | "attested";
-            /**
-             * Quality
-             * @enum {string}
-             */
-            quality: "fresh" | "stale" | "unknown" | "uncertain" | "mismatch";
-            /** Provenance */
-            provenance: string | null;
-            /** Reason */
-            reason: string | null;
-            /** Sample At */
-            sample_at: string | null;
-            /** Collected At */
-            collected_at: string | null;
-            /** Last Attempt At */
-            last_attempt_at: string | null;
-            /** Failure */
-            failure: string | null;
-        };
-        /** SourceUpdate */
-        SourceUpdate: {
-            /** Host */
-            host?: string | null;
-            /** Port */
-            port?: number | null;
-            /** Options */
-            options?: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"] | null;
-            /** Interval Seconds */
-            interval_seconds?: number | null;
-            /** Timeout Seconds */
-            timeout_seconds?: number | null;
-            /** Freshness Seconds */
-            freshness_seconds?: number | null;
-            /** Credential */
-            credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
-        };
-        /** Sources */
-        Sources: {
-            site: components["schemas"]["Site"];
-            /** Sources */
-            sources: components["schemas"]["SourceState"][];
-        };
-        /** SwitchView */
-        SwitchView: {
-            asset: components["schemas"]["AssetSummary"];
-            observation: components["schemas"]["SourceState"] | null;
-            /** Ports */
-            ports: components["schemas"]["Port"][];
-            /** Lags */
-            lags: components["schemas"]["Lag"][];
-        };
-        /** UnavailableAuditEntry */
-        UnavailableAuditEntry: {
-            /** Id */
-            id: number;
-            /**
-             * Action
-             * @constant
-             */
-            action: "unavailable";
-        };
-        /** UpsView */
-        UpsView: {
-            asset: components["schemas"]["AssetSummary"];
-            observation: components["schemas"]["SourceState"] | null;
-            state: components["schemas"]["Value_str_"];
-            charge: components["schemas"]["Value_float_"];
-            load: components["schemas"]["Value_float_"];
-            runtime: components["schemas"]["Value_int_"];
-        };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
-        /** Value[Literal['up', 'down', 'testing']] */
-        Value_Literal__up____down____testing___: {
-            /** Value */
-            value: ("up" | "down" | "testing") | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** Value[bool] */
-        Value_bool_: {
-            /** Value */
-            value: boolean | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** Value[float] */
-        Value_float_: {
-            /** Value */
-            value: number | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** Value[int] */
-        Value_int_: {
-            /** Value */
-            value: number | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** Value[str] */
-        Value_str_: {
-            /** Value */
-            value: string | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** Value[tuple[FilesystemSample, ...]] */
-        Value_tuple_FilesystemSample__________: {
-            /** Value */
-            value: components["schemas"]["FilesystemSample"][] | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** Value[tuple[int, ...]] */
-        Value_tuple_int__________: {
-            /** Value */
-            value: number[] | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** Value[tuple[str, ...]] */
-        Value_tuple_str__________: {
-            /** Value */
-            value: string[] | null;
-            /** Unit */
-            unit: string | null;
-            /** Reason */
-            reason: string | null;
-        };
-        /** VerifiedLink */
-        VerifiedLink: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ethernet" | "power_feed";
-            a: components["schemas"]["Endpoint"];
-            b: components["schemas"]["Endpoint"];
-            /** Source */
-            source: string;
-            /** Verifier */
-            verifier: string;
-            /**
-             * Verified At
-             * Format: date-time
-             */
-            verified_at: string;
-            /** Revision */
-            revision: number;
-            /** Source Revision */
-            source_revision: string | null;
-            /** Imported */
-            imported: boolean;
-        };
-    };
-    responses: never;
-    parameters: never;
-    requestBodies: never;
-    headers: never;
-    pathItems: never;
+	schemas: {
+		/** AccountCreate */
+		AccountCreate: {
+			/** Username */
+			username: string;
+			/**
+			 * Role
+			 * @enum {string}
+			 */
+			role: "viewer" | "editor";
+			/** Password */
+			password: string;
+		};
+		/** AccountList */
+		AccountList: {
+			/** Accounts */
+			accounts: components["schemas"]["AccountView"][];
+		};
+		/** AccountRole */
+		AccountRole: {
+			/**
+			 * Role
+			 * @enum {string}
+			 */
+			role: "viewer" | "editor";
+		};
+		/** AccountView */
+		AccountView: {
+			/** Id */
+			id: string;
+			/** Username */
+			username: string;
+			/**
+			 * Role
+			 * @enum {string}
+			 */
+			role: "viewer" | "editor";
+			/** Enabled */
+			enabled: boolean;
+			/** Recovery Pending */
+			recovery_pending: boolean;
+		};
+		/** AssetDraft */
+		AssetDraft: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "node" | "switch" | "pdu" | "ups";
+			/** Name */
+			name: string;
+			/** Management Address */
+			management_address?: string | null;
+		};
+		/** AssetSummary */
+		AssetSummary: {
+			/** Id */
+			id: string;
+			/** Name */
+			name: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "node" | "switch" | "pdu" | "ups";
+		};
+		/** AssetUpdate */
+		AssetUpdate: {
+			/** Name */
+			name?: string | null;
+			/** Management Address */
+			management_address?: string | null;
+		};
+		/** AuditAccountState */
+		AuditAccountState: {
+			/**
+			 * Role
+			 * @enum {string}
+			 */
+			role: "viewer" | "editor";
+			/** Enabled */
+			enabled: boolean;
+		};
+		/** AuditActor */
+		AuditActor: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "host" | "account" | "unauthenticated";
+			/** Id */
+			id: string | null;
+			/** Label */
+			label: string;
+		};
+		/** AuditAssetRetirement */
+		AuditAssetRetirement: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "node" | "switch" | "pdu" | "ups";
+			/** Name */
+			name: string;
+			/** Has Management Address */
+			has_management_address: boolean;
+			/** Retired */
+			retired: boolean;
+			/** Ended Links */
+			ended_links?: string[];
+		};
+		/** AuditAssetState */
+		AuditAssetState: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "node" | "switch" | "pdu" | "ups";
+			/** Name */
+			name: string;
+			/** Has Management Address */
+			has_management_address: boolean;
+			/** Retired */
+			retired: boolean;
+		};
+		/** AuditAssetUpdate */
+		AuditAssetUpdate: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "node" | "switch" | "pdu" | "ups";
+			/** Name */
+			name: string;
+			/** Has Management Address */
+			has_management_address: boolean;
+			/** Retired */
+			retired: boolean;
+			/** Management Address Changed */
+			management_address_changed?: boolean;
+		};
+		/** AuditCommission */
+		AuditCommission: {
+			/** Source Id */
+			source_id: string;
+			/** Asset Id */
+			asset_id: string | null;
+			/**
+			 * Outcome
+			 * @enum {string}
+			 */
+			outcome: "accepted" | "refused";
+			/** Code */
+			code: ("unknown_source" | "association_changed" | "asset_unavailable" | "port_unavailable" | "drift_suspended" | "already_active") | null;
+			/** Generation */
+			generation: number | null;
+			/** Digest */
+			digest: string | null;
+		};
+		/** AuditComponentRetirement */
+		AuditComponentRetirement: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "port" | "lag" | "interface" | "psu" | "bank" | "outlet";
+			/** Label */
+			label: string;
+			/** Bank Id */
+			bank_id: string | null;
+			/** Retired */
+			retired: boolean;
+			/** Ended Links */
+			ended_links?: string[];
+			/** Retired Components */
+			retired_components?: string[];
+		};
+		/** AuditComponentState */
+		AuditComponentState: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "port" | "lag" | "interface" | "psu" | "bank" | "outlet";
+			/** Label */
+			label: string;
+			/** Bank Id */
+			bank_id: string | null;
+			/** Retired */
+			retired: boolean;
+		};
+		/** AuditDrift */
+		AuditDrift: {
+			/** Source Ids */
+			source_ids: string[];
+			/** Assets */
+			assets: string[];
+		};
+		/** AuditEntry */
+		AuditEntry: {
+			/** Id */
+			id: number;
+			/**
+			 * Occurred At
+			 * Format: date-time
+			 */
+			occurred_at: string;
+			actor: components["schemas"]["AuditActor"];
+			/**
+			 * Action
+			 * @enum {string}
+			 */
+			action: "seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "machine_credential.issue" | "machine_credential.rotate" | "machine_credential.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import";
+			subject: components["schemas"]["AuditSubject"];
+			/** Revision */
+			revision: number | null;
+			/** Before */
+			before: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | components["schemas"]["AuditMachineCredential"] | null;
+			/** After */
+			after: components["schemas"]["AuditInventoryImport"] | components["schemas"]["AuditSiteState"] | components["schemas"]["AuditSeed"] | components["schemas"]["AuditAccountState"] | components["schemas"]["AuditLogin"] | components["schemas"]["AuditReaders"] | components["schemas"]["AuditCommission"] | components["schemas"]["AuditSnapshot"] | components["schemas"]["AuditDrift"] | components["schemas"]["AuditReaderSource"] | components["schemas"]["AuditRestore"] | components["schemas"]["AuditAssetState"] | components["schemas"]["AuditAssetUpdate"] | components["schemas"]["AuditAssetRetirement"] | components["schemas"]["AuditComponentState"] | components["schemas"]["AuditComponentRetirement"] | components["schemas"]["AuditLinkState"] | components["schemas"]["AuditLinkEnd"] | components["schemas"]["AuditLinkReplacement"] | components["schemas"]["AuditMachineCredential"] | null;
+		};
+		/** AuditInventoryImport */
+		AuditInventoryImport: {
+			/** Seed Sha256 */
+			seed_sha256: string;
+			/** Inventory Revision */
+			inventory_revision: string;
+			/** Source Site Name */
+			source_site_name: string;
+		};
+		/** AuditLinkEnd */
+		AuditLinkEnd: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "ethernet" | "power_feed";
+			/** A Asset */
+			a_asset: string;
+			/** A Component */
+			a_component: string;
+			/** B Asset */
+			b_asset: string;
+			/** B Component */
+			b_component: string;
+			/** Ended */
+			ended: boolean;
+			/** Ended Links */
+			ended_links: string[];
+		};
+		/** AuditLinkReplacement */
+		AuditLinkReplacement: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "ethernet" | "power_feed";
+			/** A Asset */
+			a_asset: string;
+			/** A Component */
+			a_component: string;
+			/** B Asset */
+			b_asset: string;
+			/** B Component */
+			b_component: string;
+			/** Ended */
+			ended: boolean;
+			/** Ended Links */
+			ended_links: string[];
+			/** Replacement Id */
+			replacement_id: string;
+		};
+		/** AuditLinkState */
+		AuditLinkState: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "ethernet" | "power_feed";
+			/** A Asset */
+			a_asset: string;
+			/** A Component */
+			a_component: string;
+			/** B Asset */
+			b_asset: string;
+			/** B Component */
+			b_component: string;
+			/** Ended */
+			ended: boolean;
+		};
+		/** AuditLogin */
+		AuditLogin: {
+			/**
+			 * Outcome
+			 * @enum {string}
+			 */
+			outcome: "success" | "rejected" | "throttled";
+		};
+		/** AuditMachineCredential */
+		AuditMachineCredential: {
+			/** Scopes */
+			scopes: "inventory:read"[];
+		};
+		/** AuditPage */
+		AuditPage: {
+			/** Events */
+			events: (components["schemas"]["AuditEntry"] | components["schemas"]["UnavailableAuditEntry"])[];
+			/** Next Cursor */
+			next_cursor: number | null;
+		};
+		/** AuditReaderSource */
+		AuditReaderSource: {
+			/**
+			 * Adapter
+			 * @enum {string}
+			 */
+			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
+			/** Changed */
+			changed: string[];
+			/** Target Changed */
+			target_changed: boolean;
+			/**
+			 * Credential Changed
+			 * @default false
+			 */
+			credential_changed: boolean;
+			/** Generation */
+			generation: number | null;
+			/** Identity Pinned */
+			identity_pinned: boolean | null;
+			/** Created Components */
+			created_components: string[];
+			/** Adopted Components */
+			adopted_components: string[];
+			/** Missing */
+			missing: number | null;
+			/** Inventory Revision */
+			inventory_revision: number | null;
+		};
+		/** AuditReaders */
+		AuditReaders: {
+			/** Reenabled */
+			reenabled: string[];
+			/** Refused */
+			refused: string[];
+		};
+		/** AuditRestore */
+		AuditRestore: {
+			/** Artifact Sha256 */
+			artifact_sha256: string;
+			/** Prior Event Id */
+			prior_event_id: number | null;
+		};
+		/** AuditSeed */
+		AuditSeed: {
+			/** Seed Sha256 */
+			seed_sha256: string;
+			/** Inventory Revision */
+			inventory_revision: string;
+		};
+		/** AuditSiteState */
+		AuditSiteState: {
+			/** Name */
+			name: string;
+			/** Description */
+			description: string;
+		};
+		/** AuditSnapshot */
+		AuditSnapshot: {
+			/** Source Id */
+			source_id: string;
+			/** Asset Id */
+			asset_id: string | null;
+			/**
+			 * Outcome
+			 * @enum {string}
+			 */
+			outcome: "accepted" | "refused";
+			/** Code */
+			code: ("unknown_source" | "not_commissioned" | "drift_suspended" | "ineligible" | "too_large" | "invalid_snapshot" | "source_mismatch" | "identity_mismatch" | "unmapped_port" | "clock_behind" | "future_capture" | "not_newer" | "undated_replacement") | null;
+			/** Generation */
+			generation: number | null;
+			/** Captured At */
+			captured_at: string | null;
+			/** File Sha256 */
+			file_sha256: string | null;
+		};
+		/** AuditSubject */
+		AuditSubject: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "site" | "account" | "asset" | "component" | "link" | "readers" | "machine_credential";
+			/** Id */
+			id: string | null;
+		};
+		/** Bank */
+		Bank: {
+			/** Id */
+			id: string;
+			/** Label */
+			label: string;
+			/** Outlets */
+			outlets: components["schemas"]["Outlet"][];
+		};
+		/** BmcCredential */
+		BmcCredential: {
+			/** Redfish */
+			redfish: components["schemas"]["RedfishCredential"];
+			/** Ipmi */
+			ipmi?: components["schemas"]["IpmiCredential"];
+		} | {
+			/** Redfish */
+			redfish?: components["schemas"]["RedfishCredential"];
+			/** Ipmi */
+			ipmi: components["schemas"]["IpmiCredential"];
+		};
+		/** BmcOptions */
+		BmcOptions: {
+			/**
+			 * Protocol
+			 * @enum {string}
+			 */
+			protocol: "auto" | "redfish" | "ipmi";
+			/**
+			 * Ipmi Port
+			 * @default 623
+			 */
+			ipmi_port: number;
+			/** Redfish Sha256 */
+			redfish_sha256?: string | null;
+		};
+		/** BmcView */
+		BmcView: {
+			observation: components["schemas"]["SourceState"];
+			power: components["schemas"]["Value_str_"];
+			health: components["schemas"]["Value_str_"];
+		};
+		/** Bootstrap */
+		Bootstrap: {
+			/** Csrf Token */
+			csrf_token: string;
+		};
+		/** ComponentDraft */
+		ComponentDraft: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "port" | "interface" | "psu" | "bank" | "outlet";
+			/** Label */
+			label: string;
+			/** Bank Id */
+			bank_id?: string | null;
+		};
+		/** ComponentUpdate */
+		ComponentUpdate: {
+			/** Label */
+			label?: string | null;
+			/** Bank Id */
+			bank_id?: string | null;
+		};
+		/** Credential */
+		Credential: {
+			/** Community */
+			community: string;
+		};
+		/** Credentials */
+		Credentials: {
+			/** Username */
+			username: string;
+			/** Password */
+			password: string;
+		};
+		/** DiscoverResult */
+		DiscoverResult: {
+			/** Identities */
+			identities: string[];
+			/** Provenance */
+			provenance: string;
+			/** Bound Identity */
+			bound_identity: string | null;
+			/** Revision */
+			revision: number;
+			/** Presented Certificate Sha256 */
+			presented_certificate_sha256?: string | null;
+		};
+		/** EditAsset */
+		EditAsset: {
+			/** Id */
+			id: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "node" | "switch" | "pdu" | "ups";
+			/** Name */
+			name: string;
+			/** Management Address */
+			management_address: string | null;
+			/** Retired At */
+			retired_at: string | null;
+			/** Components */
+			components: components["schemas"]["EditComponent"][];
+		};
+		/** EditComponent */
+		EditComponent: {
+			/** Id */
+			id: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "port" | "lag" | "interface" | "psu" | "bank" | "outlet";
+			/** Label */
+			label: string;
+			/** Device Key */
+			device_key: string | null;
+			/** Bank Id */
+			bank_id: string | null;
+			/** Retired At */
+			retired_at: string | null;
+		};
+		/** EditLink */
+		EditLink: {
+			/** Id */
+			id: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "ethernet" | "power_feed";
+			a: components["schemas"]["LinkEndpoint"];
+			b: components["schemas"]["LinkEndpoint"];
+			/** Source */
+			source: string;
+			/** Verifier */
+			verifier: string;
+			/**
+			 * Verified At
+			 * Format: date-time
+			 */
+			verified_at: string;
+			/** Evidence Note */
+			evidence_note: string | null;
+			/** Ended At */
+			ended_at: string | null;
+			/** Revision */
+			revision: number;
+			/** Source Revision */
+			source_revision: string | null;
+		};
+		/** EnableRequest */
+		EnableRequest: {
+			/** Identity */
+			identity?: string | null;
+		};
+		/** EnableResult */
+		EnableResult: {
+			/** Id */
+			id: string;
+			/** Asset Id */
+			asset_id: string;
+			/** Revision */
+			revision: number;
+			/** Generation */
+			generation: number;
+			/** Identity */
+			identity: string;
+			/** Created */
+			created: number;
+			/** Adopted */
+			adopted: number;
+			/** Missing */
+			missing: number;
+			/** Skipped */
+			skipped: number;
+		};
+		/** EndLink */
+		EndLink: {
+			/**
+			 * End
+			 * @constant
+			 */
+			end: true;
+		};
+		/** Endpoint */
+		Endpoint: {
+			asset: components["schemas"]["AssetSummary"];
+			/** Component Id */
+			component_id: string;
+			/** Component Label */
+			component_label: string;
+		};
+		/** FilesystemSample */
+		FilesystemSample: {
+			/** Mount */
+			mount: string;
+			/** Used Bytes */
+			used_bytes: number;
+			/** Total Bytes */
+			total_bytes: number;
+		};
+		/** HTTPValidationError */
+		HTTPValidationError: {
+			/** Detail */
+			detail?: components["schemas"]["ValidationError"][];
+		};
+		/** InventoryFieldIssue */
+		InventoryFieldIssue: {
+			/**
+			 * Type
+			 * @default invalid_request
+			 * @constant
+			 */
+			type: "invalid_request";
+			/**
+			 * Loc
+			 * @default [
+			 *       "body"
+			 *     ]
+			 */
+			loc: [
+				"body"
+			];
+			/**
+			 * Msg
+			 * @default Invalid request
+			 * @constant
+			 */
+			msg: "Invalid request";
+			/**
+			 * Field
+			 * @enum {string}
+			 */
+			field: "name" | "management_address" | "label" | "bank_id" | "kind" | "a" | "b" | "evidence_note" | "confirmed";
+		};
+		/** InventorySnapshot */
+		InventorySnapshot: {
+			/** Revision */
+			revision: number;
+			/** Assets */
+			assets: components["schemas"]["EditAsset"][];
+			/** Links */
+			links: components["schemas"]["EditLink"][];
+		};
+		/** InventoryValidationError */
+		InventoryValidationError: {
+			/** Detail */
+			detail: components["schemas"]["InventoryFieldIssue"][] | components["schemas"]["InventoryValidationIssue"][] | string;
+		};
+		/** InventoryValidationIssue */
+		InventoryValidationIssue: {
+			/**
+			 * Type
+			 * @default invalid_request
+			 * @constant
+			 */
+			type: "invalid_request";
+			/**
+			 * Loc
+			 * @default [
+			 *       "body"
+			 *     ]
+			 */
+			loc: [
+				"body"
+			];
+			/**
+			 * Msg
+			 * @default Invalid request
+			 * @constant
+			 */
+			msg: "Invalid request";
+		};
+		/** IpmiCredential */
+		IpmiCredential: {
+			/** Username */
+			username: string;
+			/** Password */
+			password: string;
+		};
+		/** Lag */
+		Lag: {
+			/** Id */
+			id: string;
+			/** Label */
+			label: string;
+			/** Member Ids */
+			member_ids: string[];
+		};
+		/** LinkDraft */
+		LinkDraft: {
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "ethernet" | "power_feed";
+			a: components["schemas"]["LinkEndpoint"];
+			b: components["schemas"]["LinkEndpoint"];
+			/**
+			 * Confirmed
+			 * @constant
+			 */
+			confirmed: true;
+			/** Evidence Note */
+			evidence_note: string;
+		};
+		/** LinkEndpoint */
+		LinkEndpoint: {
+			/** Asset Id */
+			asset_id: string;
+			/** Component Id */
+			component_id: string;
+		};
+		/** MachineAsset */
+		MachineAsset: {
+			/** Id */
+			id: string;
+			/** Name */
+			name: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "node" | "switch" | "pdu" | "ups";
+		};
+		/** MachineBank */
+		MachineBank: {
+			/** Id */
+			id: string;
+			/** Label */
+			label: string;
+			/** Outlets */
+			outlets: components["schemas"]["MachineOutlet"][];
+		};
+		/** MachineBmc */
+		MachineBmc: {
+			observation: components["schemas"]["MachineSource"];
+			power: components["schemas"]["MachineValue_str_"];
+			health: components["schemas"]["MachineValue_str_"];
+		};
+		/** MachineEndpoint */
+		MachineEndpoint: {
+			asset: components["schemas"]["MachineAsset"];
+			/** Component Id */
+			component_id: string;
+		};
+		/** MachineLag */
+		MachineLag: {
+			/** Id */
+			id: string;
+			/** Label */
+			label: string;
+			/** Member Ids */
+			member_ids: string[];
+		};
+		/** MachineLink */
+		MachineLink: {
+			/** Id */
+			id: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "ethernet" | "power_feed";
+			a: components["schemas"]["MachineEndpoint"];
+			b: components["schemas"]["MachineEndpoint"];
+			/**
+			 * Verified At
+			 * Format: date-time
+			 */
+			verified_at: string;
+			/** Revision */
+			revision: number;
+			/** Imported */
+			imported: boolean;
+		};
+		/** MachineNetworking */
+		MachineNetworking: {
+			site: components["schemas"]["MachineSite"];
+			/** Switches */
+			switches: components["schemas"]["MachineSwitch"][];
+		};
+		/** MachineNode */
+		MachineNode: {
+			asset: components["schemas"]["MachineAsset"];
+			observation: components["schemas"]["MachineSource"] | null;
+			cpu: components["schemas"]["MachineValue_float_"];
+			memory: components["schemas"]["MachineValue_int_"];
+			bmc: components["schemas"]["MachineBmc"] | null;
+			/** Interfaces */
+			interfaces: components["schemas"]["MachineNodeComponent"][];
+			/** Psus */
+			psus: components["schemas"]["MachineNodeComponent"][];
+			/** Switches */
+			switches: components["schemas"]["MachineSwitch"][];
+			/** Pdus */
+			pdus: components["schemas"]["MachinePdu"][];
+		};
+		/** MachineNodeComponent */
+		MachineNodeComponent: {
+			/** Id */
+			id: string;
+			/** Label */
+			label: string;
+			link: components["schemas"]["MachineLink"] | null;
+		};
+		/** MachineNodeDetail */
+		MachineNodeDetail: {
+			site: components["schemas"]["MachineSite"];
+			node: components["schemas"]["MachineNode"];
+		};
+		/** MachineNodes */
+		MachineNodes: {
+			site: components["schemas"]["MachineSite"];
+			/** Nodes */
+			nodes: components["schemas"]["MachineAsset"][];
+		};
+		/** MachineOutlet */
+		MachineOutlet: {
+			/** Id */
+			id: string;
+			energized: components["schemas"]["MachineValue_bool_"];
+			link: components["schemas"]["MachineLink"] | null;
+		};
+		/** MachinePdu */
+		MachinePdu: {
+			asset: components["schemas"]["MachineAsset"];
+			observation: components["schemas"]["MachineSource"] | null;
+			/** Banks */
+			banks: components["schemas"]["MachineBank"][];
+		};
+		/** MachinePort */
+		MachinePort: {
+			/** Id */
+			id: string;
+			speed: components["schemas"]["MachineValue_int_"];
+			vlans: components["schemas"]["MachineValue_tuple_int__________"];
+			link: components["schemas"]["MachineLink"] | null;
+		};
+		/** MachinePower */
+		MachinePower: {
+			site: components["schemas"]["MachineSite"];
+			/** Pdus */
+			pdus: components["schemas"]["MachinePdu"][];
+			/** Ups */
+			ups: components["schemas"]["MachineUps"][];
+		};
+		/** MachineSite */
+		MachineSite: {
+			/** Id */
+			id: string;
+			/** Name */
+			name: string;
+			/** Revision */
+			revision: number;
+		};
+		/** MachineSource */
+		MachineSource: {
+			/** Id */
+			id: string;
+			/** Asset Id */
+			asset_id: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "switch" | "pdu" | "ups" | "metrics" | "bmc";
+			/**
+			 * Capability
+			 * @enum {string}
+			 */
+			capability: "fixture" | "snapshot" | "reader";
+			/**
+			 * Mode
+			 * @enum {string}
+			 */
+			mode: "synthetic" | "captured_snapshot" | "live";
+			/**
+			 * Identity
+			 * @enum {string}
+			 */
+			identity: "verified" | "mismatch" | "unknown" | "attested";
+			/**
+			 * Quality
+			 * @enum {string}
+			 */
+			quality: "fresh" | "stale" | "unknown" | "uncertain" | "mismatch";
+			/** Sample At */
+			sample_at: string | null;
+			/** Collected At */
+			collected_at: string | null;
+			/** Last Attempt At */
+			last_attempt_at: string | null;
+			/** Failure */
+			failure: ("timeout" | "unavailable" | "invalid_reply" | "identity_mismatch" | "clock_uncertain" | "too_large" | "auth_failed" | "refused" | "unsupported" | "reader_error" | "certificate_unconfirmed" | "certificate_mismatch" | "credential_missing" | "engine_time") | null;
+			/** Reason Code */
+			reason_code: ("certificate_mismatch" | "identity_mismatch" | "time_uncertain" | "awaiting_observation" | "read_failed" | "capture_time_unknown" | "expired") | null;
+		};
+		/** MachineSources */
+		MachineSources: {
+			site: components["schemas"]["MachineSite"];
+			/** Sources */
+			sources: components["schemas"]["MachineSource"][];
+		};
+		/** MachineSwitch */
+		MachineSwitch: {
+			asset: components["schemas"]["MachineAsset"];
+			observation: components["schemas"]["MachineSource"] | null;
+			/** Ports */
+			ports: components["schemas"]["MachinePort"][];
+			/** Lags */
+			lags: components["schemas"]["MachineLag"][];
+		};
+		/** MachineUps */
+		MachineUps: {
+			asset: components["schemas"]["MachineAsset"];
+			observation: components["schemas"]["MachineSource"] | null;
+			state: components["schemas"]["MachineValue_str_"];
+			charge: components["schemas"]["MachineValue_float_"];
+			load: components["schemas"]["MachineValue_float_"];
+			runtime: components["schemas"]["MachineValue_int_"];
+		};
+		/** MachineValue[bool] */
+		MachineValue_bool_: {
+			/** Value */
+			value: boolean | null;
+			/** Unit */
+			unit: string | null;
+		};
+		/** MachineValue[float] */
+		MachineValue_float_: {
+			/** Value */
+			value: number | null;
+			/** Unit */
+			unit: string | null;
+		};
+		/** MachineValue[int] */
+		MachineValue_int_: {
+			/** Value */
+			value: number | null;
+			/** Unit */
+			unit: string | null;
+		};
+		/** MachineValue[str] */
+		MachineValue_str_: {
+			/** Value */
+			value: string | null;
+			/** Unit */
+			unit: string | null;
+		};
+		/** MachineValue[tuple[int, ...]] */
+		MachineValue_tuple_int__________: {
+			/** Value */
+			value: number[] | null;
+			/** Unit */
+			unit: string | null;
+		};
+		/** MutationResult */
+		MutationResult: {
+			/** Id */
+			id: string;
+			/** Revision */
+			revision: number;
+		};
+		/** Networking */
+		Networking: {
+			site: components["schemas"]["Site"];
+			/** Switches */
+			switches: components["schemas"]["SwitchView"][];
+		};
+		/** NodeDetail */
+		NodeDetail: {
+			site: components["schemas"]["Site"];
+			node: components["schemas"]["NodeView"];
+		};
+		/** NodeView */
+		NodeView: {
+			asset: components["schemas"]["AssetSummary"];
+			observation: components["schemas"]["SourceState"] | null;
+			cpu: components["schemas"]["Value_float_"];
+			memory: components["schemas"]["Value_int_"];
+			filesystems: components["schemas"]["Value_tuple_FilesystemSample__________"];
+			bmc: components["schemas"]["BmcView"] | null;
+			/** Grafana Url */
+			grafana_url: string | null;
+			/** Switches */
+			switches: components["schemas"]["SwitchView"][];
+			/** Pdus */
+			pdus: components["schemas"]["PduView"][];
+		};
+		/** Nodes */
+		Nodes: {
+			site: components["schemas"]["Site"];
+			/** Nodes */
+			nodes: components["schemas"]["AssetSummary"][];
+		};
+		/** NutOptions */
+		NutOptions: {
+			/** Ups Name */
+			ups_name: string;
+		};
+		/** Outlet */
+		Outlet: {
+			/** Id */
+			id: string;
+			/** Label */
+			label: string;
+			energized: components["schemas"]["Value_bool_"];
+			link: components["schemas"]["VerifiedLink"] | null;
+		};
+		/** PasswordChange */
+		PasswordChange: {
+			/** Current Password */
+			current_password: string;
+			/** New Password */
+			new_password: string;
+		};
+		/** PasswordReset */
+		PasswordReset: {
+			/** Password */
+			password: string;
+		};
+		/** PduView */
+		PduView: {
+			asset: components["schemas"]["AssetSummary"];
+			observation: components["schemas"]["SourceState"] | null;
+			/** Banks */
+			banks: components["schemas"]["Bank"][];
+		};
+		/** Port */
+		Port: {
+			/** Id */
+			id: string;
+			/** Label */
+			label: string;
+			admin_state: components["schemas"]["Value_Literal__up____down____testing___"];
+			speed: components["schemas"]["Value_int_"];
+			vlans: components["schemas"]["Value_tuple_int__________"];
+			macs: components["schemas"]["Value_tuple_str__________"];
+			link: components["schemas"]["VerifiedLink"] | null;
+		};
+		/** Power */
+		Power: {
+			site: components["schemas"]["Site"];
+			/** Pdus */
+			pdus: components["schemas"]["PduView"][];
+			/** Ups */
+			ups: components["schemas"]["UpsView"][];
+		};
+		/** ReaderSourceResult */
+		ReaderSourceResult: {
+			/** Id */
+			id: string;
+			/** Asset Id */
+			asset_id: string;
+			/** Revision */
+			revision: number;
+		};
+		/** ReaderSourceView */
+		ReaderSourceView: {
+			/** Id */
+			id: string;
+			/** Asset Id */
+			asset_id: string;
+			/**
+			 * Adapter
+			 * @enum {string}
+			 */
+			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
+			/** Host */
+			host: string;
+			/** Port */
+			port: number;
+			/** Identity */
+			identity: string | null;
+			/** Options */
+			options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
+			/** Interval Seconds */
+			interval_seconds: number;
+			/** Timeout Seconds */
+			timeout_seconds: number;
+			/** Freshness Seconds */
+			freshness_seconds: number;
+			/** Revision */
+			revision: number;
+			/** Enabled */
+			enabled: boolean;
+			/** Restore Inhibited */
+			restore_inhibited: boolean;
+			/** Credential Set */
+			credential_set: boolean;
+			/** Redfish Credential Set */
+			redfish_credential_set: boolean;
+			/** Ipmi Credential Set */
+			ipmi_credential_set: boolean;
+		};
+		/** ReaderSources */
+		ReaderSources: {
+			/** Sources */
+			sources: components["schemas"]["ReaderSourceView"][];
+		};
+		/** RedfishCredential */
+		RedfishCredential: {
+			/** Username */
+			username: string;
+			/** Password */
+			password: string;
+		};
+		/** Retirement */
+		Retirement: {
+			/**
+			 * Retire
+			 * @constant
+			 */
+			retire: true;
+		};
+		/** SentryOptions */
+		SentryOptions: Record<string, never>;
+		/** SessionView */
+		SessionView: {
+			/** Csrf Token */
+			csrf_token: string;
+			/** Username */
+			username: string;
+			/**
+			 * Role
+			 * @enum {string}
+			 */
+			role: "viewer" | "editor";
+		};
+		/** SetupRequest */
+		SetupRequest: {
+			/** Setup Code */
+			setup_code: string;
+			/** Username */
+			username: string;
+			/** Password */
+			password: string;
+		};
+		/** SetupStatus */
+		SetupStatus: {
+			/** Required */
+			required: boolean;
+		};
+		/** Site */
+		Site: {
+			/** Id */
+			id: string;
+			/** Name */
+			name: string;
+			/** Description */
+			description: string;
+			/** Revision */
+			revision: number;
+		};
+		/** SiteDraft */
+		SiteDraft: {
+			/** Name */
+			name: string;
+			/** Description */
+			description: string;
+		};
+		/** SiteSettings */
+		SiteSettings: {
+			/** Id */
+			id: string;
+			/** Name */
+			name: string;
+			/** Description */
+			description: string;
+			/** Revision */
+			revision: number;
+			/** Import Available */
+			import_available: boolean;
+		};
+		/** SourceCreate */
+		SourceCreate: {
+			/** Host */
+			host: string;
+			/**
+			 * Port
+			 * @default 3493
+			 */
+			port: number;
+			/**
+			 * Options
+			 * @default {}
+			 */
+			options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
+			/**
+			 * Interval Seconds
+			 * @default 60
+			 */
+			interval_seconds: number;
+			/**
+			 * Timeout Seconds
+			 * @default 10
+			 */
+			timeout_seconds: number;
+			/**
+			 * Freshness Seconds
+			 * @default 300
+			 */
+			freshness_seconds: number;
+			/**
+			 * Adapter
+			 * @enum {string}
+			 */
+			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
+			/** Name */
+			name?: string | null;
+			/** Asset Id */
+			asset_id?: string | null;
+			/** Credential */
+			credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
+		};
+		/** SourceState */
+		SourceState: {
+			/** Id */
+			id: string;
+			/** Asset Id */
+			asset_id: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "switch" | "pdu" | "ups" | "metrics" | "bmc";
+			/**
+			 * Mode
+			 * @enum {string}
+			 */
+			mode: "synthetic" | "captured_snapshot" | "live";
+			/**
+			 * Capability
+			 * @enum {string}
+			 */
+			capability: "fixture" | "snapshot" | "reader";
+			/**
+			 * Identity
+			 * @enum {string}
+			 */
+			identity: "verified" | "mismatch" | "unknown" | "attested";
+			/**
+			 * Quality
+			 * @enum {string}
+			 */
+			quality: "fresh" | "stale" | "unknown" | "uncertain" | "mismatch";
+			/** Provenance */
+			provenance: string | null;
+			/** Reason */
+			reason: string | null;
+			/** Sample At */
+			sample_at: string | null;
+			/** Collected At */
+			collected_at: string | null;
+			/** Last Attempt At */
+			last_attempt_at: string | null;
+			/** Failure */
+			failure: string | null;
+		};
+		/** SourceUpdate */
+		SourceUpdate: {
+			/** Host */
+			host?: string | null;
+			/** Port */
+			port?: number | null;
+			/** Options */
+			options?: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"] | null;
+			/** Interval Seconds */
+			interval_seconds?: number | null;
+			/** Timeout Seconds */
+			timeout_seconds?: number | null;
+			/** Freshness Seconds */
+			freshness_seconds?: number | null;
+			/** Credential */
+			credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
+		};
+		/** Sources */
+		Sources: {
+			site: components["schemas"]["Site"];
+			/** Sources */
+			sources: components["schemas"]["SourceState"][];
+		};
+		/** SwitchView */
+		SwitchView: {
+			asset: components["schemas"]["AssetSummary"];
+			observation: components["schemas"]["SourceState"] | null;
+			/** Ports */
+			ports: components["schemas"]["Port"][];
+			/** Lags */
+			lags: components["schemas"]["Lag"][];
+		};
+		/** UnavailableAuditEntry */
+		UnavailableAuditEntry: {
+			/** Id */
+			id: number;
+			/**
+			 * Action
+			 * @constant
+			 */
+			action: "unavailable";
+		};
+		/** UpsView */
+		UpsView: {
+			asset: components["schemas"]["AssetSummary"];
+			observation: components["schemas"]["SourceState"] | null;
+			state: components["schemas"]["Value_str_"];
+			charge: components["schemas"]["Value_float_"];
+			load: components["schemas"]["Value_float_"];
+			runtime: components["schemas"]["Value_int_"];
+		};
+		/** ValidationError */
+		ValidationError: {
+			/** Location */
+			loc: (string | number)[];
+			/** Message */
+			msg: string;
+			/** Error Type */
+			type: string;
+			/** Input */
+			input?: unknown;
+			/** Context */
+			ctx?: Record<string, never>;
+		};
+		/** Value[Literal['up', 'down', 'testing']] */
+		Value_Literal__up____down____testing___: {
+			/** Value */
+			value: ("up" | "down" | "testing") | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** Value[bool] */
+		Value_bool_: {
+			/** Value */
+			value: boolean | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** Value[float] */
+		Value_float_: {
+			/** Value */
+			value: number | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** Value[int] */
+		Value_int_: {
+			/** Value */
+			value: number | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** Value[str] */
+		Value_str_: {
+			/** Value */
+			value: string | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** Value[tuple[FilesystemSample, ...]] */
+		Value_tuple_FilesystemSample__________: {
+			/** Value */
+			value: components["schemas"]["FilesystemSample"][] | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** Value[tuple[int, ...]] */
+		Value_tuple_int__________: {
+			/** Value */
+			value: number[] | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** Value[tuple[str, ...]] */
+		Value_tuple_str__________: {
+			/** Value */
+			value: string[] | null;
+			/** Unit */
+			unit: string | null;
+			/** Reason */
+			reason: string | null;
+		};
+		/** VerifiedLink */
+		VerifiedLink: {
+			/** Id */
+			id: string;
+			/**
+			 * Kind
+			 * @enum {string}
+			 */
+			kind: "ethernet" | "power_feed";
+			a: components["schemas"]["Endpoint"];
+			b: components["schemas"]["Endpoint"];
+			/** Source */
+			source: string;
+			/** Verifier */
+			verifier: string;
+			/**
+			 * Verified At
+			 * Format: date-time
+			 */
+			verified_at: string;
+			/** Revision */
+			revision: number;
+			/** Source Revision */
+			source_revision: string | null;
+			/** Imported */
+			imported: boolean;
+		};
+	};
+	responses: never;
+	parameters: never;
+	requestBodies: never;
+	headers: never;
+	pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    bootstrap_auth_bootstrap_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Bootstrap"];
-                };
-            };
-        };
-    };
-    login_auth_login_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Credentials"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_auth_session_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionView"];
-                };
-            };
-        };
-    };
-    logout_auth_logout_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    setup_status_auth_setup_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SetupStatus"];
-                };
-            };
-        };
-    };
-    create_first_account_auth_setup_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetupRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    networking_api_v1_networking_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Networking"];
-                };
-            };
-        };
-    };
-    power_api_v1_power_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Power"];
-                };
-            };
-        };
-    };
-    nodes_api_v1_nodes_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Nodes"];
-                };
-            };
-        };
-    };
-    node_api_v1_nodes__node_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                node_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NodeDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    sources_api_v1_sources_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Sources"];
-                };
-            };
-        };
-    };
-    read_inventory_api_v1_inventory_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InventorySnapshot"];
-                };
-            };
-        };
-    };
-    import_inventory_api_v1_inventory_import_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/octet-stream": string;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-        };
-    };
-    create_asset_api_v1_inventory_assets_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AssetDraft"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-            /** @description Invalid inventory change */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InventoryValidationError"];
-                };
-            };
-        };
-    };
-    change_asset_api_v1_inventory_assets__asset_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                asset_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AssetUpdate"] | components["schemas"]["Retirement"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-            /** @description Invalid inventory change */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InventoryValidationError"];
-                };
-            };
-        };
-    };
-    create_component_api_v1_inventory_assets__asset_id__components_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                asset_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ComponentDraft"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-            /** @description Invalid inventory change */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InventoryValidationError"];
-                };
-            };
-        };
-    };
-    change_component_api_v1_inventory_assets__asset_id__components__component_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                asset_id: string;
-                component_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ComponentUpdate"] | components["schemas"]["Retirement"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-            /** @description Invalid inventory change */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InventoryValidationError"];
-                };
-            };
-        };
-    };
-    create_link_api_v1_inventory_links_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LinkDraft"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-            /** @description Invalid inventory change */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InventoryValidationError"];
-                };
-            };
-        };
-    };
-    change_link_api_v1_inventory_links__link_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                link_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LinkDraft"] | components["schemas"]["EndLink"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-            /** @description Invalid inventory change */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InventoryValidationError"];
-                };
-            };
-        };
-    };
-    read_site_api_v1_site_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SiteSettings"];
-                };
-            };
-        };
-    };
-    update_site_api_v1_site_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SiteDraft"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    audit_log_api_v1_audit_get: {
-        parameters: {
-            query?: {
-                actor_kind?: ("host" | "account" | "unauthenticated") | null;
-                actor_id?: string | null;
-                asset_id?: string | null;
-                action?: ("seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "machine_credential.issue" | "machine_credential.rotate" | "machine_credential.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import") | null;
-                cursor?: number | null;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuditPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_accounts_api_v1_accounts_list_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AccountList"];
-                };
-            };
-        };
-    };
-    create_account_api_v1_accounts_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AccountCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AccountView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    disable_account_api_v1_accounts__account_id__disable_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                account_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    change_account_role_api_v1_accounts__account_id__role_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                account_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AccountRole"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reset_account_password_api_v1_accounts__account_id__reset_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                account_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PasswordReset"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    revoke_account_sessions_api_v1_accounts__account_id__sessions_revoke_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                account_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    change_password_api_v1_me_password_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PasswordChange"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    revoke_my_sessions_api_v1_me_sessions_revoke_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    list_sources_api_v1_reader_sources_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReaderSources"];
-                };
-            };
-        };
-    };
-    create_source_api_v1_reader_sources_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SourceCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReaderSourceResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_source_api_v1_reader_sources__source_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    change_source_api_v1_reader_sources__source_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SourceUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReaderSourceResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    disable_source_api_v1_reader_sources__source_id__disable_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReaderSourceResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    discover_source_api_v1_reader_sources__source_id__discover_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DiscoverResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    enable_source_api_v1_reader_sources__source_id__enable_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["EnableRequest"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnableResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    networking_api_machine_v1_networking_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MachineNetworking"];
-                };
-            };
-        };
-    };
-    power_api_machine_v1_power_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MachinePower"];
-                };
-            };
-        };
-    };
-    nodes_api_machine_v1_nodes_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MachineNodes"];
-                };
-            };
-        };
-    };
-    node_api_machine_v1_nodes__node_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                node_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MachineNodeDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    sources_api_machine_v1_sources_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MachineSources"];
-                };
-            };
-        };
-    };
+	bootstrap_auth_bootstrap_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Bootstrap"];
+				};
+			};
+		};
+	};
+	login_auth_login_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["Credentials"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SessionView"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	session_auth_session_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SessionView"];
+				};
+			};
+		};
+	};
+	logout_auth_logout_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+		};
+	};
+	setup_status_auth_setup_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SetupStatus"];
+				};
+			};
+		};
+	};
+	create_first_account_auth_setup_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["SetupRequest"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	networking_api_v1_networking_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Networking"];
+				};
+			};
+		};
+	};
+	power_api_v1_power_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Power"];
+				};
+			};
+		};
+	};
+	nodes_api_v1_nodes_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Nodes"];
+				};
+			};
+		};
+	};
+	node_api_v1_nodes__node_id__get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				node_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NodeDetail"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	sources_api_v1_sources_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Sources"];
+				};
+			};
+		};
+	};
+	read_inventory_api_v1_inventory_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InventorySnapshot"];
+				};
+			};
+		};
+	};
+	import_inventory_api_v1_inventory_import_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/octet-stream": string;
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+		};
+	};
+	create_asset_api_v1_inventory_assets_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["AssetDraft"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+			/** @description Invalid inventory change */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InventoryValidationError"];
+				};
+			};
+		};
+	};
+	change_asset_api_v1_inventory_assets__asset_id__patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				asset_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["AssetUpdate"] | components["schemas"]["Retirement"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+			/** @description Invalid inventory change */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InventoryValidationError"];
+				};
+			};
+		};
+	};
+	create_component_api_v1_inventory_assets__asset_id__components_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				asset_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ComponentDraft"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+			/** @description Invalid inventory change */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InventoryValidationError"];
+				};
+			};
+		};
+	};
+	change_component_api_v1_inventory_assets__asset_id__components__component_id__patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				asset_id: string;
+				component_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ComponentUpdate"] | components["schemas"]["Retirement"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+			/** @description Invalid inventory change */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InventoryValidationError"];
+				};
+			};
+		};
+	};
+	create_link_api_v1_inventory_links_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["LinkDraft"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+			/** @description Invalid inventory change */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InventoryValidationError"];
+				};
+			};
+		};
+	};
+	change_link_api_v1_inventory_links__link_id__patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				link_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["LinkDraft"] | components["schemas"]["EndLink"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+			/** @description Invalid inventory change */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InventoryValidationError"];
+				};
+			};
+		};
+	};
+	read_site_api_v1_site_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SiteSettings"];
+				};
+			};
+		};
+	};
+	update_site_api_v1_site_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["SiteDraft"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MutationResult"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	audit_log_api_v1_audit_get: {
+		parameters: {
+			query?: {
+				actor_kind?: ("host" | "account" | "unauthenticated") | null;
+				actor_id?: string | null;
+				asset_id?: string | null;
+				action?: ("seed" | "export" | "account.create" | "account.enable" | "account.disable" | "account.role" | "account.reset" | "account.list" | "account.password.change" | "account.sessions.revoke" | "machine_credential.issue" | "machine_credential.rotate" | "machine_credential.revoke" | "login.success" | "login.failed" | "login.reenable" | "logout" | "readers.enable" | "restore" | "readers.commission" | "readers.import" | "readers.drift" | "reader_source.create" | "reader_source.update" | "reader_source.enable" | "reader_source.disable" | "reader_source.delete" | "asset.create" | "asset.update" | "asset.retire" | "component.create" | "component.update" | "component.retire" | "link.create" | "link.replace" | "link.end" | "site.update" | "inventory.import") | null;
+				cursor?: number | null;
+				limit?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AuditPage"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	list_accounts_api_v1_accounts_list_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AccountList"];
+				};
+			};
+		};
+	};
+	create_account_api_v1_accounts_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["AccountCreate"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AccountView"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	disable_account_api_v1_accounts__account_id__disable_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				account_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	change_account_role_api_v1_accounts__account_id__role_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				account_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["AccountRole"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	reset_account_password_api_v1_accounts__account_id__reset_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				account_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PasswordReset"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	revoke_account_sessions_api_v1_accounts__account_id__sessions_revoke_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				account_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	change_password_api_v1_me_password_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PasswordChange"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	revoke_my_sessions_api_v1_me_sessions_revoke_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+		};
+	};
+	list_sources_api_v1_reader_sources_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ReaderSources"];
+				};
+			};
+		};
+	};
+	create_source_api_v1_reader_sources_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["SourceCreate"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ReaderSourceResult"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	delete_source_api_v1_reader_sources__source_id__delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				source_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	change_source_api_v1_reader_sources__source_id__patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				source_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["SourceUpdate"];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ReaderSourceResult"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	disable_source_api_v1_reader_sources__source_id__disable_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				source_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ReaderSourceResult"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	discover_source_api_v1_reader_sources__source_id__discover_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				source_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["DiscoverResult"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	enable_source_api_v1_reader_sources__source_id__enable_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				source_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: {
+			content: {
+				"application/json": components["schemas"]["EnableRequest"] | null;
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["EnableResult"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	networking_api_machine_v1_networking_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MachineNetworking"];
+				};
+			};
+		};
+	};
+	power_api_machine_v1_power_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MachinePower"];
+				};
+			};
+		};
+	};
+	nodes_api_machine_v1_nodes_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MachineNodes"];
+				};
+			};
+		};
+	};
+	node_api_machine_v1_nodes__node_id__get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				node_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MachineNodeDetail"];
+				};
+			};
+			/** @description Validation Error */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HTTPValidationError"];
+				};
+			};
+		};
+	};
+	sources_api_machine_v1_sources_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MachineSources"];
+				};
+			};
+		};
+	};
 }
