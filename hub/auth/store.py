@@ -283,7 +283,7 @@ def reserve_attempt(
         "SELECT window_start, count FROM login_attempts WHERE bucket = ?", (bucket,)
     ).fetchone()
     start, count = second, 0
-    if row is not None and second < row["window_start"] + WINDOW_SECONDS:
+    if row is not None and second - WINDOW_SECONDS < row["window_start"] <= second + WINDOW_SECONDS:
         start, count = row["window_start"], row["count"]
     # The first refusal stores ACCOUNT_LIMIT + 1; later refusals in the window write nothing.
     if count > ACCOUNT_LIMIT:
