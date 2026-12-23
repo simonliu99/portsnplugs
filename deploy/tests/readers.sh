@@ -174,7 +174,7 @@ elif [[ "$kind" == switch-v3 ]]; then
     drive v3-no-key >> "$artifact/switch-v3.json"
     require_datagrams none 'without the key'
     key_command 'mv /kept/key /key/key'
-    "${compose[@]}" up -d --wait --wait-timeout 60 --pull never --force-recreate hub
+    "${compose[@]}" restart --timeout 10 hub
     mounted=$(key_mounts)
     [[ "$mounted" == 1 ]] || { printf 'readers: the recreated hub has no key mount\n' >&2; exit 1; }
     drive v3-returned >> "$artifact/switch-v3.json"
