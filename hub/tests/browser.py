@@ -250,19 +250,16 @@ def group_exists(group: int) -> bool:
     return True
 
 
-def run(
-    run_dir: Path, extra: list[str], *, limit: float | None = None,
-    clock: Callable[[], float] = time.monotonic, grace: Callable[[], None] = lambda: time.sleep(5),
+def end_grace() -> None:
+    time.sleep(5)
+
+
+def run_suite(
+    command: list[str], env: dict[str, str], limit: float, *,
+    clock: Callable[[], float] = time.monotonic, grace: Callable[[], None] = end_grace,
 ) -> int:
-    runner = ["npm", "run", "test:e2e", "--", *extra]
     if sys.platform == "darwin":
-        runner = ["caffeinate", "-d", "-i", *runner]
-    # The Playwright fixture overrides the config URL with its own bound origin.
-    env = dict(
-        os.environ, PORTSNPLUGS_BROWSER_URL="http://127.0.0.1",
-        PORTSNPLUGS_BROWSER_RUN=str(run_dir.resolve()), PORTSNPLUGS_BROWSER_PYTHON=sys.executable,
-    )
-    limit = limit or (120 if extra else 600)
+        command = ["caffeinate", "-d", "-i", *command]
     received: list[int] = []
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda number, _frame: received.append(number))
@@ -270,7 +267,7 @@ def run(
     if received:
         print(f"Browser suite stopped by signal {received[0]}", flush=True)
         return 128 + received[0]
-    process = subprocess.Popen(runner, cwd="web", env=env, start_new_session=True)
+    process = subprocess.Popen(command, cwd="web", env=env, start_new_session=True)
     end = clock() + limit
     observe = os.WEXITED | os.WNOWAIT | os.WNOHANG
     exited = None
@@ -296,6 +293,19 @@ def run(
         return process.returncode or int(left)
     print(f"Browser suite timed out after {limit:g} seconds{note}", flush=True)
     return 124
+
+
+def run(
+    run_dir: Path, extra: list[str], *, limit: float | None = None,
+    clock: Callable[[], float] = time.monotonic, grace: Callable[[], None] = end_grace,
+) -> int:
+    # The Playwright fixture overrides the config URL with its own bound origin.
+    env = dict(
+        os.environ, PORTSNPLUGS_BROWSER_URL="http://127.0.0.1",
+        PORTSNPLUGS_BROWSER_RUN=str(run_dir.resolve()), PORTSNPLUGS_BROWSER_PYTHON=sys.executable,
+    )
+    command = ["npm", "run", "test:e2e", "--", *extra]
+    return run_suite(command, env, limit or (120 if extra else 600), clock=clock, grace=grace)
 
 
 if __name__ == "__main__":
