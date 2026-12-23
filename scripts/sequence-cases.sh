@@ -112,7 +112,7 @@ select_sequence() {
     sequence_cases container-start container-setup container-browser-http container-browser-upgrade -- checkout web-deps image browser-install container
     sequence_cases container-setup-firefox -- checkout web-deps image firefox-install container-setup-firefox
     sequence_cases deploy -- checkout web-deps image browser-install deploy
-    sequence_cases container-tls container-address container-mode container-readiness -- checkout image container
+    sequence_cases container-tls container-address container-mode container-readiness container-sign-in-limit -- checkout image container
     sequence_cases profile-demo -- checkout web-deps image browser-install authenticated-profiles
     sequence_cases backup-compose -- checkout image recovery
     sequence_cases export-compose -- checkout image export
