@@ -17,7 +17,7 @@ sequence_capabilities() {
             browser-install) chromium=1 ;;
             firefox-install) firefox=1 ;;
             deploy) compose=1; port=1 ;;
-            demo|container|container-setup-firefox|container-machine|authenticated-profiles|recovery|export|live|readers|readers-pdu|readers-switch|readers-snmpv3|readers-switch-v3|readers-redfish|readers-bmc|portability) compose=1 ;;
+            control-containment|demo|container|container-setup-firefox|container-machine|authenticated-profiles|recovery|export|live|readers|readers-pdu|readers-switch|readers-snmpv3|readers-switch-v3|readers-redfish|readers-bmc|portability) compose=1 ;;
             ipmi-peer-build) go=1 ;;
         esac
     done
@@ -64,7 +64,7 @@ sequence_cases() {
 }
 
 select_sequence() {
-    sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image base-image-notices-arm64 dependency-licenses-arm64 image-amd64 dependency-licenses-image-amd64 base-image-notices-amd64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-snmpv3 readers-switch-v3 readers-redfish readers-bmc portability docs-smoke
+    sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image base-image-notices-arm64 dependency-licenses-arm64 image-amd64 dependency-licenses-image-amd64 base-image-notices-amd64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser control-browser-build control-browser control-containment demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-snmpv3 readers-switch-v3 readers-redfish readers-bmc portability docs-smoke
     sequence_cases source-check -- checkout
     sequence_cases portable-checks -- checkout python-env python-deps web-deps "${portable_phases[@]}"
     sequence_cases file-sizes -- checkout python-env file-sizes
@@ -93,6 +93,11 @@ select_sequence() {
     sequence_cases dashboard-control-reads -- checkout python-env python-deps hub-tests
     sequence_cases origin-any origin-exact origin-mutation serve-tls serve-origin serve-init serve-interrupted serve-existing generic-site -- checkout python-env python-deps hub-tests
     sequence_cases setup-first setup-code setup-closed setup-occupied setup-race setup-rotate setup-site -- checkout python-env python-deps hub-tests
+    sequence_cases control-authority control-handoff control-recovery control-observations -- checkout python-env python-deps hub-lint hub-types hub-tests
+    sequence_cases control-tests -- checkout python-env python-deps web-deps hub-lint hub-types web-lint web-types hub-tests browser-install control-browser-build control-browser
+    sequence_cases control-browser -- checkout python-env python-deps web-deps web-lint web-types browser-install control-browser-build control-browser
+    sequence_cases control-baseline -- checkout python-env python-deps web-deps api-types image assets control-baseline
+    sequence_cases control-containment -- checkout python-env python-deps web-deps hub-tests api-types image assets browser-install control-containment
     sequence_cases machine-auth machine-cache machine-cache-disclosure -- checkout python-env python-deps hub-tests
     sequence_cases machine-lifecycle machine-serving -- checkout python-env python-deps hub-tests image container-machine
     sequence_cases live-profile live-commission live-drift-refusal live-audit-failure live-import live-import-guard live-read live-read-guard live-retire live-transition live-restore live-no-refresh live-audit live-public-data schema-upgrade-v3 -- checkout python-env python-deps hub-tests

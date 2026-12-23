@@ -19,7 +19,8 @@ CASE_PHASES = frozenset({
     "image-workflow", "runtime-policy", "image-metadata", "image-inputs", "image-promotion", "hub-tests",
     "browser", "demo", "container", "container-setup-firefox", "container-machine", "deploy", "authenticated-profiles",
     "recovery", "export", "live", "readers", "readers-pdu", "readers-switch", "readers-snmpv3",
-    "readers-switch-v3", "readers-redfish", "readers-bmc", "portability", "docs-smoke", "release-check",
+    "readers-switch-v3", "readers-redfish", "readers-bmc", "portability", "docs-smoke", "release-check", "control-browser", "control-baseline",
+    "control-containment",
 })
 REPORT_FILES = ("platform", "rows.md", "THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-WEB-NOTICES.txt")
 ROOT = Path(__file__).resolve().parents[1]
