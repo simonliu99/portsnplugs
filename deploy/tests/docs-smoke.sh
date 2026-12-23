@@ -181,6 +181,7 @@ nightly_dir = ["export", "PORTSNPLUGS_BACKUP_DIR=/srv/portsnplugs-backups/nightl
 restore_file = ["export", "PORTSNPLUGS_RESTORE_FILE=/srv/portsnplugs-backups/manual/portsnplugs-selected.db"]
 tls_cert = ["export", "PORTSNPLUGS_TLS_CERT=/srv/portsnplugs/tls/cert.pem"]
 tls_key = ["export", "PORTSNPLUGS_TLS_KEY=/srv/portsnplugs/tls/key.pem"]
+snmpv3_key = ["export", "PORTSNPLUGS_SNMPV3_KEY_DIR=/srv/portsnplugs-keys/snmpv3"]
 stop = ["serving_compose", "stop", "hub"]
 running = ["RUNNING_CONTAINER=$(serving_compose", "ps", "-q", "--status", "running", "hub)"]
 stopped = ["test", "-z", "$RUNNING_CONTAINER"]
@@ -267,7 +268,7 @@ def scan(documents):
         if remaining[qualified] > 0:
             remaining[qualified] -= 1
             continue
-        if words in (manual_dir, nightly_dir, restore_file, tls_cert, tls_key):
+        if words in (manual_dir, nightly_dir, restore_file, tls_cert, tls_key, snmpv3_key):
             continue
         if words == web_export:
             seen.add("web export")
@@ -452,4 +453,5 @@ for path in ("docs/DEPLOYMENT.md", "README.md", "CONTRIBUTING.md", "docs/ENGINEE
 assert "\n## Owner qualification\n" not in guide, "Removed guide section Owner qualification is present"
 print("Verified Start, the setup-code command, the CLI fallback, CLI forms, removed sections, links, packaged and source tables, and no platform or owner-check text")
 PY
+python3 deploy/tests/guide-commands.py
 echo '1 check passed: operator guide'

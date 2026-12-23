@@ -183,6 +183,13 @@ elif [[ "$kind" == switch-v3 ]]; then
             exit 1
         fi
     done
+    # The guide's serving files for a site that uses its own certificate and SNMPv3.
+    PORTSNPLUGS_TLS_CERT="$artifact/cert.pem" PORTSNPLUGS_TLS_KEY="$artifact/key.pem" "${maintenance[@]}" \
+        -f deploy/compose.tls.yaml -f deploy/compose.snmpv3.yaml config > "$artifact/serving-config.yaml"
+    for target in /data/tls/cert.pem /data/tls/key.pem /run/portsnplugs/snmpv3; do
+        grep -Fxq "        target: $target" "$artifact/serving-config.yaml" ||
+            { printf 'readers: the serving files do not mount %s\n' "$target" >&2; exit 1; }
+    done
     key_command 'grep -Fq SYNTH-RO-COMMUNITY-42 /backups/*.db
 for value in synth-v3-reader synth-v3-auth-phrase synth-v3-priv-phrase "$(cat /key/key)"; do
     if grep -Fq -- "$value" /backups/*.db; then echo "SNMPv3 secret found in the backup" >&2; exit 1; fi
