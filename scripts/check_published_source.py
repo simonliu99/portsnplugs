@@ -2,15 +2,21 @@
 
 import argparse
 import base64
+import bz2
+import contextlib
+import gzip
 import hashlib
+import io
 import json
+import lzma
+import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
-import time
 import tomllib
 import zlib
 from collections import defaultdict
@@ -19,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from email import message_from_bytes
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 from urllib.parse import quote, urlsplit
 
 from scripts import release_check
@@ -68,13 +74,18 @@ TEXTS = {
     "Cargo.lock", "Cargo.toml", "Dockerfile", "PKG-INFO", "git-commit-hash", "package.json",
     "rules", "rules.patch", "series", "vendor.txt",
 }
+READINESS = "source-readiness.json"
+COMPRESSED: tuple[tuple[bytes, Any], ...] = (
+    (b"\x1f\x8b", gzip.open), (b"BZh", bz2.open), (b"\xfd7zXZ\0", lzma.open),
+)
 BINARIES = {".a", ".dll", ".dylib", ".exe", ".jar", ".lib", ".pyd", ".so", ".wasm"}
 NOT_SOURCE = {
     "__tests__", "bench", "build", "demo", "dist", "doc", "docs", "example", "examples", "node_modules",
     "test", "testing", "tests",
 }
 NOT_WEB_SOURCE = {*NOT_SOURCE, "bin", "scripts"}
-WEB_SOURCE = re.compile(r"(?<!\.d)\.(?:css|cts|cjs|js|jsx|mjs|mts|ts|tsx)$")
+TYPESCRIPT = re.compile(r"(?<!\.d)\.(?:cts|mts|ts|tsx)$")
+SCRIPT_OR_STYLE = re.compile(r"(?<!\.min)\.(?:cjs|css|js|jsx|mjs)$")
 WEB_TOOLING = re.compile(r"(?:^\.|\.(?:config|test|spec|page|stories)\.)")
 C_RECIPES = ("configure.ac", "Configure", "CMakeLists.txt", "Makefile")
 OID = re.compile(r"[0-9a-f]{40}")
@@ -120,18 +131,14 @@ def download(url: str, into: Path, transport: Transport = PUBLIC,
         parts = urlsplit(url)
         require(parts.scheme in transport.schemes and parts.hostname in transport.hosts
                 and parts.username is None and parts.password is None, f"{origin}: refused location {url}")
-        try:
-            result = subprocess.run(
-                [*transport.curl, "--silent", "--show-error", "--globoff",
-                 "--proto", "=" + ",".join(transport.schemes), "--user-agent", "source-check",
-                 "--connect-timeout", "20", "--max-time", str(int(seconds)), "--retry", "2",
-                 "--max-filesize", str(limit), "--output", str(into),
-                 "--write-out", "%{http_code} %{redirect_url}", url],
-                capture_output=True, text=True, env=dict(transport.env), stdin=subprocess.DEVNULL,
-                timeout=3 * seconds + 60,
-            )
-        except subprocess.TimeoutExpired:
-            raise Incomplete(f"{origin}: download timed out") from None
+        result = subprocess.run(
+            [*transport.curl, "--silent", "--show-error", "--globoff",
+             "--proto", "=" + ",".join(transport.schemes), "--user-agent", "source-check",
+             "--connect-timeout", "20", "--max-time", str(int(seconds)), "--retry", "2",
+             "--max-filesize", str(limit), "--output", str(into),
+             "--write-out", "%{http_code} %{redirect_url}", url],
+            capture_output=True, text=True, env=dict(transport.env), stdin=subprocess.DEVNULL,
+        )
         if result.returncode:
             raise Incomplete(f"{origin}: {result.stderr.strip() or f'curl exit {result.returncode}'}")
         status, _, target = result.stdout.partition(" ")
@@ -175,6 +182,27 @@ def blob_id(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
+class Expanded(io.RawIOBase):
+    def __init__(self, path: Path) -> None:
+        with path.open("rb") as stream:
+            magic = stream.read(6)
+        reader = next((opened for prefix, opened in COMPRESSED if magic.startswith(prefix)), open)
+        self.stream: IO[bytes] = reader(path, "rb")
+        self.name = path.name
+        self.remaining = EXPANDED_LIMIT
+
+    def read(self, size: int = -1) -> bytes:
+        block = self.stream.read(self.remaining + 1 if size < 0 else min(size, self.remaining + 1))
+        self.remaining -= len(block)
+        if self.remaining < 0:
+            raise Incomplete(f"{self.name}: expands past {EXPANDED_LIMIT} bytes")
+        return block
+
+    def close(self) -> None:
+        self.stream.close()
+        super().close()
+
+
 def read_archive(path: Path, *, strip: bool = True, git: bool = False,
                  texts: Iterable[str] = ()) -> Archive:
     digest = hashlib.sha256()
@@ -185,16 +213,12 @@ def read_archive(path: Path, *, strip: bool = True, git: bool = False,
     files: dict[str, tuple[str, str]] = {}
     kept: dict[str, bytes] = {}
     tops = set()
-    expanded = 0
     try:
-        with tarfile.open(path, mode="r|*") as archive:
+        with Expanded(path) as expanded, tarfile.open(fileobj=expanded, mode="r|") as archive:
             commit = (archive.pax_headers or {}).get("comment")
             for member in archive:
                 name = PurePosixPath(member.name)
                 require(not name.is_absolute() and ".." not in name.parts, f"unsafe path {member.name}")
-                expanded += member.size
-                if expanded > EXPANDED_LIMIT:
-                    raise Incomplete(f"{path.name}: expands past {EXPANDED_LIMIT} bytes")
                 parts = name.parts
                 if strip and parts:
                     tops.add(parts[0])
@@ -215,7 +239,7 @@ def read_archive(path: Path, *, strip: bool = True, git: bool = False,
                 elif member.issym():
                     oid = blob_id(member.linkname.encode())
                 files[relative] = (mode, oid)
-    except (tarfile.TarError, OSError, EOFError, zlib.error) as error:
+    except (tarfile.TarError, OSError, EOFError, zlib.error, lzma.LZMAError) as error:
         raise SourceError(f"unreadable archive: {error}") from error
     require(files, "empty archive")
     require(not strip or len(tops) == 1, f"expected one top-level folder, got {sorted(tops)[:3]}")
@@ -252,6 +276,15 @@ class Manifest:
 
 def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_overrides(root: Path) -> Any:
+    overrides = load_json(root / OVERRIDES)
+    for section, entries in overrides.items():
+        for key, entry in entries.items():
+            require("==" in key or DIGEST.fullmatch(key), f"{section} entry {key} names no version")
+            require(str(entry.get("reason", "")).strip(), f"{section} entry {key} has no reason")
+    return overrides
 
 
 def github_locator(url: str) -> dict[str, str]:
@@ -396,22 +429,17 @@ class Resolver:
         self.root = root
         self.needs = needs
         self.work = work
-        self.overrides = load_json(root / OVERRIDES)
-        self.deadline = time.monotonic() + RUN_SECONDS
-        self.fetch = fetch or self.public_fetch
+        self.overrides = load_overrides(root)
+        self.fetch = fetch or download
         self.artifacts: dict[str, dict[str, Any]] = {}
         self.cache: dict[tuple[str, bool], Archive | SourceError] = {}
         self.locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self.guard = threading.Lock()
         recipes = [recipe for name in ("recipes", "bases") for recipe in self.overrides[name].values()]
-        self.texts = {PurePosixPath(path).name for recipe in recipes for path in recipe["paths"]}
+        self.texts = {PurePosixPath(path).name for recipe in recipes for path in recipe["paths"]} | {
+            PurePosixPath(entry["version_source"]["path"]).name
+            for entry in self.overrides["npm"].values() if "version_source" in entry}
         self.rust = {need.pin["commit"]: need.version for need in needs.values() if need.name == RUST_STD}
-
-    def public_fetch(self, url: str, into: Path) -> None:
-        remaining = self.deadline - time.monotonic()
-        if remaining < 1:
-            raise Incomplete(f"the run passed its {RUN_SECONDS} second limit")
-        download(url, into, seconds=min(DOWNLOAD_SECONDS, remaining))
 
     def temporary(self) -> Path:
         return Path(tempfile.mkdtemp(dir=self.work)) / "download"
@@ -583,10 +611,14 @@ class Resolver:
     def find_pip_vendor(self, need: Need) -> list[dict[str, Any]]:
         sources = self.find_pypi(need)
         commit = self.tag_commit("pypa/pip", need.pin["pip"])
-        stem = self.overrides["pip-patches"].get(need.name, need.name)
-        patches = [path for path in self.commit_archive("pypa/pip", commit).files
-                   if path.startswith(PATCHES) and package_name("PyPI", PurePosixPath(path).stem)
-                   == package_name("PyPI", stem)]
+        tree = self.commit_archive("pypa/pip", commit)
+        patches = [path for path in tree.files if path.startswith(PATCHES)
+                   and package_name("PyPI", PurePosixPath(path).stem) == package_name("PyPI", need.name)]
+        reviewed = f"{need.name}=={need.version} in pip=={need.pin['pip']}"
+        for key, entry in self.overrides["pip-patches"].items():
+            if key.startswith(f"{need.name}=="):
+                require(key == reviewed, f"the reviewed patch is for {key}, not {reviewed}")
+                patches.extend(tree.has(entry["patch"]))
         if patches:
             sources.append(self.commit_source("pypa/pip", commit, sorted(patches)))
         return sources
@@ -687,17 +719,24 @@ class Resolver:
         prefix = folder.strip("/") + "/" if folder.strip("/") else ""
         archive = self.commit_archive(repository, commit)
         package = json.loads(archive.text(prefix + "package.json"))
-        stated = override.get("source_version", version)
-        require((package.get("name"), package.get("version")) == (name, stated),
-                f"{prefix}package.json at {commit} is {package.get('name')} {package.get('version')}, not {stated}")
-        code = [path for path in archive.files if path.startswith(prefix) and authored(path.removeprefix(prefix))]
-        require(code, f"no authored source under {prefix or 'the repository root'} at {commit}")
-        paths = [prefix + "package.json"]
-        if not (package.get("scripts") or {}).get("build") and not override.get("handwritten"):
-            scripts = json.loads(archive.text("package.json")).get("scripts") or {}
-            require(scripts.get("build"), f"no build recipe for {name} at {commit}")
-            paths.append("package.json")
-        paths.extend(override.get("paths", []))
+        stated = package.get("version")
+        same = override.get("same_build")
+        if (package.get("name"), stated) != (name, version):
+            require(package.get("name") == name and ("version_source" in override or same),
+                    f"{prefix}package.json at {commit} is {package.get('name')} {stated}, not {version}")
+        paths = [prefix + "package.json", *override.get("paths", [])]
+        if stated != version and "version_source" in override:
+            paths.append(version_source(archive, override, name, version))
+        if handwritten := override.get("handwritten"):
+            paths.extend(handwritten)
+        else:
+            code = [path for path in archive.files if path.startswith(prefix) and authored(path.removeprefix(prefix))]
+            require(code, f"no authored source under {prefix or 'the repository root'} at {commit}")
+            paths.append(min(code))
+            if not (package.get("scripts") or {}).get("build"):
+                scripts = json.loads(archive.text("package.json")).get("scripts") or {}
+                require(scripts.get("build"), f"no build recipe for {name} at {commit}")
+                paths.append("package.json")
         extra = []
         for helper in need.parts:
             source = override.get("helpers", {}).get(helper)
@@ -707,13 +746,10 @@ class Resolver:
                 extra.append(self.reviewed(source))
             else:
                 paths.extend(source["paths"])
-        sources = [self.commit_source(repository, commit, sorted({*paths, min(code)}))]
-        tag = override.get("tag", "")
-        if stated != version and tag and not tag.endswith(version):
-            require("same_build" in override, f"tag {tag} is not a release of {version}")
-        if other := override.get("same_build"):
-            require(other == stated, f"the compared build {other} is not the source version {stated}")
-            sources.extend(self.same_build(name, version, other, need.pin["integrity"]))
+        sources = [self.commit_source(repository, commit, sorted(set(paths)))]
+        if stated != version and same:
+            require(same["version"] == stated, f"the compared build {same['version']} is not the source version {stated}")
+            sources.extend(self.same_build(name, version, same, need.pin["integrity"]))
         return sources + extra
 
     def npm_metadata(self, name: str, version: str, integrity: str | None) -> dict[str, Any]:
@@ -742,7 +778,8 @@ class Resolver:
             return commit
         return None
 
-    def same_build(self, name: str, version: str, other: str, integrity: str) -> list[dict[str, Any]]:
+    def same_build(self, name: str, version: str, same: dict[str, Any], integrity: str) -> list[dict[str, Any]]:
+        other = same["version"]
         builds = []
         for release, expected in ((version, integrity), (other, None)):
             metadata = self.npm_metadata(name, release, expected)
@@ -759,6 +796,10 @@ class Resolver:
         changed = sorted(path for path in first.files.keys() | second.files.keys()
                          if first.files.get(path) != second.files.get(path))
         require(changed == ["package.json"], f"{version} and {other} also differ in {changed[:3]}")
+        old, new = (json.loads(build.text("package.json")) for build in (second, first))
+        fields = sorted(name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
+        require(fields == same["package_fields"], f"{version} and {other} differ in package.json {fields}, "
+                f"reviewed {same['package_fields']}")
         return [self.tarball(url, archive, archive.has("package.json")) for url, archive in builds]
 
     def find_vendored(self, need: Need) -> list[dict[str, Any]]:
@@ -775,9 +816,23 @@ class Resolver:
 
 def authored(path: str) -> bool:
     parts = PurePosixPath(path).parts
-    return (WEB_SOURCE.search(path) is not None and NOT_WEB_SOURCE.isdisjoint(parts[:-1])
-            and not any(part.startswith(".") for part in parts)
-            and WEB_TOOLING.search(parts[-1]) is None)
+    known = TYPESCRIPT.search(path) or (SCRIPT_OR_STYLE.search(path) and "src" in parts[:-1])
+    return bool(known and NOT_WEB_SOURCE.isdisjoint(parts[:-1])
+                and not any(part.startswith(".") for part in parts) and not WEB_TOOLING.search(parts[-1]))
+
+
+def names(text: str, token: str) -> bool:
+    return re.search(rf"(?<![\w.@/-]){re.escape(token)}(?![\w./-])", text) is not None
+
+
+def version_source(archive: Archive, override: dict[str, Any], name: str, version: str) -> str:
+    path, line = (str(override["version_source"][key]) for key in ("path", "line"))
+    text = archive.text(path)
+    require(line in [row.strip() for row in text.splitlines()], f"{path} has no line {line!r}")
+    require((names(line, name) and names(line, version))
+            or (names(text, name) and override.get("tag", "").removeprefix("v") == version),
+            f"{path} does not map {name} to {version}")
+    return path
 
 
 def crate_checksum(lock: str, name: str, version: str) -> str | None:
@@ -808,6 +863,8 @@ def control_fields(control: bytes) -> dict[str, str]:
 def diff_archive(path: Path) -> Archive:
     decoder = zlib.decompressobj(zlib.MAX_WBITS | 16)
     text = decoder.decompress(path.read_bytes(), 100_000_000)
+    if decoder.unconsumed_tail:
+        raise Incomplete(f"{path.name}: expands past 100000000 bytes")
     names = re.findall(rb"^\+\+\+ [^/\s]+/(\S+)", text, re.M)
     return Archive("", 0, None, {name.decode(): ("100644", "") for name in names}, {})
 
@@ -848,9 +905,9 @@ def debian_members(form: str, archives: dict[str, Archive]) -> list[str]:
 def git(root: Path, *args: str) -> str:
     try:
         return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
-                              text=True, timeout=60).stdout
+                              timeout=60).stdout.decode()
     except subprocess.CalledProcessError as error:
-        raise Incomplete(f"git {args[0]}: {error.stderr.strip()}") from None
+        raise Incomplete(f"git {args[0]}: {error.stderr.decode(errors='replace').strip()}") from None
 
 
 def tracked_files(root: Path, commit: str) -> dict[str, tuple[str, str]]:
@@ -872,12 +929,32 @@ def check_candidate(archive: Archive, commit: str, tracked: dict[str, tuple[str,
         raise SourceError(f"archive differs from the candidate tree at {differences[0]} ({len(differences)} paths)")
 
 
-def project_archive(resolver: Resolver, commit: str) -> tuple[str, Archive]:
-    url = f"https://codeload.github.com/{REPOSITORY}/tar.gz/{commit}"
+def project_url(commit: str) -> str:
+    return f"https://codeload.github.com/{REPOSITORY}/tar.gz/{commit}"
+
+
+def project_archive(resolver: Resolver, commit: str) -> Archive:
     try:
-        return url, resolver.archive(url, git=True)
+        return resolver.archive(project_url(commit), git=True)
     except SourceError as error:
         raise Incomplete(f"cannot read the project archive: {error}") from error
+
+
+def describe_release(root: Path, tag: str, tag_object: str, commit: str,
+                     project_sha256: str, parent_sha256: str) -> dict[str, Any]:
+    parent = git(root, "rev-parse", "--verify", f"{commit}^1").strip()
+    texts = {str(path): git(root, "show", f"{commit}:{path}") for path in (MANIFEST, DEBIAN_MANIFEST)}
+    documents = [json.loads(text) for text in texts.values()]
+    rows, artifacts = (sum(len(document[name]) for document in documents) for name in ("rows", "artifacts"))
+    return {
+        "schema": SCHEMA, "tag": tag, "tag_object": tag_object, "commit": commit,
+        "tree": git(root, "rev-parse", "--verify", f"{commit}^{{tree}}").strip(), "platform": PLATFORM,
+        "project": {"url": project_url(commit), "sha256": project_sha256, "files": len(tracked_files(root, commit))},
+        "negative_control": {"url": project_url(parent), "sha256": parent_sha256,
+                             "refused": f"archive revision {parent}, expected {commit}"},
+        "manifests": {path: sha256(text.encode()) for path, text in texts.items()},
+        "expected": rows, "verified": rows, "artifacts": artifacts, "result": "pass",
+    }
 
 
 def release(root: Path, tag: str, run: Path,
@@ -886,7 +963,6 @@ def release(root: Path, tag: str, run: Path,
     tag_object = git(root, "rev-parse", "--verify", f"refs/tags/{tag}").strip()
     require(git(root, "cat-file", "-t", tag_object).strip() == "tag", f"{tag} is not an annotated tag")
     commit = git(root, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").strip()
-    tree = git(root, "rev-parse", "--verify", f"refs/tags/{tag}^{{tree}}").strip()
     require(git(root, "rev-parse", "HEAD").strip() == commit, f"the checkout is not at {tag}")
     require(not git(root, "status", "--porcelain=v1", "--untracked-files=all"), "the checkout is not clean")
 
@@ -895,10 +971,10 @@ def release(root: Path, tag: str, run: Path,
     check_ready(needs, committed)
     with tempfile.TemporaryDirectory(dir=run, prefix="downloads-") as work:
         resolver = Resolver(root, needs, Path(work), fetch)
-        url, archive = project_archive(resolver, commit)
+        archive = project_archive(resolver, commit)
         check_candidate(archive, commit, tracked_files(root, commit))
         parent = git(root, "rev-parse", "--verify", f"{commit}^1").strip()
-        parent_url, wrong = project_archive(resolver, parent)
+        wrong = project_archive(resolver, parent)
         if wrong.commit != parent or wrong.files != tracked_files(root, parent):
             raise Incomplete("the negative control is not a healthy archive of the parent commit")
         try:
@@ -914,17 +990,30 @@ def release(root: Path, tag: str, run: Path,
                         for source in found.rows[key]["sources"])]
     if changed := sorted(needs.keys() - set(verified)):
         raise SourceError(f"{changed[0]}: public source differs from the committed manifest ({len(changed)} rows)")
-    readiness = {
-        "schema": SCHEMA, "tag": tag, "tag_object": tag_object, "commit": commit, "tree": tree,
-        "platform": PLATFORM,
-        "project": {"url": url, "sha256": archive.sha256, "files": len(archive.files)},
-        "negative_control": {"url": parent_url, "sha256": wrong.sha256, "refused": refusal},
-        "manifests": {str(path): sha256((root / path).read_bytes()) for path in (MANIFEST, DEBIAN_MANIFEST)},
-        "expected": len(needs), "verified": len(verified), "artifacts": len(found.artifacts),
-        "result": "pass",
-    }
-    (run / "source-readiness.json").write_text(json.dumps(readiness, indent=1) + "\n")
+    readiness = describe_release(root, tag, tag_object, commit, archive.sha256, wrong.sha256)
+    require((readiness["negative_control"]["refused"], readiness["verified"], readiness["artifacts"])
+            == (refusal, len(verified), len(found.artifacts)), "the run differs from the committed manifests")
+    (run / READINESS).write_text(json.dumps(readiness, indent=1) + "\n")
     return readiness
+
+
+def approved_readiness(root: Path, readiness: dict[str, Any], receipt: dict[str, str]) -> dict[str, Any]:
+    for name, key in (("tag", "tag"), ("tag_object", "tag_oid"), ("commit", "commit"), ("tree", "tree")):
+        require(readiness.get(name) == receipt[key],
+                f"source readiness {name} {readiness.get(name)} differs from the release check's {receipt[key]}")
+    archives = []
+    for name in ("project", "negative_control"):
+        section = readiness.get(name)
+        digest = section.get("sha256") if isinstance(section, dict) else None
+        require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest),
+                f"source readiness {name} has no archive digest")
+        archives.append(str(digest))
+    tag, tag_object, commit = (str(readiness[name]) for name in ("tag", "tag_object", "commit"))
+    approved = describe_release(root, tag, tag_object, commit, archives[0], archives[1])
+    if wrong := sorted(name for name in approved.keys() | readiness.keys()
+                       if name not in approved or readiness.get(name) != approved[name]):
+        raise SourceError(f"source readiness {wrong[0]} differs from what the candidate commit requires")
+    return approved
 
 
 def command(*args: str) -> bytes:
@@ -971,22 +1060,17 @@ def published_manifest(digest: str, tag: str, commit: str) -> None:
 def index_row(digest: str, tag: str, commit: str) -> str:
     pinned = f"{PROJECT}/blob/{commit}"
     return (f"| `{IMAGE}@{digest}` | `{tag}` | `{PLATFORM}` | [`{commit}`]({PROJECT}/tree/{commit}) "
-            f"| [project](https://codeload.github.com/{REPOSITORY}/tar.gz/{commit}), "
+            f"| [project]({project_url(commit)}), "
             f"[components]({pinned}/{MANIFEST}), [Debian]({pinned}/{DEBIAN_MANIFEST}) "
             f"| [{tag}.json](release-sources/{tag}.json) |")
 
 
 def record(root: Path, readiness_file: Path, receipt_run: Path, approved: str, digest: str) -> bool:
     require(DIGEST.fullmatch(digest), f"unsupported image digest {digest}")
-    readiness = load_json(readiness_file)
-    require(readiness["result"] == "pass" and readiness["negative_control"]["refused"]
-            and readiness["expected"] == readiness["verified"] > 0, "source readiness did not pass")
-    receipt = approved_receipt(receipt_run, approved)
+    loaded = load_json(readiness_file)
+    require(isinstance(loaded, dict), "source readiness is not a JSON object")
+    readiness = approved_readiness(root, loaded, approved_receipt(receipt_run, approved))
     tag, commit = readiness["tag"], readiness["commit"]
-    for name, key in (("tag", "tag"), ("tag_object", "tag_oid"), ("commit", "commit"), ("tree", "tree")):
-        require(readiness[name] == receipt[key],
-                f"source readiness {name} {readiness[name]} differs from the release check's {receipt[key]}")
-    require(readiness["platform"] == PLATFORM, "source readiness covers another platform")
     published_manifest(digest, tag, commit)
 
     document = json.dumps({
@@ -1011,6 +1095,36 @@ def record(root: Path, readiness_file: Path, receipt_run: Path, approved: str, d
     return True
 
 
+def wait_for_deadline(process: subprocess.Popen[bytes]) -> int:
+    return process.wait(timeout=RUN_SECONDS)
+
+
+def supervise(worker: list[str], run: Path, outputs: Iterable[str],
+              wait: Callable[[subprocess.Popen[bytes]], int] = wait_for_deadline) -> int:
+    run.mkdir()
+    with tempfile.TemporaryDirectory(dir=run, prefix="work-") as work:
+        process = subprocess.Popen([*worker, work], stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            code = wait(process)
+        except BaseException as error:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise Incomplete(f"stopped at the {RUN_SECONDS} second limit") from None
+            raise
+        if code < 0:
+            raise Incomplete(f"the check ended on signal {-code}")
+        if code == 0:
+            for name in outputs:
+                os.replace(Path(work) / name, run / name)
+    return code
+
+
+def stop(number: int, _: object) -> None:
+    sys.exit(128 + number)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -1020,6 +1134,8 @@ def main() -> int:
     checking = modes.add_parser("release", help="check a local release tag against public source")
     checking.add_argument("--tag", required=True)
     checking.add_argument("--run", type=Path, required=True)
+    for mode in (resolving, checking):
+        mode.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     recording = modes.add_parser("record", help="record a published image digest")
     recording.add_argument("--readiness", type=Path, required=True)
     recording.add_argument("--release-check", type=Path, required=True)
@@ -1031,19 +1147,23 @@ def main() -> int:
             needs = required(ROOT)
             check_ready(needs, load_manifest(ROOT))
             print(f"{len(needs)} shipped identities, {len(needs)} with source rows, 0 unresolved")
+        elif args.mode != "record" and args.worker is None:
+            for number in (signal.SIGHUP, signal.SIGTERM):
+                signal.signal(number, stop)
+            outputs = [READINESS] if args.mode == "release" else [MANIFEST.name, DEBIAN_MANIFEST.name]
+            worker = [sys.executable, "-m", "scripts.check_published_source", *sys.argv[1:], "--worker"]
+            return supervise(worker, args.run, outputs)
         elif args.mode == "resolve":
-            args.run.mkdir()
             needs = required(ROOT)
-            with tempfile.TemporaryDirectory(dir=args.run, prefix="downloads-") as work:
+            with tempfile.TemporaryDirectory(dir=args.worker, prefix="downloads-") as work:
                 manifest = Resolver(ROOT, needs, Path(work)).resolve()
-            write_manifest(manifest, args.run)
+            write_manifest(manifest, args.worker)
             for key, reason in sorted(manifest.unresolved.items()):
                 print(f"unresolved {key}: {reason}")
             print(f"{len(needs)} shipped identities, {len(manifest.rows)} with source rows, "
                   f"{len(manifest.unresolved)} unresolved, {len(manifest.artifacts)} artifacts")
         elif args.mode == "release":
-            args.run.mkdir()
-            result = release(ROOT, args.tag, args.run)
+            result = release(ROOT, args.tag, args.worker)
             print(f"{result['tag']} {result['commit']}: {result['verified']}/{result['expected']} "
                   f"identities verified from {result['artifacts']} artifacts, parent archive refused")
         else:

@@ -1,19 +1,22 @@
 """Offline controls for the published source resolver, release readiness and digest records."""
 
 import base64
+import bz2
+import contextlib
 import dataclasses
 import gzip
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -228,7 +231,10 @@ def test_debian_source_set_and_its_patches_are_checked(tmp_path: Path) -> None:
         need.key: "example_2.0-1.debian.tar.gz: checksum differs"}
 
 
-INTEGRITY = "sha512-" + base64.b64encode(b"\x01" * 64).decode()
+BUILT = tar({"package.json": b'{"name": "example", "version": "1.2.3"}', "dist/index.js": b"export{e as x};\n"},
+            "package/")
+BUILT_SHA512 = hashlib.sha512(BUILT).hexdigest()
+INTEGRITY = "sha512-" + base64.b64encode(bytes.fromhex(BUILT_SHA512)).decode()
 
 
 def npm_need(name: str = "example") -> source.Need:
@@ -242,8 +248,7 @@ def npm_pages(**extra: Any) -> Pages:
                 "dist": {"integrity": INTEGRITY, "tarball": tarball}} | extra
     return {
         "https://registry.npmjs.org/example/1.2.3": json.dumps(metadata).encode(),
-        tarball: tar({"package.json": b'{"name": "example", "version": "1.2.3"}',
-                      "dist/index.js": b"export{e as x};\n"}, "package/"),
+        tarball: BUILT,
     }
 
 
@@ -254,7 +259,16 @@ def widget(files: Files | None = None, commit: str = COMMIT, version: str = "1.2
 
 
 def test_built_npm_package_without_a_source_commit_is_unresolved(tmp_path: Path) -> None:
-    need = npm_need()
+    root = tmp_path / "checkout"
+    copy_inputs(root)
+    lock = json.loads((root / "web/package-lock.json").read_text())
+    lock["packages"]["node_modules/example"] = {"version": "1.2.3", "integrity": INTEGRITY}
+    (root / "web/package-lock.json").write_text(json.dumps(lock))
+    with (root / source.AUDIT).open("a") as audit:
+        audit.write(f"| npm | example | 1.2.3 | browser | node_modules/example (modules), {INTEGRITY} | MIT | MIT | x |\n")
+    need = source.required(root)["npm example==1.2.3"]
+    assert need == npm_need()
+
     result = resolver(tmp_path, need, npm_pages()).resolve()
     assert result.rows == {}
     assert result.unresolved == {
@@ -272,7 +286,7 @@ def test_built_npm_package_without_a_source_commit_is_unresolved(tmp_path: Path)
 @pytest.mark.parametrize(("pages", "reason"), [
     ({}, "not available"),
     (widget({"package.json": b'{"name":"example","version":"1.2.3","scripts":{"build":"x"}}', "dist/index.js": b"",
-             "bin/run.js": b"", "scripts/build.mjs": b"", "src/index.d.ts": b"", "vite.config.ts": b""}),
+             "lib/index.js": b"", "lib/index.min.js": b"", "src/bundle.min.js": b"", "bin/run.js": b"", "scripts/build.mjs": b"", "src/index.d.ts": b"", "vite.config.ts": b""}),
      "no authored source under the repository root"),
     (widget({"package.json": b'{"name":"example","version":"1.2.3"}', "src/index.ts": b""}), "no build recipe"),
     (widget(version="1.2.2"), "is example 1.2.2, not 1.2.3"),
@@ -300,23 +314,83 @@ def test_npm_provenance_is_bound_to_the_locked_archive_and_repository(tmp_path: 
     dist = json.loads(npm_pages()["https://registry.npmjs.org/example/1.2.3"])["dist"]
     dist["attestations"] = {"url": "https://registry.npmjs.org/-/npm/v1/attestations/example@1.2.3"}
     pages = npm_pages(dist=dist, gitHead=OTHER) | widget()
-    good = resolver(tmp_path, need, pages | provenance("01" * 64)).resolve()
+    good = resolver(tmp_path, need, pages | provenance(BUILT_SHA512)).resolve()
     assert good.unresolved == {} and COMMIT in good.rows[need.key]["sources"][0]["url"]
     wrong = resolver(tmp_path, need, pages | provenance("02" * 64)).resolve()
     assert wrong.unresolved == {need.key: "provenance describes another package archive"}
-    elsewhere = resolver(tmp_path, need, pages | provenance("01" * 64, "example/fork")).resolve()
+    elsewhere = resolver(tmp_path, need, pages | provenance(BUILT_SHA512, "example/fork")).resolve()
     assert elsewhere.unresolved == {need.key: "provenance names another repository"}
 
 
-@pytest.mark.parametrize("changed", [False, True])
-def test_neighboring_npm_release_counts_only_when_its_build_is_identical(tmp_path: Path, changed: bool) -> None:
-    builds = {version: tar({"package.json": version.encode(),
-                            "dist/index.js": b"new" if changed and version == "1.2.3" else b"same"}, "package/")
-              for version in ("1.2.3", "1.2.2")}
+def reviewed(**entry: Any) -> dict[str, Any]:
+    return {"example==1.2.3": entry | {"reason": "reviewed"}}
+
+
+def test_another_source_version_needs_a_checked_mapping(tmp_path: Path) -> None:
+    need = npm_need()
+    package = b'{"name":"example","version":"1.2.2","scripts":{"build":"tsc"}}'
+    release = b"# publishes example\n  run: set-version $TAG\n"
+    contents = {"package.json": package, "src/index.ts": b"", "release.yml": release,
+                "versions.js": b"  example: '1.2.3',\n  other: '1.2.3',\n  example: '1.2.2',\n"}
+    pages = npm_pages(gitHead=COMMIT) | widget(contents)
+
+    def outcome(pages: Pages, **entry: Any) -> source.Manifest:
+        return resolver(tmp_path, need, pages, npm=reviewed(**entry)).resolve()
+
+    refused = {need.key: f"package.json at {COMMIT} is example 1.2.2, not 1.2.3"}
+    minified = npm_pages(gitHead=COMMIT) | widget({"package.json": package, "lib/index.min.js": b""})
+    assert outcome(minified, source_version="1.2.2").unresolved == refused
+    assert outcome(pages, source_version="1.2.2").unresolved == refused
+    assert outcome(pages, paths=["versions.js"]).unresolved == refused
+
+    mapped = outcome(pages, version_source={"path": "versions.js", "line": "example: '1.2.3',"})
+    assert mapped.unresolved == {}
+    assert mapped.rows[need.key]["sources"][0]["paths"] == ["package.json", "src/index.ts", "versions.js"]
+    for line, reason in (
+        ("example: '1.2.2',", "versions.js does not map example to 1.2.3"),
+        ("other: '1.2.3',", "versions.js does not map example to 1.2.3"),
+        ("example: '1.2.4',", 'versions.js has no line "example: \'1.2.4\',"'),
+    ):
+        assert outcome(pages, version_source={"path": "versions.js", "line": line}).unresolved == {need.key: reason}
+
+    workflow = {"path": "release.yml", "line": "run: set-version $TAG"}
+    archive = pages[f"{GITHUB}example/widgets/tar.gz/{COMMIT}"]
+    for tag, unresolved in (("v1.2.3", {}), ("v1.2.2", {need.key: "release.yml does not map example to 1.2.3"})):
+        tagged = pages | {f"{GITHUB}example/widgets/tar.gz/refs/tags/{tag}": archive}
+        assert outcome(tagged, tag=tag, version_source=workflow).unresolved == unresolved
+
+
+def test_handwritten_script_outside_src_must_be_named(tmp_path: Path) -> None:
+    need = npm_need()
+    pages = npm_pages(gitHead=COMMIT) | widget({
+        "package.json": b'{"name":"example","version":"1.2.3"}', "example.js": b"exports.x = 1;\n"})
+    unnamed = resolver(tmp_path, need, pages).resolve()
+    assert unnamed.unresolved == {need.key: f"no authored source under the repository root at {COMMIT}"}
+    named = resolver(tmp_path, need, pages, npm=reviewed(handwritten=["example.js"])).resolve()
+    assert named.rows[need.key]["sources"][0]["paths"] == ["example.js", "package.json"]
+    absent = resolver(tmp_path, need, pages, npm=reviewed(handwritten=["other.js"])).resolve()
+    assert absent.unresolved == {need.key: "missing other.js"}
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({}, None),
+    ({"dist/index.js": b"new"}, "1.2.3 and 1.2.2 also differ in ['dist/index.js', 'package.json']"),
+    ({"scripts": {"build": "other"}}, "1.2.3 and 1.2.2 differ in package.json ['scripts', 'version'], reviewed ['version']"),
+    ({"main": "other.js"}, "1.2.3 and 1.2.2 differ in package.json ['main', 'version'], reviewed ['version']"),
+])
+def test_neighboring_npm_release_counts_only_when_its_build_is_identical(
+    tmp_path: Path, change: dict[str, Any], reason: str | None,
+) -> None:
     pages = widget(version="1.2.2")
     pages[f"{GITHUB}example/widgets/tar.gz/refs/tags/v1.2.2"] = next(iter(pages.values()))
     integrity = {}
-    for version, data in builds.items():
+    for version in ("1.2.3", "1.2.2"):
+        package: dict[str, Any] = {"name": "example", "version": version, "main": "dist/index.js", "scripts": {"build": "tsc"}}
+        code = b"same"
+        if version == "1.2.3":
+            code = change.get("dist/index.js", code)
+            package |= {name: value for name, value in change.items() if name in package}
+        data = tar({"package.json": json.dumps(package).encode(), "dist/index.js": code}, "package/")
         url = f"https://registry.npmjs.org/example/-/example-{version}.tgz"
         integrity[version] = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
         pages[url] = data
@@ -324,15 +398,45 @@ def test_neighboring_npm_release_counts_only_when_its_build_is_identical(tmp_pat
             "name": "example", "version": version, "repository": "https://github.com/example/widgets",
             "dist": {"integrity": integrity[version], "tarball": url}}).encode()
     need = dataclasses.replace(npm_need(), pin={"integrity": integrity["1.2.3"]})
-    override = {"tag": "v1.2.2", "source_version": "1.2.2"}
-    unproven = resolver(tmp_path, need, pages, npm={"example==1.2.3": override}).resolve()
-    assert unproven.unresolved == {need.key: "tag v1.2.2 is not a release of 1.2.3"}
-    override["same_build"] = "1.2.2"
-    result = resolver(tmp_path, need, pages, npm={"example==1.2.3": override}).resolve()
-    if changed:
-        assert result.unresolved == {need.key: "1.2.3 and 1.2.2 also differ in ['dist/index.js', 'package.json']"}
+    unproven = resolver(tmp_path, need, pages, npm=reviewed(tag="v1.2.2")).resolve()
+    assert unproven.unresolved == {need.key: f"package.json at {COMMIT} is example 1.2.2, not 1.2.3"}
+    same = {"version": "1.2.2", "package_fields": ["version"]}
+    result = resolver(tmp_path, need, pages, npm=reviewed(tag="v1.2.2", same_build=same)).resolve()
+    assert result.unresolved == ({need.key: reason} if reason else {})
+    if reason is None:
+        assert len(result.rows[need.key]["sources"]) == 3
+
+
+def test_reviewed_entries_name_a_version_and_a_reason(tmp_path: Path) -> None:
+    overrides = source.load_overrides(ROOT)
+    assert set(overrides) == {"bases", "binaries", "npm", "pip-patches", "recipes"} and all(overrides.values())
+    need = npm_need()
+    for entry, reason in (({"example==1.2.3": {"tag": "v1.2.3"}}, "npm entry example==1.2.3 has no reason"),
+                          ({"example": {"reason": "reviewed"}}, "npm entry example names no version")):
+        with pytest.raises(source.SourceError, match=reason):
+            resolver(tmp_path, need, {}, npm=entry)
+
+
+@pytest.mark.parametrize(("version", "pip", "present", "reason"), [
+    ("70.3.0", "26.2.2", True, None),
+    ("70.3.1", "26.2.2", True, "the reviewed patch is for setuptools==70.3.0 in pip==26.2.2, not setuptools==70.3.1"),
+    ("70.3.0", "26.3", True, "the reviewed patch is for setuptools==70.3.0 in pip==26.2.2, not setuptools==70.3.0 in pip==26.3"),
+    ("70.3.0", "26.2.2", False, "missing tools/vendoring/patches/pkg_resources.patch"),
+])
+def test_renamed_pip_patch_applies_to_the_reviewed_versions_only(
+    tmp_path: Path, version: str, pip: str, present: bool, reason: str | None,
+) -> None:
+    need = source.Need("pip vendor", "setuptools", version, ("linux/amd64",), {"pip": pip})
+    patch = "tools/vendoring/patches/pkg_resources.patch"
+    tree = tar({"pyproject.toml": b"", **({patch: b"--- a\n"} if present else {})}, commit=COMMIT)
+    pages = pypi_pages("setuptools", version, SDIST) | {
+        f"{GITHUB}pypa/pip/tar.gz/{name}": tree for name in (COMMIT, f"refs/tags/{pip}")}
+    entry = {"setuptools==70.3.0 in pip==26.2.2": {"patch": patch, "reason": "reviewed"}}
+    result = resolver(tmp_path, need, pages, **{"pip-patches": entry}).resolve()
+    if reason is None:
+        assert result.unresolved == {} and result.rows[need.key]["sources"][1]["paths"] == [patch]
     else:
-        assert result.unresolved == {} and len(result.rows[need.key]["sources"]) == 3
+        assert result.rows == {} and reason in result.unresolved[need.key]
 
 
 def test_both_compiler_builtins_origins_need_their_own_release(tmp_path: Path) -> None:
@@ -428,21 +532,22 @@ def test_release_accepts_the_candidate_and_refuses_the_same_files_at_its_parent(
     tracked = source.tracked_files(root, candidate.commit)
     assert tracked == source.tracked_files(root, candidate.parent) and tracked["run.sh"][0] == "100755"
 
-    readiness = candidate.release(tmp_path / "pass")
-    assert json.loads((tmp_path / "pass/source-readiness.json").read_text()) == readiness
-    assert (readiness["tag_object"], readiness["commit"], readiness["tree"]) == (
-        candidate.tag_object, candidate.commit, candidate.tree)
-    assert (readiness["expected"], readiness["verified"], readiness["result"]) == (1, 1, "pass")
-    assert readiness["project"]["files"] == len(tracked)
-    assert readiness["negative_control"]["refused"] == (
-        f"archive revision {candidate.parent}, expected {candidate.commit}")
-
     project = f"{GITHUB}{source.REPOSITORY}/tar.gz/"
     good = candidate.pages[project + candidate.commit]
     candidate.pages[project + candidate.commit] = candidate.pages[project + candidate.parent]
     with pytest.raises(source.SourceError, match=f"archive revision {candidate.parent}, expected {candidate.commit}"):
         candidate.release(tmp_path / "wrong-commit")
     candidate.pages[project + candidate.commit] = good
+
+    readiness = candidate.release(tmp_path / "pass")
+    assert json.loads((tmp_path / "pass/source-readiness.json").read_text()) == readiness
+    assert (readiness["tag_object"], readiness["commit"], readiness["tree"]) == (
+        candidate.tag_object, candidate.commit, candidate.tree)
+    assert (readiness["expected"], readiness["verified"], readiness["artifacts"], readiness["result"]) == (1, 1, 1, "pass")
+    assert readiness["project"]["files"] == len(tracked)
+    assert readiness["negative_control"]["refused"] == (
+        f"archive revision {candidate.parent}, expected {candidate.commit}")
+
     del candidate.pages[project + candidate.parent]
     with pytest.raises(source.Incomplete, match="cannot read the project archive"):
         candidate.release(tmp_path / "no-parent")
@@ -481,18 +586,26 @@ def test_release_refuses_changed_and_unresolved_source(tmp_path: Path, monkeypat
 class Server:
     port: int
     requests: list[tuple[str, str | None]]
+    reached: threading.Event
+    closed: threading.Event
 
 
-@contextmanager
+@contextlib.contextmanager
 def capture_server() -> Iterator[Server]:
     requests: list[tuple[str, str | None]] = []
+    reached, closed = threading.Event(), threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             requests.append((self.path, self.headers.get("Authorization")))
-            if self.path == "/start":
+            if self.path == "/silent":
+                reached.set()
+                self.connection.recv(1)
+                closed.set()
+            elif self.path.startswith("/start"):
+                target = "/silent" if self.path == "/start-silent" else "/file"
                 self.send_response(302)
-                self.send_header("Location", f"http://127.0.0.1:{self.connection.getsockname()[1]}/file")
+                self.send_header("Location", f"http://127.0.0.1:{self.connection.getsockname()[1]}{target}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
             else:
@@ -505,17 +618,18 @@ def capture_server() -> Iterator[Server]:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:
-        yield Server(server.server_port, requests)
+        yield Server(server.server_port, requests, reached, closed)
     finally:
         server.shutdown()
         thread.join()
         server.server_close()
 
 
-@contextmanager
+@contextlib.contextmanager
 def netrc_sentinel(home: Path) -> Iterator[threading.Event]:
     fifo = home / ".netrc"
     os.mkfifo(fifo)
@@ -523,10 +637,11 @@ def netrc_sentinel(home: Path) -> Iterator[threading.Event]:
     finished = threading.Event()
 
     def serve() -> None:
-        with fifo.open("wb") as stream:
-            if not finished.is_set():
-                opened.set()
-                stream.write(b"machine 127.0.0.1 login reader password synthetic\n")
+        while not finished.is_set():
+            with contextlib.suppress(BrokenPipeError), fifo.open("wb") as stream:
+                if not finished.is_set():
+                    opened.set()
+                    stream.write(b"machine 127.0.0.1 login reader password synthetic\n")
 
     thread = threading.Thread(target=serve)
     thread.start()
@@ -534,9 +649,9 @@ def netrc_sentinel(home: Path) -> Iterator[threading.Event]:
         yield opened
     finally:
         finished.set()
-        if not opened.is_set():
-            os.close(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
+        reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
         thread.join()
+        os.close(reader)
 
 
 def local(transport: source.Transport) -> source.Transport:
@@ -595,6 +710,118 @@ def test_public_downloads_require_https_and_a_known_host(tmp_path: Path) -> None
         assert [path for path, _ in server.requests] == ["/start"]
 
 
+DOWNLOADING = """
+import dataclasses, sys
+from pathlib import Path
+from scripts import check_published_source as source
+work = Path(sys.argv[2])
+(work / source.READINESS).write_text("{}")
+source.download(sys.argv[1], work / "file", dataclasses.replace(
+    source.PUBLIC, hosts=frozenset({"127.0.0.1"}), schemes=("http",)))
+"""
+READING = """
+import signal, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from scripts import check_published_source as source
+work = Path(sys.argv[3])
+(work / source.READINESS).write_text("{}")
+stream = open(sys.argv[1], "wb")
+def held(data):
+    stream.write(b"x")
+    stream.flush()
+    signal.pause()
+source.blob_id = held
+with ThreadPoolExecutor() as pool:
+    pool.submit(source.read_archive, Path(sys.argv[2]), git=True).result()
+"""
+
+
+def expired(process: subprocess.Popen[bytes]) -> int:
+    raise subprocess.TimeoutExpired("worker", 0)
+
+
+def test_deadline_stops_a_download_after_a_redirect(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(ROOT)
+    with capture_server() as server:
+        def wait(process: subprocess.Popen[bytes]) -> int:
+            assert server.reached.wait(60)
+            return expired(process)
+
+        worker = [sys.executable, "-c", DOWNLOADING, f"http://127.0.0.1:{server.port}/start-silent"]
+        with pytest.raises(source.Incomplete, match="stopped at the 5400 second limit"):
+            source.supervise(worker, tmp_path / "run", [source.READINESS], wait)
+        assert server.closed.wait(60)
+        assert [path for path, _ in server.requests] == ["/start-silent", "/silent"]
+    assert list((tmp_path / "run").iterdir()) == []
+
+
+def test_deadline_stops_archive_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(ROOT)
+    archive, signals = tmp_path / "archive", tmp_path / "signals"
+    archive.write_bytes(tar(SDIST))
+    os.mkfifo(signals)
+    streams = []
+
+    def wait(process: subprocess.Popen[bytes]) -> int:
+        streams.append(signals.open("rb"))
+        assert streams[0].read(1) == b"x"
+        return expired(process)
+
+    worker = [sys.executable, "-c", READING, str(signals), str(archive)]
+    with pytest.raises(source.Incomplete, match="stopped at the 5400 second limit"):
+        source.supervise(worker, tmp_path / "run", [source.READINESS], wait)
+    with streams[0] as stream:
+        assert stream.read() == b""
+    assert list((tmp_path / "run").iterdir()) == []
+
+
+def test_run_has_one_deadline_and_publishes_only_a_passing_result(tmp_path: Path) -> None:
+    class Worker:
+        timeout = 0.0
+
+        def wait(self, timeout: float) -> int:
+            self.timeout = timeout
+            return 0
+
+    process: Any = Worker()
+    assert source.wait_for_deadline(process) == 0 and process.timeout == 5400
+
+    code = "import sys; open(sys.argv[2] + '/result', 'w').write('x'); sys.exit(int(sys.argv[1]))"
+    for exit_code, files in ((0, ["result"]), (1, []), (2, [])):
+        run = tmp_path / str(exit_code)
+        assert source.supervise([sys.executable, "-c", code, str(exit_code)], run, ["result"]) == exit_code
+        assert [path.name for path in run.iterdir()] == files
+
+
+def test_release_command_runs_under_the_supervisor(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    result = subprocess.run([sys.executable, "-m", "scripts.check_published_source", "release",
+                             "--tag", "v9999.0.0", "--run", str(run)], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 2 and "incomplete: Incomplete: git rev-parse" in result.stderr
+    assert list(run.iterdir()) == []
+
+
+@pytest.mark.parametrize("compress", [gzip.compress, bz2.compress, lzma.compress, bytes])
+def test_archive_headers_count_toward_the_expansion_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compress: Callable[[bytes], bytes],
+) -> None:
+    def archive(comment: str) -> Path:
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w", format=tarfile.PAX_FORMAT) as output:
+            member = tarfile.TarInfo("source/empty")
+            member.pax_headers = {"comment": comment}
+            output.addfile(member)
+        path = tmp_path / "archive"
+        path.write_bytes(compress(stream.getvalue()))
+        return path
+
+    monkeypatch.setattr(source, "EXPANDED_LIMIT", 100_000)
+    assert list(source.read_archive(archive("x")).files) == ["empty"]
+    with pytest.raises(source.Incomplete, match="expands past 100000 bytes"):
+        source.read_archive(archive("x" * 200_000))
+
+
 FAKE_TOOL = """#!/bin/sh
 printf '%s %s\\n' "$(basename "$0")" "$*" >> "$FAKE_ROOT/calls"
 case "$(basename "$0") $*" in
@@ -640,29 +867,30 @@ class Publication:
 @pytest.fixture
 def publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Publication:
     root, check, fake = (tmp_path / name for name in ("checkout", "check", "fake"))
-    for folder in (root / "docs", check, fake / "bin"):
+    for folder in (root, check, fake / "bin"):
         folder.mkdir(parents=True)
+    candidate = make_candidate(root, monkeypatch)
+    candidate.release(tmp_path / "release")
+    (root / "docs").mkdir()
     shutil.copyfile(ROOT / source.INDEX, root / source.INDEX)
-    identity = {"tag": "v1.2.3", "tag_object": "c" * 40, "commit": COMMIT, "tree": "e" * 40}
+    identity = {"tag": "v1.2.3", "tag_object": candidate.tag_object, "commit": candidate.commit, "tree": candidate.tree}
     manifest = b'{"mediaType": "application/vnd.oci.image.manifest.v1+json"}'
     (fake / "manifest").write_bytes(manifest)
     (fake / "config").write_text(json.dumps({"os": "linux", "architecture": "amd64", "config": {
-        "Labels": {"org.opencontainers.image.revision": COMMIT}}}))
+        "Labels": {"org.opencontainers.image.revision": candidate.commit}}}))
     (fake / "gh-exit").write_text("0")
     for tool in ("docker", "gh"):
         (fake / "bin" / tool).write_text(FAKE_TOOL)
         (fake / "bin" / tool).chmod(0o755)
     monkeypatch.setenv("FAKE_ROOT", str(fake))
     monkeypatch.setenv("PATH", f"{fake / 'bin'}:{os.environ['PATH']}")
-    readiness = tmp_path / "source-readiness.json"
-    readiness.write_text(json.dumps(identity | {
-        "schema": 1, "platform": source.PLATFORM, "expected": 3, "verified": 3, "result": "pass",
-        "negative_control": {"refused": "archive revision"}}))
+    readiness = tmp_path / "release" / source.READINESS
     return Publication(root, readiness, check, fake, "sha256:" + hashlib.sha256(manifest).hexdigest(), identity)
 
 
 def test_record_writes_one_linked_row_and_is_repeatable(publication: Publication) -> None:
     approved = publication.receipt()
+    commit = publication.identity["commit"]
     before = (publication.root / source.INDEX).read_text()
     assert publication.record(approved)
     after = (publication.root / source.INDEX).read_text()
@@ -672,9 +900,9 @@ def test_record_writes_one_linked_row_and_is_repeatable(publication: Publication
     links = re.findall(r"\]\(([^)]+)\)", added)
     project = "https://github.com/simonliu99/portsnplugs"
     assert links == [
-        f"{project}/tree/{COMMIT}", f"{GITHUB}simonliu99/portsnplugs/tar.gz/{COMMIT}",
-        f"{project}/blob/{COMMIT}/deploy/licenses/release-sources.json",
-        f"{project}/blob/{COMMIT}/deploy/licenses/release-sources-debian.json", "release-sources/v1.2.3.json",
+        f"{project}/tree/{commit}", f"{GITHUB}simonliu99/portsnplugs/tar.gz/{commit}",
+        f"{project}/blob/{commit}/deploy/licenses/release-sources.json",
+        f"{project}/blob/{commit}/deploy/licenses/release-sources-debian.json", "release-sources/v1.2.3.json",
     ]
     document = json.loads((publication.root / "docs/release-sources/v1.2.3.json").read_text())
     assert document["image"].endswith(publication.digest)
@@ -682,7 +910,7 @@ def test_record_writes_one_linked_row_and_is_repeatable(publication: Publication
     assert document["source_readiness"] == json.loads(publication.readiness.read_text())
     calls = (publication.fake / "calls").read_text().splitlines()
     attested, = [call for call in calls if call.startswith("gh attestation verify")]
-    assert f"--source-digest {COMMIT} --source-ref refs/tags/v1.2.3" in attested
+    assert f"--source-digest {commit} --source-ref refs/tags/v1.2.3" in attested
 
     documents = publication.documents()
     assert not publication.record(approved)
@@ -699,6 +927,42 @@ def test_record_refuses_a_release_check_for_another_candidate(publication: Publi
     assert publication.documents() == documents
 
 
+CHANGED_READINESS: list[tuple[dict[str, Any], str]] = [
+    ({"project": None, "manifests": None, "artifacts": None, "negative_control": {"refused": "archive revision"}},
+     "negative_control has no archive digest|project has no archive digest"),
+    ({"manifests": None}, "manifests differs"),
+    ({"manifests": {str(source.MANIFEST): "0" * 64, str(source.DEBIAN_MANIFEST): "0" * 64}}, "manifests differs"),
+    ({"artifacts": 7}, "artifacts differs"),
+    ({"expected": 7, "verified": 7}, "expected differs"),
+    ({"host": "private.example.test"}, "host differs"),
+    ({"project": {"host": "private.example.test"}}, "project differs"),
+    ({"project": {"url": "https://example.test/source"}}, "project differs"),
+    ({"negative_control": {"url": "https://example.test/source"}}, "negative_control differs"),
+    ({"negative_control": {"refused": "yes"}}, "negative_control differs"),
+]
+
+
+def test_record_refuses_readiness_that_release_did_not_write(publication: Publication) -> None:
+    documents = publication.documents()
+    approved = publication.receipt()
+    written = publication.readiness.read_text()
+    for change, field in CHANGED_READINESS:
+        readiness = json.loads(written)
+        for name, value in change.items():
+            if value is None:
+                del readiness[name]
+            elif isinstance(value, dict) and field.endswith("differs"):
+                readiness[name] |= value
+            else:
+                readiness[name] = value
+        publication.readiness.write_text(json.dumps(readiness))
+        with pytest.raises(source.SourceError, match=f"source readiness (?:{field})"):
+            publication.record(approved)
+        assert publication.documents() == documents
+    publication.readiness.write_text(written)
+    assert publication.record(approved)
+
+
 def test_record_refuses_an_unpublished_unattested_or_mislabeled_image(publication: Publication) -> None:
     documents = publication.documents()
     approved = publication.receipt()
@@ -709,8 +973,9 @@ def test_record_refuses_an_unpublished_unattested_or_mislabeled_image(publicatio
         publication.record(approved)
     (publication.fake / "gh-exit").write_text("0")
     config = publication.fake / "config"
-    config.write_text(config.read_text().replace(COMMIT, OTHER))
-    with pytest.raises(source.SourceError, match=f"image revision {OTHER}, expected {COMMIT}"):
+    commit = publication.identity["commit"]
+    config.write_text(config.read_text().replace(commit, OTHER))
+    with pytest.raises(source.SourceError, match=f"image revision {OTHER}, expected {commit}"):
         publication.record(approved)
     assert publication.documents() == documents
 
@@ -731,6 +996,50 @@ def test_record_refuses_unconfirmed_receipts_and_conflicting_rows(publication: P
     with pytest.raises(source.SourceError, match="already has another row"):
         publication.record(approved, "sha256:" + hashlib.sha256(b"{}").hexdigest())
     assert publication.documents() == documents
+
+
+LOOKUP_TOOL = """#!/bin/sh
+printf '%s %s\\n' "$(basename "$0")" "$*" >> "$FAKE_ROOT/calls"
+case "$(basename "$0") $*" in
+    "docker "*"--raw"*":latest") printf latest ;;
+    "docker "*"--format"*"@$STAGED") printf '%s\\n' "$LABEL" ;;
+    "docker "*"--format"*"@$LATEST" | "docker "*"--format"*":latest") printf '%s\\n' "$SIGNED" ;;
+    "gh attestation verify "*"--source-digest $SIGNED "*) ;;
+    "gh attestation verify "*"--source-digest "*) exit 1 ;;
+    "gh attestation verify "*) ;;
+    *) exit 1 ;;
+esac
+"""
+
+
+def test_lookup_instructions_follow_one_digest(tmp_path: Path) -> None:
+    resolve_tag, find_source = re.findall(r"```sh\n(.*?)```", (ROOT / source.INDEX).read_text(), re.S)
+    (tmp_path / "bin").mkdir()
+    for tool in ("docker", "gh"):
+        (tmp_path / "bin" / tool).write_text(LOOKUP_TOOL)
+        (tmp_path / "bin" / tool).chmod(0o755)
+    latest = "sha256:" + hashlib.sha256(b"latest").hexdigest()
+
+    def run(script: str, **env: str) -> tuple[int, list[str], list[str]]:
+        (tmp_path / "calls").write_text("")
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env={
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "FAKE_ROOT": str(tmp_path), "STAGED": DIGEST,
+            "LATEST": latest, "LABEL": COMMIT, "SIGNED": COMMIT} | env)
+        return result.returncode, result.stdout.splitlines(), (tmp_path / "calls").read_text().splitlines()
+
+    links = [f"https://github.com/simonliu99/portsnplugs/tree/{COMMIT}", f"{GITHUB}simonliu99/portsnplugs/tar.gz/{COMMIT}"]
+    code, output, calls = run(find_source, IMAGE_DIGEST=DIGEST)
+    assert (code, output) == (0, links)
+    assert len(calls) == 2 and all(DIGEST in call and "latest" not in call for call in calls)
+
+    code, output, _ = run(find_source, IMAGE_DIGEST=DIGEST, LABEL=OTHER)
+    assert code != 0 and output == []
+    code, output, calls = run(find_source)
+    assert code != 0 and output == [] and calls == []
+
+    code, output, calls = run(resolve_tag + find_source)
+    assert (code, output) == (0, [latest, *links])
+    assert sum(":latest" in call for call in calls) == 1 and len(calls) == 3
 
 
 def test_index_is_linked_and_replaces_the_tracker_link() -> None:

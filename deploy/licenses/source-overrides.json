@@ -33,7 +33,10 @@
     },
     "lucide-react==0.468.0": {
       "tag": "0.468.0",
-      "source_version": "0.0.1",
+      "version_source": {
+        "path": ".github/workflows/release.yml",
+        "line": "run: pnpm --filter ${{ matrix.package }} version --new-version ${{ needs.pre-release.outputs.VERSION }} --no-git-tag-version"
+      },
       "paths": ["icons/server.svg", "packages/lucide-react/scripts/exportTemplate.mjs"],
       "reason": "The registry entry names no commit. The tag's release workflow sets the package version from the tag."
     },
@@ -47,19 +50,22 @@
     },
     "react-style-singleton==2.2.3": {
       "tag": "v2.2.2",
-      "source_version": "2.2.2",
-      "same_build": "2.2.2",
-      "reason": "The registry's gitHead is not public and 2.2.3 has no tag. The published 2.2.2 and 2.2.3 archives differ only in package.json."
+      "same_build": {"version": "2.2.2", "package_fields": ["peerDependencies", "version"]},
+      "reason": "The registry's gitHead is not public and 2.2.3 has no tag. The published 2.2.2 and 2.2.3 archives have identical files except package.json, where only the version and the React peer dependency constraints differ."
     },
     "scheduler==0.26.0": {
-      "source_version": "0.25.0",
-      "paths": ["ReactVersions.js"],
+      "version_source": {"path": "ReactVersions.js", "line": "scheduler: '0.26.0',"},
       "reason": "React sets the published version during release. ReactVersions.js at the registry's gitHead maps scheduler to 0.26.0."
+    },
+    "tailwindcss==4.3.5": {
+      "paths": [
+        "packages/tailwindcss/index.css", "packages/tailwindcss/preflight.css", "packages/tailwindcss/theme.css"
+      ],
+      "reason": "The browser bundle uses the package's stylesheet. Its handwritten parts are at the package root, outside src."
     },
     "tslib==2.9.1": {
       "tag": "v2.9.1",
-      "handwritten": true,
-      "paths": ["tslib.js", "tslib.es6.js", "tslib.es6.mjs"],
+      "handwritten": ["tslib.js", "tslib.es6.js", "tslib.es6.mjs"],
       "reason": "The registry entry names no commit. The library files are written by hand and need no build."
     },
     "vite==7.3.8": {
@@ -77,20 +83,25 @@
     }
   },
   "pip-patches": {
-    "setuptools": "pkg_resources"
+    "setuptools==70.3.0 in pip==26.2.2": {
+      "patch": "tools/vendoring/patches/pkg_resources.patch",
+      "reason": "pip vendors only the pkg_resources package from setuptools and names the patch after that package."
+    }
   },
   "recipes": {
     "OpenSSL==4.1.1": {
       "repository": "pyca/infra",
       "commit": "aaac3e365ed9be0dcbc9cf015a4143b90ca28341",
       "paths": ["cryptography-linux/openssl-version.sh"],
-      "contains": "openssl-4.1.1"
+      "contains": "openssl-4.1.1",
+      "reason": "This repository builds the images for cryptography's Linux wheels, and they install the OpenSSL version this script names. The wheel does not record which image revision built it."
     },
     "libffi==3.4.6": {
       "repository": "python-cffi/cffi",
       "tag": "v2.0.0",
       "paths": [".github/workflows/ci.yaml"],
-      "contains": "libffi/archive/v3.4.6.tar.gz"
+      "contains": "libffi/archive/v3.4.6.tar.gz",
+      "reason": "The workflow at cffi's release tag builds its Linux wheels and names this libffi archive."
     }
   }
 }

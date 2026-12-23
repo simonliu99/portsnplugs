@@ -4,21 +4,23 @@ Each published image contains Debian packages, CPython, pip, Python packages, na
 
 ## Find the source of an image
 
-Find the digest in the table below. If you have a tag instead, read its digest from the registry.
+Start from the image's digest. If you already have one, set `IMAGE_DIGEST` to it, including the `sha256:` prefix. If you only have a tag, read its digest from the registry once and use that digest from then on, because a tag can move to another image.
 
 ```sh
-IMAGE=ghcr.io/simonliu99/portsnplugs:latest
-docker buildx imagetools inspect --raw "$IMAGE" | python3 -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+IMAGE_DIGEST=$(docker buildx imagetools inspect --raw ghcr.io/simonliu99/portsnplugs:latest | python3 -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
+echo "$IMAGE_DIGEST"
 ```
 
-A new digest is added to the table after its release finishes. If yours is not listed yet, read the commit that built the image from its `org.opencontainers.image.revision` label.
+Look for the digest in the table below. A new digest is added after its release finishes. If yours is not listed yet, find its source from the image itself. These commands read the commit from the image's label, require the signed build provenance of the same digest to name the same commit, and then print the project's source tree and archive. They need Docker and the GitHub CLI.
 
 ```sh
-IMAGE=ghcr.io/simonliu99/portsnplugs:latest
-docker buildx imagetools inspect --format '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE"
+IMAGE="ghcr.io/simonliu99/portsnplugs@${IMAGE_DIGEST:?set IMAGE_DIGEST to the image digest}"
+COMMIT=$(docker buildx imagetools inspect --format '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE") &&
+gh attestation verify "oci://$IMAGE" --bundle-from-oci --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/release-image.yml --predicate-type https://slsa.dev/provenance/v1 --source-digest "$COMMIT" --deny-self-hosted-runners &&
+printf '%s\n' "https://github.com/simonliu99/portsnplugs/tree/$COMMIT" "https://codeload.github.com/simonliu99/portsnplugs/tar.gz/$COMMIT"
 ```
 
-[Verify the image](DEPLOYMENT.md#verify-an-image) to confirm that the signed build provenance names the same commit. The project's source is at `https://github.com/simonliu99/portsnplugs/tree/` followed by that full commit ID.
+If the commands print no links, the label and the provenance do not agree or could not be read. Do not rely on the label alone.
 
 ## Read the source manifests
 

@@ -152,7 +152,7 @@ Review the proposed `base-image-amd64.json` and `base-image-arm64.json` against 
 
 ### Refresh the source manifests
 
-The [source index](RELEASE-SOURCE.md) depends on `deploy/licenses/release-sources.json` and `deploy/licenses/release-sources-debian.json`. They hold one row for each component in the base-image inventories and the application license audit. A changed version without a matching row fails `published-source-policy`. After approving an updated inventory or audit, set `RUN` to a new absolute directory on a disk with 2 GB free and generate the proposed files. The command downloads roughly 1 GB from public registries without credentials and starts no new download after 90 minutes.
+The [source index](RELEASE-SOURCE.md) depends on `deploy/licenses/release-sources.json` and `deploy/licenses/release-sources-debian.json`. They hold one row for each component in the base-image inventories and the application license audit. A changed version without a matching row fails `published-source-policy`. After approving an updated inventory or audit, set `RUN` to a new absolute directory on a disk with 2 GB free and generate the proposed files. The command downloads roughly 1 GB from public registries without credentials. A supervising process stops the whole run after 90 minutes and leaves no files.
 
 ```sh
 python3.13 -m scripts.check_published_source resolve --run "$RUN"
@@ -170,9 +170,9 @@ The resolver downloads each source from the committed version, commit or checksu
 | Rust crates | The crates.io archive at the checksum locked by the owning wheel or its Rust release |
 | Rust standard library and `compiler_builtins` | The Rust source release whose recorded commit matches the wheel's compiler |
 | Other native libraries | The GitHub archive of the exact commit, with a C or Cargo build file |
-| Browser packages | The GitHub archive of the commit named by the publisher's provenance, a reviewed release tag or the registry's `gitHead`, with authored code and a build script. A registry package alone is never enough. The provenance must name the locked archive's SHA-512 and the package's repository. Its signature is not verified. |
+| Browser packages | The GitHub archive of the commit named by the publisher's provenance, a reviewed release tag or the registry's `gitHead`, with authored code and a build script. TypeScript files count as authored, and JavaScript and CSS only under `src`. Other handwritten files need a reviewed entry that names them. A registry package alone is never enough. When the source states another version, a reviewed entry must name the line that sets the published version, or a neighboring release whose published files are identical except for named `package.json` fields. The provenance must name the locked archive's SHA-512 and the package's repository. Its signature is not verified. |
 
-`deploy/licenses/source-overrides.json` holds reviewed facts for exact versions that the registries do not supply. Each entry applies to one version, so an upgrade needs a new review. Record the reason in the entry.
+`deploy/licenses/source-overrides.json` holds reviewed facts for exact versions that the registries do not supply. Each entry applies to one version and must give its reason, so an upgrade needs a new review.
 
 The resolver lists a component whose source it cannot show under `unresolved` with the reason. An entry there passes the ordinary checks and fails release readiness by name. Take it to the owner. A failed connection stops the run instead, so rerun it. Check the committed files for release with the offline coverage command.
 
@@ -190,7 +190,7 @@ The owner runs these steps around [the release check](#check-the-release-candida
 python3.13 -m scripts.check_published_source release --tag "$VERSION" --run "$SOURCE_RUN"
 ```
 
-The command downloads the project archive for the tagged commit and compares its commit, paths, modes and contents with the tag. It then requires the parent commit's archive to fail that same check. Finally it downloads every component source again and compares the result with the committed manifests. It writes `source-readiness.json` only after everything passes. Exit 1 means the source is wrong or missing, and exit 2 means the check could not finish.
+The command downloads the project archive for the tagged commit and compares its commit, paths, modes and contents with the tag. It then requires the parent commit's archive to fail that same check. Finally it downloads every component source again and compares the result with the committed manifests. It has the same 90-minute limit, and `source-readiness.json` appears only after everything passes. Exit 1 means the source is wrong or missing, and exit 2 means the check could not finish.
 
 **Run the release check and publish.** Run the release check on the same tag. Compare the tag object, commit and tree in `source-readiness.json` with the `candidate` and `revision` lines in `receipt.txt` before asking for approval to push. Then follow [Publish the approved tag](#publish-the-approved-tag) through postflight.
 
@@ -200,7 +200,7 @@ The command downloads the project archive for the tagged commit and compares its
 python3.13 -m scripts.check_published_source record --readiness "$SOURCE_RUN/source-readiness.json" --release-check "$RUN" --receipt-sha256 "$RECEIPT_SHA256" --digest "$IMAGE_DIGEST"
 ```
 
-The command requires the same tag object, commit and tree in both receipts, both release check confirmations, the registry manifest and release tag at that digest, and valid build provenance. It adds one table row and `docs/release-sources/<tag>.json`. A matching rerun changes nothing, and a conflicting record is refused. Open a documentation pull request with those two files. After it merges, open every link in the new row as a signed-out visitor.
+The command requires the same tag object, commit and tree in both receipts, source locations, manifest digests and counts that match that commit, both release check confirmations, the registry manifest and release tag at that digest, and valid build provenance. It adds one table row and `docs/release-sources/<tag>.json`. A matching rerun changes nothing, and a conflicting record is refused. Open a documentation pull request with those two files. After it merges, open every link in the new row as a signed-out visitor.
 
 If the package is private, record the digest before making it public. If it is already public, people can pull the image before its row is merged. The source index tells them how to find the commit from the image itself, so check those instructions as a signed-out visitor before tagging. Keep the source of every digest that has been public. Take an older digest without a complete record to the owner before changing visibility.
 
