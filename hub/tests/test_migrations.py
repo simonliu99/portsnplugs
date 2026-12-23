@@ -182,6 +182,11 @@ def test_v9_database_keeps_every_reader_source(tmp_path: Path) -> None:
                         (f"rs-{number}", f'{{"community":"SYNTH-V9-{adapter}"}}'),
                     )
             conn.execute("INSERT INTO assets (id, kind, name) VALUES ('a9', 'switch', 'v3')")
+        schema = """
+            SELECT name, replace(replace(sql, '"', ''), '    -- ''bmc'' is reserved for the BMC reader (#16); no code accepts it yet.' || char(10), '')
+            FROM sqlite_schema WHERE tbl_name IN ('reader_sources', 'reader_credentials') AND sql IS NOT NULL
+        """
+        shipped = {name: sql for name, sql in conn.execute(schema)}
         before = dump(conn)
         assert [len(rows) for rows in before] == [4, 3, 4, 5]
         with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
@@ -190,6 +195,9 @@ def test_v9_database_keeps_every_reader_source(tmp_path: Path) -> None:
             migrate_site(conn, "v9", "live:v9")
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 10
         assert dump(conn) == before
+        rebuilt = {name: sql for name, sql in conn.execute(schema)}
+        assert rebuilt.pop("reader_sources").replace("'snmp-switch-v3', ", "") == shipped.pop("reader_sources")
+        assert rebuilt == shipped
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         conn.execute(insert, ("rs-9", "a9", "snmp-switch-v3", 1))
         for statement, refusal in (
