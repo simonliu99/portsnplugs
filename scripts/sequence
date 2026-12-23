@@ -209,7 +209,7 @@ for phase in "${steps[@]}"; do
         dependency-licenses-image-amd64)
             check "$phase" 55 deploy/tests/dependency-licenses.sh image "$amd64_image" linux/amd64 ;;
         base-image-notices-amd64)
-            check "$phase" 310 python3.13 -m deploy.tests.base_image_notices "$notice_mode" --image "$image" \
+            check "$phase" 310 python3.13 -m deploy.tests.base_image_notices "$notice_mode" --image "$amd64_image" \
                 --platform linux/amd64 --revision "$revision" --tree "$tree" --run "$run/base-image-amd64" --work "$work" ;;
         dependency-licenses-amd64)
             check "$phase" 720 deploy/tests/dependency-licenses.sh check-report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
