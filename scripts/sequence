@@ -62,6 +62,10 @@ printf 'load %s\n' "$(uptime)" >> "$summary"
 
 project="pn-$(basename "$run" | tr -cd 'a-z0-9' | cut -c1-25)-$$"
 image="portsnplugs:$project"
+amd64_image="portsnplugs:$project-amd64"
+amd64_started=
+notice_mode=check
+if [[ $focus == dependency-license-evidence ]]; then notice_mode=capture; fi
 container=
 completed=0
 deploy_entered=0
@@ -110,6 +114,25 @@ cleanup() {
             rc=1
         fi
     fi
+    if [[ -n "$amd64_started" ]]; then
+        local amd64_tags
+        amd64_tags=$(timeout -k 5 30 docker image ls --quiet --filter "reference=$amd64_image") || rc=1
+        if [[ -n "$amd64_tags" ]]; then
+            timeout -k 5 30 docker image rm "$amd64_image" >/dev/null || rc=1
+        fi
+        amd64_tags=$(timeout -k 5 30 docker image ls --quiet --filter "reference=$amd64_image") || rc=1
+        if [[ -z "$amd64_tags" ]]; then
+            printf 'Removed staged image tag %s\n' "$amd64_image" | tee -a "$summary"
+        else
+            rc=1
+        fi
+    fi
+    for arch in arm64 amd64; do
+        if [[ -e "$work/base-image-$arch.tar" ]]; then
+            rm "$work/base-image-$arch.tar" || rc=1
+            rc=1
+        fi
+    done
     if (( registered )); then rm -rf -- "$work" || rc=1; fi
     if (( completed != ${#steps[@]} )); then rc=1; fi
     printf 'steps: %s/%s completed\n' "$completed" "${#steps[@]}" | tee -a "$summary"
@@ -173,9 +196,21 @@ for phase in "${steps[@]}"; do
         image-metadata)
             check "$phase" 30 deploy/tests/image-labels.sh "$image" "$revision" ;;
         dependency-licenses-image)
-            check "$phase" 55 deploy/tests/dependency-licenses.sh image "$image" ;;
+            check "$phase" 55 deploy/tests/dependency-licenses.sh image "$image" linux/arm64 ;;
+        base-image-notices-arm64)
+            check "$phase" 310 python3.13 -m deploy.tests.base_image_notices "$notice_mode" --image "$image" \
+                --platform linux/arm64 --revision "$revision" --tree "$tree" --run "$run/base-image-arm64" --work "$work" ;;
         dependency-licenses-arm64)
             check "$phase" 720 deploy/tests/dependency-licenses.sh check-report linux/arm64 "$run/dependency-licenses/linux-arm64" ;;
+        image-amd64)
+            amd64_started=1
+            step "$phase" 720 docker buildx build --platform linux/amd64 --load \
+                --build-arg "VCS_REF=$revision" --file deploy/Dockerfile --tag "$amd64_image" . ;;
+        dependency-licenses-image-amd64)
+            check "$phase" 55 deploy/tests/dependency-licenses.sh image "$amd64_image" linux/amd64 ;;
+        base-image-notices-amd64)
+            check "$phase" 310 python3.13 -m deploy.tests.base_image_notices "$notice_mode" --image "$amd64_image" \
+                --platform linux/amd64 --revision "$revision" --tree "$tree" --run "$run/base-image-amd64" --work "$work" ;;
         dependency-licenses-amd64)
             check "$phase" 720 deploy/tests/dependency-licenses.sh check-report linux/amd64 "$run/dependency-licenses/linux-amd64" ;;
         dependency-license-report-arm64)
@@ -231,7 +266,7 @@ for phase in "${steps[@]}"; do
                 bmc-generation)
                     tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
-                dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py) ;;
+                dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py hub/tests/test_base_image_notices.py) ;;
                 sequence-python) tests=(hub/tests/test_sequence_python.py) ;;
                 sequence-validation) tests=(hub/tests/test_sequence_validation.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;

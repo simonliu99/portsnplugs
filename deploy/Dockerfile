@@ -37,10 +37,11 @@ COPY fixtures /app/fixtures
 RUN chmod 0644 /app/fixtures/generic/site.json
 COPY --from=web /build/dist /app/web/dist
 COPY LICENSE /app/licenses/LICENSE
+COPY deploy/licenses/notices/base/cpython/ /app/licenses/base/cpython/
 COPY web/src/components/ui/LICENSE-shadcn-ui.md /app/licenses/shadcn-ui.md
 COPY --from=dependency-license-report /THIRD-PARTY-NOTICES.txt /app/licenses/THIRD-PARTY-NOTICES.txt
 COPY --from=dependency-license-report /THIRD-PARTY-WEB-NOTICES.txt /app/web/dist/assets/THIRD-PARTY-WEB-NOTICES.txt
-RUN mkdir /data && chown 10001:10001 /data
+RUN ln -s GFDL-1.3 /usr/share/common-licenses/GFDL-3 && mkdir /data && chown 10001:10001 /data
 ARG VCS_REF
 LABEL org.opencontainers.image.revision="$VCS_REF" \
       org.opencontainers.image.source="https://github.com/simonliu99/portsnplugs" \
