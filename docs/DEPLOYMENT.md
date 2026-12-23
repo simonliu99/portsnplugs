@@ -229,6 +229,8 @@ Saving a source or changing the switch's management address disables it. Enable 
 
 The hub reads these switches with SHA-1 authentication and AES-128-CFB encryption. SNMPv3 sends the username in clear text. The hub stores the username and two keys derived from the passphrases, encrypted with a key file. It never stores a passphrase. Reload any Sources page that was open before the upgrade that added SNMPv3.
 
+These reads have been tested only against synthetic SNMPv3 agents, not a Dell switch. Three things are unconfirmed: that a user with no context set can read the required tables, that **Burned In MAC** is the bridge MAC address the switch reports, and that the switch raises its SNMP boot count on each reload. The steps below check the first two. After the next planned reload, check that the source returns to **Fresh** without a hub restart.
+
 Create the [key file](#snmpv3-key) first. Then commission each switch:
 
 1. On the switch, create a read-only user that requires authentication and encryption, with SHA-1 and AES-128-CFB, and restrict it to the hub's IP address. Use printable ASCII for the username and passphrases. The hub accepts usernames of 1 to 32 characters and passphrases of 8 to 64. Check the switch's own limits first. The Dell OS9 guides specify 8 to 20 characters for each passphrase, and the Z9100-ON guide limits the username to 20. Use the site's approved authorization check to verify that the switch refuses a write and an unencrypted read.
@@ -250,17 +252,21 @@ The key file holds 64 hexadecimal digits. The hub reads it once when it starts. 
 ```sh
 export PORTSNPLUGS_SNMPV3_KEY_DIR=/srv/portsnplugs-keys/snmpv3
 sudo install -d -m 0700 -o root -g root /srv/portsnplugs-keys
-sudo install -d -m 0700 -o 10001 -g 10001 "$PORTSNPLUGS_SNMPV3_KEY_DIR"
-openssl rand -hex 32 | sudo sh -ec 'umask 077; set -C; cat > "$1"; chown 10001:10001 "$1"; chmod 0400 "$1"' sh "$PORTSNPLUGS_SNMPV3_KEY_DIR/key"
-sudo grep -Ecx '[0-9a-f]{64}' "$PORTSNPLUGS_SNMPV3_KEY_DIR/key"
+sudo install -d -m 0700 -o 10001 -g 10001 "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}"
+openssl rand -hex 32 | sudo sh -ec 'umask 077; set -C; cat > "$1"; chown 10001:10001 "$1"; chmod 0400 "$1"' sh "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
+sudo grep -Ecx '[0-9a-f]{64}' "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
 ```
 
-Keep one copy in protected storage that your backups do not include. Anyone with both the key and a backup can recover the SNMPv3 credentials. Set `KEY_COPY_DIR` to a directory on that storage.
+Keep one copy of each key in protected storage that your backups do not include. Anyone with both the key and a backup can recover the SNMPv3 credentials. Set `KEY_COPY` to a file in its own directory on that storage. The last command refuses to replace an existing copy.
 
 ```sh
-KEY_COPY_DIR=/srv/portsnplugs-key-copy
-sudo install -d -m 0700 -o root -g root "$KEY_COPY_DIR"
-sudo install -m 0400 -o root -g root "$PORTSNPLUGS_SNMPV3_KEY_DIR/key" "$KEY_COPY_DIR/snmpv3-key"
+KEY_COPY=/srv/portsnplugs-key-copy/snmpv3-key
+(
+set -eu
+: "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}" "${KEY_COPY:?}"
+sudo install -d -m 0700 -o root -g root "$(dirname "$KEY_COPY")"
+sudo sh -ec 'umask 077; set -C; cat < "$1" > "$2"; chown root:root "$2"; chmod 0400 "$2"' sh "$PORTSNPLUGS_SNMPV3_KEY_DIR/key" "$KEY_COPY"
+)
 ```
 
 Define `serving_compose` as shown under [Serving command](#serving-command), with the certificate override if the site uses one, and recreate the hub.
@@ -269,27 +275,42 @@ Define `serving_compose` as shown under [Serving command](#serving-command), wit
 serving_compose up -d --wait --pull never hub
 ```
 
-If the hub cannot use the key file, only SNMPv3 sources stop. They show **Credentials cannot be opened**, and saving SNMPv3 credentials is refused. The container log names the reason. If the key directory itself is missing, Docker refuses to start the hub. Put the directory back, or unset `PORTSNPLUGS_SNMPV3_KEY_DIR` to start without SNMPv3 reads.
+If the hub cannot use the key file, only SNMPv3 sources stop. They show **Credentials cannot be opened**, and saving SNMPv3 credentials is refused. The container log names the reason, but it does not report a missing file until the site has an SNMPv3 source. If the key directory itself is missing, Docker refuses to start the hub. Put the directory back, or unset `PORTSNPLUGS_SNMPV3_KEY_DIR` to start without SNMPv3 reads.
 
-To put the same key back from the copy, install it and restart the hub. The saved credentials open again.
+#### Put the same key back
+
+Set `PORTSNPLUGS_SNMPV3_KEY_DIR` as above and `KEY_COPY` to the copy of the key that encrypted the saved credentials, and define `serving_compose` with the site's settings. If the key directory is gone, run the first three key creation commands above. If an unusable key file is still there, move it aside. Nothing here deletes it.
 
 ```sh
-sudo install -m 0400 -o 10001 -g 10001 "$KEY_COPY_DIR/snmpv3-key" "$PORTSNPLUGS_SNMPV3_KEY_DIR/key"
-serving_compose restart hub
+sudo mv -n "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key.$(date +%s)"
+```
+
+Install the copy and recreate the hub. These commands refuse to replace a key file. A restart is not enough, because it cannot add the key mount to a hub that started without it. The saved credentials open again.
+
+```sh
+(
+set -eu
+: "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}" "${KEY_COPY:?}"
+sudo sh -ec 'umask 077; set -C; cat < "$1" > "$2"; chown 10001:10001 "$2"; chmod 0400 "$2"' sh "$KEY_COPY" "$PORTSNPLUGS_SNMPV3_KEY_DIR/key"
+serving_compose up -d --wait --pull never --force-recreate hub
+)
 ```
 
 #### Replace the key
 
-A new key cannot open credentials saved with the old one. Have the username and passphrases of every SNMPv3 switch ready. If the old key may have leaked, change the passphrases on the switches too. Keep the old copy as long as you might restore a backup made with it, and store the new copy under another name.
+A new key cannot open credentials saved with the old one. Have the username and passphrases of every SNMPv3 switch ready. If the old key may have leaked, change the passphrases on the switches too. Keep the old copy as long as you might restore a backup made with it.
 
-Remove the current file, run the key creation commands above again, and restart the hub.
+1. If the current key is still there, set `KEY_COPY` to its copy and run the command below. It prints `Removed` only if the copy has the same bytes. Otherwise it changes nothing. If the copy is missing, make one first. If the current key is damaged, [move it aside](#put-the-same-key-back) instead.
+2. Run the [key creation commands](#snmpv3-key) again.
+3. Run the copy commands there again with a new file name in `KEY_COPY`.
+4. Recreate the hub with the second command below.
 
 ```sh
-sudo rm -f "$PORTSNPLUGS_SNMPV3_KEY_DIR/key"
+sudo sh -c '[ ! "$1" -ef "$2" ] && cmp "$1" "$2" && rm -f "$2" && echo Removed' sh "${KEY_COPY:?}" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
 ```
 
 ```sh
-serving_compose restart hub
+serving_compose up -d --wait --pull never --force-recreate hub
 ```
 
 For each SNMPv3 source, select **Edit**, enter the username and both passphrases, save, and select **Enable**. Other readers resume when the hub starts.
@@ -300,7 +321,7 @@ A restore pauses every SNMPv3 source that has ever been enabled. Each one shows 
 
 1. Put the key directory in place if you kept it. The backup and restore commands never mount it.
 2. Restore as described under [Restore](#restore), and start the hub with `serving_compose`.
-3. For each SNMPv3 source, compare the IP address and engine ID with the switch. If the row says **Credentials cannot be opened**, enter the username and both passphrases again.
+3. For each SNMPv3 source, compare the IP address and engine ID with the switch. If the row says **Credentials cannot be opened**, [put back](#put-the-same-key-back) the key in use when the backup was made, or enter the username and both passphrases again.
 4. Select **Enable**. The hub checks the engine and the confirmed bridge MAC address before it resumes reads.
 
 #### When an SNMPv3 read fails
@@ -309,7 +330,7 @@ Sources shows **Source read failed** for every cause. To see which one, select *
 
 **No valid reply arrived in time.** The hub cannot tell a wrong credential from a lost reply. Check that the hub can reach the switch, the switch's access rules, the local engine ID, the username, that the user has SHA-1 and AES-128-CFB, and both passphrases.
 
-**The switch reported an earlier boot count or time than before.** The hub refuses these replies, because an old recorded reply looks the same. This failure code is `engine_time`. The last reading stays visible and ages. Check on the console that this is the expected switch and why its count went back, then restart the hub and select **Enable**.
+**The switch reported an earlier boot count or time than before.** The hub refuses these replies, because an old recorded reply looks the same. This failure code is `engine_time`. The last reading stays visible and ages. Check on the console that this is the expected switch and why its count went back, then restart the hub and select **Enable**. If this follows every reload, the switch is not keeping its boot count, and each reload needs the same steps.
 
 ```sh
 serving_compose restart hub

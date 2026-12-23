@@ -1,7 +1,8 @@
 """Run the deployment guide's serving, SNMPv3 key, backup, upgrade and restore commands for a site with TLS.
 
 Every block comes from docs/DEPLOYMENT.md and runs in a scratch directory. `docker` is a double that records each
-call with the content of its Compose files. `sudo`, `install` and `chown` record the owner and keep the caller's.
+call with the content of its Compose files. `sudo` records its use. `install` and `chown` record the owner and keep
+the caller's.
 """
 
 import json
@@ -50,7 +51,7 @@ with open(os.environ["GUIDE_OWNERS"], "a") as log:
     log.write(json.dumps([path, owner["-o"], owner["-g"]]) + "\\n")
 os.execv(command[0], command)
 """,
-    "sudo": '#!/bin/sh\nexec "$@"\n',
+    "sudo": '#!/bin/sh\nprintf "%s\\n" "$1" >> "$GUIDE_SUDO"\nexec "$@"\n',
 }
 
 
@@ -65,7 +66,7 @@ def blocks(guide: str, heading: str) -> list[str]:
 class Run:
     def __init__(self, guide: str, root: Path) -> None:
         self.guide, self.root = guide, root
-        self.log, self.owners = root / "docker.jsonl", root / "owners.jsonl"
+        self.log, self.owners, self.sudo = root / "docker.jsonl", root / "owners.jsonl", root / "sudo.log"
         self.key = root / "srv/portsnplugs-keys/snmpv3/key"
         self.copy = root / "srv/portsnplugs-key-copy/snmpv3-key"
         tools = root / "bin"
@@ -76,20 +77,113 @@ class Run:
             (tools / name).chmod(0o755)
         self.env = {
             "PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(root), "TMPDIR": str(root),
-            "GUIDE_LOG": str(self.log), "GUIDE_OWNERS": str(self.owners),
+            "GUIDE_LOG": str(self.log), "GUIDE_OWNERS": str(self.owners), "GUIDE_SUDO": str(self.sudo),
         }
 
-    def shell(self, *parts: str, shell: str = "bash") -> subprocess.CompletedProcess[str]:
+    def shell(self, *parts: str, shell: str = "bash", options: str = "set -eu") -> subprocess.CompletedProcess[str]:
         self.log.write_text("")
-        script = "set -eu\n" + "\n".join(parts).replace("/srv/", f"{self.root}/srv/")
+        self.owners.write_text("")
+        self.sudo.write_text("")
+        script = "\n".join((options, *parts)).replace("/srv/", f"{self.root}/srv/")
         return subprocess.run([shell, "-c", script], env=self.env, capture_output=True, text=True, timeout=60)
 
     def calls(self) -> list[dict[str, list[str]]]:
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def files(self) -> dict[str, bytes]:
+        return {str(path): path.read_bytes() for path in sorted((self.root / "srv").rglob("*")) if path.is_file()}
+
 
 def mounts(call: dict[str, list[str]]) -> tuple[bool, bool]:
     return all(target in call["content"] for target in TLS_TARGETS), KEY_TARGET in call["content"]
+
+
+def verify_key_changes(
+    run: Run, site: tuple[str, ...], folder: str, create: str, copy: str, aside: str, put_back: str, remove: str,
+    replaced: str,
+) -> None:
+    first_name = "KEY_COPY=/srv/portsnplugs-key-copy/snmpv3-key"
+    second_name, absent_name = f"{first_name}-2", f"{first_name}-absent"
+    live_name = "KEY_COPY=/srv/portsnplugs-keys/snmpv3/key"
+    assert first_name in copy, "The copy commands must set the copy file"
+    first, second = run.key.read_text(), "5b" * 32 + "\n"
+    other = run.copy.with_name("snmpv3-key-2")
+    other.write_text(second)
+    run.copy.chmod(0o600)
+
+    def refuse(claim: str, *parts: str, privileged: bool = True) -> None:
+        for shell in ("bash", "sh"):
+            before = run.files()
+            result = run.shell(*parts, shell=shell, options="")
+            assert result.returncode != 0 and run.files() == before, claim
+            assert not run.calls(), f"{claim}: a refused command must not reach Docker"
+            assert privileged or not run.sudo.read_text(), f"{claim}: nothing privileged may run"
+            shown = result.stdout + result.stderr + run.log.read_text()
+            assert shown.strip() and not any(value.strip() in shown for value in (first, second)), (
+                f"{claim}: the refusal must be reported without a key"
+            )
+
+    refuse("Copying a key must not replace an earlier copy", *site, folder, copy.replace(first_name, second_name))
+    refuse("Putting a key back must not replace the current key", *site, folder, second_name, put_back)
+    refuse("Removing the key needs its copy", *site, folder, absent_name, remove)
+    refuse("Removing the key needs a copy with the same bytes", *site, folder, second_name, remove)
+    unset_folder, unset_copy = "unset PORTSNPLUGS_SNMPV3_KEY_DIR", "unset KEY_COPY"
+    for name, body in (("copy", copy), ("put back", put_back), ("remove", remove)):
+        refuse(f"An unset key directory must stop {name}", *site, unset_folder, first_name, body, privileged=False)
+        body = body.replace(first_name, unset_copy)
+        refuse(f"An unset copy file must stop {name}", *site, folder, unset_copy, body, privileged=False)
+    refuse("An unset key directory must stop move aside", *site, unset_folder, aside, privileged=False)
+    creation = [line for line in create.splitlines() if "PORTSNPLUGS_SNMPV3_KEY_DIR" in line and line not in folder]
+    assert len(creation) == 3, "The key commands use the key directory three times"
+    for line in creation:
+        refuse("An unset key directory must stop creation", *site, unset_folder, line, privileged=False)
+    before = run.files()
+    result = run.shell(*site, folder, live_name, remove, options="")
+    assert result.returncode != 0 and run.files() == before, "The current key is not its own copy"
+
+    run.key.unlink()
+    refuse("A missing copy must not leave a key file", *site, folder, absent_name, put_back)
+    run.key.write_text(first)
+    other.unlink()
+
+    removed = run.shell(*site, folder, first_name, remove)
+    assert removed.returncode == 0 and removed.stdout == "Removed\n" and not removed.stderr, "key removal"
+    assert not run.key.exists(), "The current key must be gone before a new one is created"
+    result = run.shell(*site, create, copy.replace(first_name, second_name), replaced)
+    assert result.returncode == 0, result.stderr
+    second = run.key.read_text()
+    assert second != first and run.copy.read_text() == first, "key replacement keeps the old copy"
+    assert other.read_text() == second, "key replacement keeps a copy of the new key"
+    require_recreated(run, "The hub must be recreated with every serving file after a key is replaced")
+
+    run.key.chmod(0o600)
+    run.key.write_text("damaged\n")
+    refuse("A damaged key does not match its copy", *site, folder, second_name, remove)
+    refuse("Putting a key back must not replace a damaged file", *site, folder, second_name, put_back)
+    for name, expected in ((second_name, second), (first_name, first)):
+        moved, kept = run.key.read_bytes(), len(run.files())
+        if expected == second:
+            result = run.shell(*site, folder, aside)
+            assert result.returncode == 0 and not run.key.exists(), "An unusable key must move aside"
+            assert len(run.files()) == kept and moved in run.files().values(), "Moving a key aside must keep its bytes"
+        else:
+            result = run.shell(*site, folder, second_name, remove)
+            assert result.returncode == 0, result.stderr
+        running = run.shell(*site, "serving_compose up -d hub")
+        assert running.returncode == 0 and mounts(run.calls()[-1]) == (True, False), "The hub must start without the key"
+        result = run.shell(*site, folder, name, put_back)
+        assert result.returncode == 0, result.stderr
+        assert not result.stdout and not result.stderr, "Putting a key back must print nothing"
+        assert run.key.read_text() == expected, "key put back from its copy"
+        assert stat.S_IMODE(run.key.stat().st_mode) == 0o400, "mode of the key put back"
+        assert json.loads(run.owners.read_text()) == [str(run.key), "10001", "10001"], "owner of the key put back"
+        require_recreated(run, "The hub must be recreated with every serving file after a key is put back")
+    assert (run.copy.read_text(), other.read_text()) == (first, second), "Both key copies must stay"
+
+
+def require_recreated(run: Run, claim: str) -> None:
+    call = run.calls()[-1]
+    assert "up" in call["words"] and "--force-recreate" in call["words"] and call["files"] == [BASE, TLS, V3], claim
 
 
 def verify(guide: str, root: Path) -> None:
@@ -98,8 +192,9 @@ def verify(guide: str, root: Path) -> None:
     helper = start_block.split("hub_compose pull hub\n")[0]
     certificate, recreate = blocks(guide, "## Certificate")
     serving, = blocks(guide, "## Serving command")
-    create, copy, start, put_back = blocks(guide, "#### SNMPv3 key")
-    remove, restart = blocks(guide, "#### Replace the key")
+    create, copy, start = blocks(guide, "#### SNMPv3 key")
+    aside, put_back = blocks(guide, "#### Put the same key back")
+    remove, replaced = blocks(guide, "#### Replace the key")
     backup, nightly = blocks(guide, "## Back up")
     upgrade, = blocks(guide, "## Upgrade")
     fresh, occupied = blocks(guide, "## Restore")
@@ -108,7 +203,6 @@ def verify(guide: str, root: Path) -> None:
     folder = "export PORTSNPLUGS_SNMPV3_KEY_DIR=/srv/portsnplugs-keys/snmpv3\n"
     assert folder in create, "The key commands must set the key directory"
 
-    # Every combination, and the shells an operator may use. A site with only TLS keeps its earlier files.
     for shell in ("bash", "sh"):
         for settings, files in (
             ("", [BASE]), (certificate, [BASE, TLS]), (folder, [BASE, V3]), (certificate + folder, [BASE, TLS, V3]),
@@ -131,26 +225,18 @@ def verify(guide: str, root: Path) -> None:
     assert [owners[str(path)] for path in modes] == [hub, hub, admin, admin, admin], "key file and directory owners"
     assert key.strip() not in run.log.read_text(), "The key reached a Docker command"
 
-    # The double has no root access, so make the file writable. Only the command's own check can refuse.
     run.key.chmod(0o600)
     again = run.shell(*site, create)
     assert again.returncode != 0 and run.key.read_text() == key, "Creating a key must not replace an existing one"
-    run.key.unlink()
-    result = run.shell(*site, folder, "KEY_COPY_DIR=/srv/portsnplugs-key-copy", put_back)
-    assert result.returncode == 0, result.stderr
-    assert run.key.read_text() == key and stat.S_IMODE(run.key.stat().st_mode) == 0o400, "key put back from the copy"
-    result = run.shell(*site, folder, remove, create, restart)
-    assert result.returncode == 0, result.stderr
-    assert run.key.read_text() != key and run.copy.read_text() == key, "key replacement keeps the old copy"
+    verify_key_changes(run, site, folder, create, copy, aside, put_back, remove, replaced)
 
-    # The rest of the guide on a site that uses both TLS and SNMPv3.
-    result = run.shell(*site, folder, recreate, start, restart, clock, machine, backup, nightly, upgrade, fresh, occupied)
+    result = run.shell(*site, folder, recreate, start, replaced, clock, machine, backup, nightly, upgrade, fresh, occupied)
     assert result.returncode == 0, result.stderr
     calls = [call for call in run.calls() if call["words"][0] == "compose"]
     maintain = [call for call in calls if "run" in call["words"]]
     serve = [call for call in calls if "run" not in call["words"]]
     verbs = [next(word for word in call["words"] if word in ("up", "restart", "stop", "ps", "pull")) for call in serve]
-    assert sorted(verbs) == ["ps", "ps", "pull", "restart", "restart", "stop"] + ["up"] * 6, verbs
+    assert sorted(verbs) == ["ps", "ps", "pull", "restart", "stop"] + ["up"] * 7, verbs
     assert all(mounts(call) == (True, True) for call in serve), "serving must mount the certificate and the key"
     kinds = [next(word for word in call["words"] if word in ("backup", "restore")) for call in maintain]
     assert sorted(kinds) == ["backup"] * 4 + ["restore"] * 2, kinds
@@ -174,6 +260,7 @@ ONE_FILE = """serving_compose() {
     fi
 }
 """
+RECREATE = "serving_compose up -d --wait --pull never --force-recreate hub"
 CONTROLS = (
     ("one serving file only", SERVING, ONE_FILE, "serving command must keep every configured Compose file"),
     ("backup mounts the key", "hub_compose -f deploy/compose.backup.yaml",
@@ -181,6 +268,10 @@ CONTROLS = (
     ("restore mounts the key", "hub_compose -f deploy/compose.restore.yaml",
      f"hub_compose -f {V3} -f deploy/compose.restore.yaml", "backup and restore must not mount the key"),
     ("key creation replaces a key", "set -C; ", "", "Creating a key must not replace an existing one"),
+    ("a restart after a key is put back", f"{RECREATE}\n)", "serving_compose restart hub\n)",
+     "The hub must be recreated with every serving file after a key is put back"),
+    ("a restart after a key is replaced", f"```sh\n{RECREATE}\n```", "```sh\nserving_compose restart hub\n```",
+     "The hub must be recreated with every serving file after a key is replaced"),
 )
 for name, before, after, expected in CONTROLS:
     assert before in guide, f"control {name} did not select a guide command"
