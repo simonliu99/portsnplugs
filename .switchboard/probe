@@ -139,7 +139,7 @@ print(".".join(map(str, sys.version_info[:3])))
         report "$python" unverified
     fi
 done
-if [[ -n "$release_python" ]] && archive_row=$(bounded "$release_python" -IB -c '
+if [[ -n "$release_python" ]] && archive_row=$(bounded "$release_python" -IBS -c '
 import sys
 sys.path.insert(0, ".")
 from scripts import release_check

@@ -15,6 +15,8 @@ Shared rules and skills: the user-level install of `simonliu99/agent-workflow` (
   ~/Code/agent-workflow/scripts/run-queue submit --task sequence-step --project portsnplugs --purpose <purpose> --class focused --resource mac-heavy [--resource docker-dev] --os darwin --backstop <s> --quiet 600 --head <full sha> --issue simonliu99/portsnplugs#<n> --notify "$PASEO_AGENT_ID" -- scripts/sequence --case <name>
   ```
 
+  Use a backstop of at least 600 seconds for the worker command because the quiet limit cannot exceed it. For example, use 600 for `docs-smoke` and 2400 for `portable-checks`.
+
   The integrator runs the full sequence on the merge tree of one pull request or one train (Shared gate). That run is the gate. It is submitted from the repository checkout, with a train's heads in order. The whole gate gets 3600 seconds, and each step keeps its own limit.
 
   ```sh

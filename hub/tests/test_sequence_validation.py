@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 import pytest
@@ -371,7 +372,9 @@ esac
     assert sorted(observed) == sorted(expected_rows), f"expected {sorted(expected_rows)}, observed {observed}"
 
 
-def probe_archive_row(tmp_path: Path, cached: bytes | None, cache: str = ".cache") -> str:
+def probe_archive_row(
+    tmp_path: Path, cached: bytes | None, cache: str = ".cache", python: str = sys.executable,
+) -> str:
     archive_bytes = b"synthetic scanner archive"
     checkout = tmp_path / "checkout"
     (checkout / "scripts").mkdir(parents=True)
@@ -395,7 +398,7 @@ def probe_archive_row(tmp_path: Path, cached: bytes | None, cache: str = ".cache
     out.mkdir()
     env = {
         "HOME": str(home), "RUN_QUEUE_OUT": str(out), "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "PROBE_PYTHON": sys.executable,
+        "PROBE_PYTHON": python,
     }
     if cache != ".cache":
         env["XDG_CACHE_HOME"] = str(home / cache)
@@ -418,6 +421,16 @@ def test_probe_reports_available_scanner_archive(tmp_path: Path, cache: str) -> 
 
 def test_probe_reports_missing_scanner_archive(tmp_path: Path) -> None:
     row = probe_archive_row(tmp_path, None)
+    assert row == f"gitleaks-archive\tmissing\t{release_check.archive_pin()[0]}"
+
+
+def test_probe_ignores_installed_scripts_package(tmp_path: Path) -> None:
+    environment = tmp_path / "environment"
+    venv.create(environment, with_pip=False)
+    [site_packages] = environment.glob("lib/python3.13/site-packages")
+    (site_packages / "scripts").mkdir()
+    (site_packages / "scripts/__init__.py").write_text('print("available\\toutside-package")\nraise SystemExit(0)\n')
+    row = probe_archive_row(tmp_path, None, python=str(environment / "bin/python3.13"))
     assert row == f"gitleaks-archive\tmissing\t{release_check.archive_pin()[0]}"
 
 
