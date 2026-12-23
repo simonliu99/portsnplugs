@@ -1,13 +1,16 @@
 import logging
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from hub import backup
+from deploy.tests import operator_controls_isolation as isolation
+from hub import backup, db
 from hub.app import create_app
-from hub.db import connect
+from hub.db import connect, transaction
 from hub.tests.operator_controls import journal
 from hub.tests.operator_controls.harness import PREFIX
 from hub.tests.operator_controls.peer import OUTLET
@@ -124,25 +127,78 @@ def test_operator_proof_and_credentials_stay_out_of_metadata(
             assert secret not in exported
 
 
-def test_operator_ongoing_isolation_allows_stock_route_growth(tmp_path: Path) -> None:
-    from deploy.tests.operator_controls_isolation import verify_isolation
+@dataclass
+class Packaged:
+    app: FastAPI
+    root: Path
+    database: Path
 
+    def check(self) -> None:
+        isolation.verify_isolation(self.app, self.root, self.database)
+
+
+@pytest.fixture
+def packaged(tmp_path: Path) -> Packaged:
     static = tmp_path / "web" / "dist"
     (static / "assets").mkdir(parents=True)
     (static / "index.html").write_text("<title>Synthetic stock artifact fixture</title>")
-    entry = static / "assets" / "index-12345678.js"
-    entry.write_text("export const stock = 1")
+    (static / "assets" / "index-12345678.js").write_text("export const stock = 1")
     app = create_app(fixture="dual", origin=ORIGIN, machine_enabled=True, static=static)
+    case = Packaged(app, tmp_path, seeded(tmp_path / "data"))
+    case.check()
+    return case
 
-    @app.get("/api/v1/another-stock-view")
+
+def ship_migration(case: Packaged, monkeypatch: pytest.MonkeyPatch, statement: str) -> None:
+    added = case.root / "added.sql"
+    added.write_text(statement)
+    shipped = (*db.MIGRATIONS, added)
+    for module in (db, isolation):
+        monkeypatch.setattr(module, "MIGRATIONS", shipped)
+    with closing(connect(case.database)) as conn, transaction(conn, write=True):
+        db.migrate(conn, len(shipped) - 1, target=len(shipped))
+
+
+def test_operator_ongoing_isolation_allows_stock_growth(packaged: Packaged, monkeypatch: pytest.MonkeyPatch) -> None:
+    @packaged.app.get("/api/v1/another-stock-view")
     def stock_read() -> dict[str, str]:
         return {"label": "synthetic new stock view"}
 
-    verify_isolation(app, tmp_path)
-    entry.write_text(f"export const forbidden = {PREFIX!r}")
-    with pytest.raises(AssertionError, match="Synthetic browser entry"):
-        verify_isolation(app, tmp_path)
-    entry.write_text("export const stock = 1")
-    app.add_api_route(PREFIX + "/synthetic-case", stock_read, methods=["GET"])
+    (packaged.root / "web/dist/assets/nested").mkdir()
+    (packaged.root / "web/dist/assets/nested/stock.html").write_text("<title>Unlisted stock page</title>")
+    ship_migration(packaged, monkeypatch, "CREATE TABLE another_stock_table (value TEXT) STRICT;\n")
+    packaged.check()
+
+
+def test_operator_ongoing_isolation_refuses_control_route(packaged: Packaged) -> None:
+    packaged.app.add_api_route(PREFIX + "/synthetic-case", lambda: {}, methods=["GET"])
     with pytest.raises(AssertionError, match="Synthetic route in stock application"):
-        verify_isolation(app, tmp_path)
+        packaged.check()
+
+
+@pytest.mark.parametrize(("name", "content"), [
+    ("assets/index-12345678.js", f"export const forbidden = {PREFIX!r}"),
+    ("assets/nested/page.html", f"<script>fetch({PREFIX!r})</script>"),
+    ("assets/operator-controls/index.html", "<title>Synthetic controls</title>"),
+    (".vite/manifest.json", '{"e2e/operator-controls/index.html": {}}'),
+], ids=("listed-script", "unlisted-page", "unlisted-name", "manifest"))
+def test_operator_ongoing_isolation_refuses_served_entry(packaged: Packaged, name: str, content: str) -> None:
+    file = packaged.root / "web/dist" / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(content)
+    with pytest.raises(AssertionError, match="Synthetic browser entry"):
+        packaged.check()
+
+
+def test_operator_ongoing_isolation_refuses_installed_tables(packaged: Packaged) -> None:
+    journal.install(packaged.database)
+    with pytest.raises(AssertionError, match="Database catalog differs from the shipped schema"):
+        packaged.check()
+
+
+def test_operator_ongoing_isolation_refuses_shipped_control_table(
+    packaged: Packaged, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ship_migration(packaged, monkeypatch, "CREATE TABLE test_control_context (value TEXT) STRICT;\n")
+    with pytest.raises(AssertionError, match="Synthetic table in the shipped schema"):
+        packaged.check()
