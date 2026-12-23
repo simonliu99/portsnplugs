@@ -26,7 +26,6 @@ from deploy.tests.release_check_runner import (
     case,
     python_header,
     rewrite_env,
-    spaced,
 )
 from scripts import release_check as rc
 
@@ -610,8 +609,3 @@ def stand_in_lifetime(f: Fixture, label: str) -> None:
             os.close(reader)
         ended = select.select([owner.stdout], [], [], 30)[0]
         assert ended and not owner.stdout.read(), "stand-in outlived its limit after losing its owner and reader"
-
-
-case("D3r")(spaced(documented_push, "P9b"))
-case("D3s")(spaced(checker_interruption, "D3h"))
-case("D3t")(spaced(interrupt_during_launch, "D3d"))

@@ -613,9 +613,6 @@ raise SystemExit(10)
     f.check(2, reason, scanner=fake)
 
 
-case("S28")(runner.spaced(fake_report, "S3"))
-
-
 @case("S5a", "S5b", "S5c", "S5d", "S5d2", "S5e1", "S5e2", "S5f", "T24", "T24b", "T25")
 def content_bounds(f: Fixture, label: str) -> None:
     tag = None
@@ -1598,7 +1595,6 @@ def confirmation(f: Fixture, label: str) -> None:
 
 case("H-limit", "H-stubborn", "H-setup", "H-finish", "H-launch", "H-pipe", "H-lost", "H-results", "H-skip", "H-all")(
     runner.runner_outcome)
-case("H-space")(runner.spaced(runner.runner_outcome, "H-limit"))
 
 
 def main() -> int:

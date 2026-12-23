@@ -17,7 +17,6 @@ from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
-from unittest.mock import patch
 
 from scripts import release_check as rc
 
@@ -60,16 +59,6 @@ def call(args: list[str | Path], cwd: Path, env: dict[str, str],
 
 def python_header() -> str:
     return f"#!/bin/sh\n'''exec' {shlex.quote(sys.executable)} \"$0\" \"$@\"\n' '''"
-
-
-def spaced(test: Case, name: str) -> Case:
-    def run(f: Fixture, label: str) -> None:
-        python = f.directory / "python folder/python"
-        python.parent.mkdir()
-        python.symlink_to(sys.executable)
-        with patch.object(sys, "executable", str(python)):
-            test(f, name)
-    return run
 
 
 def rewrite_env(f: Fixture, other: Path) -> dict[str, str]:
@@ -194,9 +183,11 @@ def main(cases: Cases, fixture: FixtureType) -> int:
     parser.add_argument("--scanner-archive", type=Path,
                         default=os.environ.get("PORTSNPLUGS_GITLEAKS_ARCHIVE"))
     args = parser.parse_args()
-    run = args.run.resolve()
+    run = args.run.resolve() / "run folder"
+    python = run / "python"
     archive = Path(args.scanner_archive).resolve() if args.scanner_archive else rc.cached_archive()
     if args.worker:
+        sys.executable = str(python / "bin" / Path(sys.executable).name)
         return run_case(args.case[0], cases, fixture, run, archive)
     selected = args.case or sorted(cases)
     if repeated := sorted(Counter(selected) - Counter(set(selected))):
@@ -204,7 +195,9 @@ def main(cases: Cases, fixture: FixtureType) -> int:
     stops: list[int] = []
     for signum in STOPS:
         signal.signal(signum, lambda signum, frame: stops.append(signum))
+    run.parent.mkdir(mode=0o700)
     run.mkdir(mode=0o700)
+    python.symlink_to(Path(sys.executable).parents[1])
     return run_cases(selected, run, archive, stops)
 
 
@@ -383,7 +376,7 @@ raise SystemExit(harness.main())
         assert ("synthetic launch failure" if label == "H-launch" else "BrokenPipeError") in err, err
     elif label == "H-lost":
         assert child.returncode == -signal.SIGKILL and not marked, f"exit {child.returncode}: {out}{err}"
-        assert "no readiness record in time" in (f.directory / "nested/A/failure.txt").read_text()
+        assert "no readiness record in time" in (f.directory / "nested/run folder/A/failure.txt").read_text()
     elif label == "H-results":
         assert child.returncode == 1 and marked == ["good"], out + err
         assert out.endswith("release-check cases: 1 passed, 7 failed\n"), out + err
