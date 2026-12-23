@@ -404,6 +404,73 @@ def test_clock_moved_back(tmp_path: Path, checks: list[str], back: int, status: 
             assert (len(address_rows(database)), len(checks)) == (1, 5)
 
 
+def test_future_group_window_ends_with_the_clock_correction(tmp_path: Path, checks: list[str]) -> None:
+    database = fresh_site(tmp_path)
+    clock = TestClock()
+    start = clock.now
+    owner = provision(database, username=shard_name("owner", 3)).username
+    names = (owner, shard_name("absent", 4))
+
+    def replies() -> list[list[tuple[int, bytes, list[tuple[str, str]]]]]:
+        return [[envelope(hub.reply(FIRST, name)) for _ in range(6)] for name in names]
+
+    with started(database, clock, address_limit=False) as hub:
+        clock.now = start + timedelta(days=1)
+        ahead = replies()
+        assert [reply[0] for reply in ahead[0]] == [401] * 5 + [429]
+        clock.now = start
+        existing, absent = replies()
+        assert [reply[0] for reply in existing] == [401] * 5 + [429]
+        assert existing == absent == ahead[0] == ahead[1]
+        assert (group_count(database, 3), group_count(database, 4), len(checks)) == (6, 6, 20)
+
+
+@pytest.mark.parametrize(("back", "status"), [(1, 429), (30, 429), (60, 429), (61, 401)])
+def test_group_window_after_a_small_clock_correction(
+    tmp_path: Path, checks: list[str], back: int, status: int,
+) -> None:
+    database = fresh_site(tmp_path)
+    clock = TestClock()
+    clock.now += timedelta(seconds=0.75)
+    opened = clock.now
+    name = shard_name("small", 3)
+    with started(database, clock, address_limit=False) as hub:
+        assert [hub.status(FIRST, name) for _ in range(6)] == [401] * 5 + [429]
+        before = snapshot(database)
+        clock.now = opened - timedelta(seconds=back)
+        assert hub.status(FIRST, name) == status
+        if status == 429:
+            assert (snapshot(database), len(checks)) == (before, 5)
+            clock.now = opened + timedelta(seconds=59)
+            assert hub.status(FIRST, name) == 429
+            clock.now = opened + timedelta(seconds=60)
+            assert [hub.status(FIRST, name) for _ in range(6)] == [401] * 5 + [429]
+
+
+def test_future_remembered_browser_window_ends_with_the_clock_correction(tmp_path: Path, checks: list[str]) -> None:
+    database = fresh_site(tmp_path)
+    clock = TestClock()
+    start = clock.now
+    owner = provision(database).username
+    with started(database, clock, address_limit=False) as hub:
+        device = hub.reply(FIRST, owner, RIGHT).cookies[DEVICE_COOKIE_NAME]
+        clock.now = start + timedelta(days=1)
+        assert [hub.status(FIRST, owner, device=device) for _ in range(6)] == [401] * 5 + [429]
+        clock.now = start
+        assert hub.status(FIRST, owner, RIGHT, device=device) == 200
+        counts = {row[0]: row[2] for row in table(database, "login_attempts")}
+        assert counts[f"known:{account_id(database, owner)}"] == 1
+
+
+def test_future_password_check_window_ends_with_the_clock_correction(tmp_path: Path) -> None:
+    database = fresh_site(tmp_path)
+    now = TestClock().now
+    with closing(connect(database)) as conn, transaction(conn, write=True):
+        ahead = [store.reserve_password_check(conn, "synthetic", now + timedelta(days=1)) for _ in range(6)]
+        assert ahead == [True] * 5 + [False]
+        assert [store.reserve_password_check(conn, "synthetic", now) for _ in range(6)] == ahead
+
+
 @pytest.mark.parametrize("fault", ["insert", "commit"])
 def test_reservation_fault_undoes_every_write(
     tmp_path: Path, checks: list[str], monkeypatch: pytest.MonkeyPatch, fault: str,
