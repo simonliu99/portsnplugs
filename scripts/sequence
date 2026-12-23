@@ -264,11 +264,11 @@ for phase in "${steps[@]}"; do
                 control-tests)
                     tests=(hub/tests/test_operator_controls.py hub/tests/test_operator_controls_containment.py) ;;
                 control-authority)
-                    tests=(hub/tests/test_operator_controls.py -k 'authority or stale_grant or grant_audit or two_sessions or stale_preview') ;;
+                    tests=(hub/tests/test_operator_controls.py -k 'authority or stale_grant or grant_audit or two_sessions or stale_preview or confirm_binding') ;;
                 control-handoff)
                     tests=(hub/tests/test_operator_controls.py -k 'one_handoff or second_state or final_refusals or second_identity or writer_order or canceled_waiter or reservation_fence or stop_disposition or inside_the_writer or open_hold or arm_deadline') ;;
                 control-recovery)
-                    tests=(hub/tests/test_operator_controls.py -k 'commit_evidence or unsettled_result or readback or arrival or reopen or reconciliation or journal or verification or same_ownership_interval or custody_lost or unsent_hold') ;;
+                    tests=(hub/tests/test_operator_controls.py -k 'commit_evidence or unsettled_result or readback or arrival or reopen or reconciliation or journal or verification or same_ownership_interval or custody_lost or unsent_hold or gap_audit') ;;
                 control-observations) tests=(hub/tests/test_operator_controls.py -k 'poll_boundaries or reopen_snapshot or view_spanning or stale_view_snapshot or inhibited_view or remap_fences or misattributed_poll or returning_owner') ;;
                 control-containment) tests=(hub/tests/test_operator_controls_containment.py) ;;
                 setup-first) tests=(hub/tests/test_setup.py::test_setup_creates_first_editor_once) ;;

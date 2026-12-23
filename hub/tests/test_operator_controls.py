@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -388,6 +389,21 @@ def test_operator_two_sessions_and_confirmations(controls: Case, owner_first: bo
         assert len(controls.peer.handoffs) == len(controls.peer.effects) == 1
 
 
+@pytest.mark.parametrize("changed", ("token", "operation"))
+def test_operator_confirm_binding_requires_the_issued_values(controls: Case, changed: str) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, OUTLET, "off")
+        proof = preview(client, security)
+        flipped = ("1" if proof[changed][0] == "0" else "0") + proof[changed][1:]
+        assert confirm(client, security, {**proof, changed: flipped}).status_code == 409
+        assert query(controls.database, "SELECT * FROM test_control_attempt") == []
+        no_handoff(controls.peer)
+        assert confirm(client, security, proof).json() == {"outcome": "verified"}
+        assert confirm(client, security, proof).status_code == 409
+        assert len(controls.peer.handoffs) == len(controls.peer.effects) == 1
+
+
 def test_operator_stale_preview_after_stop_and_rearm(controls: Case) -> None:
     with controls.run() as (harness, client):
         security = controls.enroll(harness, client)
@@ -621,6 +637,12 @@ def test_operator_no_arrival_and_private_status(controls: Case) -> None:
         no_handoff(controls.peer)
 
 
+def committed_recovery(database: Path) -> list[sqlite3.Row]:
+    return query(
+        database, "SELECT * FROM audit_events WHERE action IN ('test_control.gap', 'test_control.recovery') ORDER BY id",
+    )
+
+
 @pytest.mark.parametrize("copy_phase", ("pending", "before-attempt", "same-generation-loss", "terminal"))
 def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: str) -> None:
     copied = tmp_path / "candidate" / "snapshot.db"
@@ -719,6 +741,19 @@ def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: st
             assert status(client, proof).json()["outcome"] == "unknown"
             assert query(copied, "SELECT * FROM test_control_no_attempt") == []
             assert proof["operation"] in controls.custody.gaps
+            events = committed_recovery(copied)
+            boundary, = {json.loads(event["after_json"])["boundary"] for event in events}
+            site = replacement.site
+            assert [(event["action"], event["subject_id"], json.loads(event["after_json"])) for event in events] == [
+                ("test_control.gap", proof["operation"],
+                 {"site": site, "scope": "outlet", "state": None, "boundary": boundary}),
+                ("test_control.recovery", candidate, {"site": site, "scope": None, "state": None, "boundary": boundary}),
+            ]
+            assert boundary > peer.settled_at[proof["operation"]]
+            fences = query(copied, "SELECT DISTINCT boundary, blocked FROM test_control_observation")
+            assert [tuple(fence) for fence in fences] == [(boundary, 0)]
+            assert query(copied, "SELECT id FROM audit_events WHERE subject_id = ? AND action != 'test_control.gap'",
+                         proof["operation"]) == []
         old = view(client, OUTLET)["observation"]
         assert (old["state"], old["sampled_at"], old["quality"]) == ("on", cached["sampled_at"], "historical")
         assert replacement.observations.poll(OUTLET)
@@ -731,6 +766,47 @@ def test_operator_reopen_snapshot(controls: Case, tmp_path: Path, copy_phase: st
         arm(replacement, client, OUTLET, "on")
         assert confirm(client, security, preview(client, security)).json() == {"outcome": "verified"}
         assert len(peer.handoffs) == len(peer.effects) == 2
+
+
+def test_operator_gap_audit_failure_keeps_quarantine(
+    controls: Case, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copy, custody, peer = tmp_path / "gap-copy.db", controls.custody, controls.peer
+    with controls.run() as (original, client):
+        security = controls.enroll(original, client)
+        assert original.observations.poll(PORT)
+        journal.snapshot(controls.database, copy)
+        arm(original, client, OUTLET, "off")
+        proof = preview(client, security)
+        assert confirm(client, security, proof).json() == {"outcome": "verified"}
+    custody.retire(original.owner)
+    with controls.run(database=copy, candidate=original.context[0]) as (replacement, client):
+        controls.enroll(replacement, client)
+        record = journal.record
+
+        def refuse_gap(conn: sqlite3.Connection, actor: Any, now: Any, event: journal.Event, **fields: Any) -> int:
+            if event == "gap":
+                raise sqlite3.OperationalError("Synthetic gap audit failure")
+            return record(conn, actor, now, event, **fields)
+
+        def recovery_state() -> list[tuple[Any, ...]]:
+            return [tuple(row) for table in ("test_control_context", "test_control_observation")
+                    for row in query(copy, f"SELECT * FROM {table} ORDER BY 1")]
+
+        before = recovery_state()
+        with monkeypatch.context() as patched:
+            patched.setattr(journal, "record", refuse_gap)
+            with pytest.raises(sqlite3.OperationalError, match="Synthetic gap audit failure"):
+                replacement.recover(custody.commissioned)
+        assert recovery_state() == before and committed_recovery(copy) == []
+        assert custody.reviewed is None and proof["operation"] not in custody.gaps
+        with pytest.raises(HTTPException, match="Synthetic custody or mapping changed"):
+            arm(replacement, client, PORT, "disabled")
+        assert view(client, PORT)["observation"]["quality"] == "historical"
+        assert not replacement.observations.poll(PORT)
+        replacement.recover(custody.commissioned)
+        assert [event["action"] for event in committed_recovery(copy)] == ["test_control.gap", "test_control.recovery"]
+        assert len(peer.handoffs) == len(peer.effects) == 1
 
 
 def test_operator_poll_boundaries(controls: Case) -> None:
@@ -1433,19 +1509,35 @@ def test_operator_inhibited_view_is_not_current(controls: Case) -> None:
         no_handoff(controls.peer)
 
 
-def test_operator_arm_deadline_bounds_a_fresh_proof(controls: Case) -> None:
+@pytest.mark.parametrize(
+    ("submitted", "handoff", "outcome"), ((59, 59, "verified"), (60, 60, "no-attempt"), (59, 60, "no-send")),
+    ids=("before", "submitted-at", "reached-in-flight"),
+)
+def test_operator_arm_deadline_bounds_a_fresh_proof(controls: Case, submitted: int, handoff: int, outcome: str) -> None:
     with controls.run() as (harness, client):
         security = controls.enroll(harness, client)
         arm(harness, client, PORT, "disabled")
-        controls.ticks[0] = 55
+        controls.ticks[0] = 59
         proof = preview(client, security)
 
-        def expire(stage: str) -> None:
+        def advance(stage: str) -> None:
             if stage == "before-writer":
-                controls.ticks[0] = 60
+                controls.ticks[0] = handoff
 
-        harness.fault = expire
-        assert confirm(client, security, proof).json() == {"outcome": "no-send"}
+        harness.fault = advance
+        controls.ticks[0] = submitted
+        assert client.get("/api/v1/power").status_code == 200
+        assert confirm(client, security, proof).json() == {"outcome": outcome}
+        assert len(controls.peer.handoffs) == len(controls.peer.effects) == int(outcome == "verified")
+
+
+def test_operator_arm_deadline_refuses_first_preview_before_any_read(controls: Case) -> None:
+    with controls.run() as (harness, client):
+        security = controls.enroll(harness, client)
+        arm(harness, client, PORT, "disabled")
+        controls.ticks[0] = 60
+        assert client.post(f"{PREFIX}/preview", headers=security).status_code == 409
+        assert controls.peer.reads == []
         no_handoff(controls.peer)
 
 
