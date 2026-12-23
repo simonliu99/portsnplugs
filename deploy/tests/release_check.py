@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import sys
 import tomllib
@@ -1597,7 +1598,9 @@ case("H-limit", "H-stubborn", "H-setup", "H-finish", "H-launch", "H-pipe", "H-lo
 
 
 def main() -> int:
-    return runner.main(CASES, Fixture)
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    with patch.object(os, "killpg", processes.kill_live_group):
+        return runner.main(CASES, Fixture)
 
 
 if __name__ == "__main__":

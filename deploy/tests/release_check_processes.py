@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -10,9 +11,11 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import call as sent
 from unittest.mock import patch
 
 from deploy.tests.release_check_runner import CANDIDATE, ROOT, TAG_REF, call, case, rewrite_env
@@ -20,6 +23,27 @@ from scripts import release_check as rc
 
 if TYPE_CHECKING:
     from deploy.tests.release_check import Fixture
+
+STAND_IN_LIFE = 120
+BOUND = ["perl", "-e", 'alarm shift; exec @ARGV or die "exec: $!"']
+kill_group = os.killpg
+
+
+def kill_live_group(group: int, signum: int) -> None:
+    if signum:
+        try:
+            os.waitid(os.P_PID, group, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+        except ChildProcessError:
+            raise AssertionError(f"signal {signum} sent to group {group}, not an uncollected child") from None
+    kill_group(group, signum)
+
+
+def waiting(ready: Path | None = None, *, setup: str = "") -> str:
+    announce = "" if ready is None else f"""\
+with open({str(ready)!r}, 'w') as event:
+    print('ready', file=event)
+"""
+    return f"import signal\nsignal.alarm({STAND_IN_LIFE})\n{setup}{announce}signal.pause()\n"
 
 
 def push_source() -> str:
@@ -61,7 +85,6 @@ def configure_recorder(f: Fixture, *, ready: Path | None = None) -> dict[str, st
     log = f.directory / "git-calls"
     executable.write_text(f"""#!{sys.executable}
 import os
-import signal
 import sys
 
 args = sys.argv[1:]
@@ -73,13 +96,9 @@ while index < len(args) and args[index] in ('-c', '-C'):
 command = args[index] if index < len(args) else '-'
 with open({str(log)!r}, 'a') as log:
     print(command, repo, sep='\\t', file=log)
-ready = {str(ready) if ready else ''!r}
-if ready and command == 'push':
-    with open(ready, 'w') as event:
-        print('ready', file=event)
-    signal.pause()
-os.execv({real_git!r}, [{real_git!r}, *args])
-""")
+if {ready is None} or command != 'push':
+    os.execv({real_git!r}, [{real_git!r}, *args])
+{waiting(ready)}""")
     executable.chmod(0o700)
     return {**f.env, "PATH": f"{bin_dir}:{f.env['PATH']}"}
 
@@ -330,9 +349,6 @@ def git_input_failure(f: Fixture, label: str) -> None:
 
 def wait_then_signal(args: Sequence[str | Path], cwd: Path, env: dict[str, str], event: Path,
                      signum: int, *, group: bool = True) -> tuple[int, bytes, bytes]:
-    import select
-    import signal
-
     read_fd = os.open(event, os.O_RDWR | os.O_NONBLOCK)
     try:
         with subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE,
@@ -356,8 +372,6 @@ def wait_then_signal(args: Sequence[str | Path], cwd: Path, env: dict[str, str],
 
 @case("D3b", "D3c", "D3h")
 def checker_interruption(f: Fixture, label: str) -> None:
-    import signal
-
     f.prepare_remote()
     event = f.directory / "scanner-ready"
     os.mkfifo(event, 0o600)
@@ -366,20 +380,14 @@ def checker_interruption(f: Fixture, label: str) -> None:
     header = f"""#!{sys.executable}
 import os
 from pathlib import Path
-import signal
 import sys
 """
-    waiting = f"""\
-Path({str(pid)!r}).write_text(str(os.getpgrp()))
-with open({str(event)!r}, 'w') as ready:
-    print("ready", file=ready)
-signal.pause()
-"""
+    stand_in = waiting(event, setup=f"Path({str(pid)!r}).write_text(str(os.getpgrp()))\n")
     scanner.write_text(header + f"""\
 if sys.argv[1:] == ["version"]:
     print({rc.VERSION!r})
     raise SystemExit(0)
-""" + waiting)
+""" + stand_in)
     scanner.chmod(0o700)
     run = f.new_run()
     env = {**f.env, "PYTHONPATH": str(ROOT)}
@@ -398,7 +406,7 @@ if sys.argv[1:] == ["version"]:
 if sys.argv[1:3] != ["cat-file", "--batch-check=%(objectname) %(objecttype)"]:
     os.execv({git!r}, [{git!r}, *sys.argv[1:]])
 assert sys.stdin.buffer.read(), "Git inventory input was empty"
-""" + waiting)
+""" + stand_in)
         wrapper.chmod(0o700)
         env["PATH"] = f"{f.directory}{os.pathsep}{env['PATH']}"
         source = prefix + f"""\
@@ -415,28 +423,19 @@ with patch.object(tempfile, "TemporaryFile", side_effect=remember_input):
 assert len(opened) == 1 and opened[0].closed, "interrupted Git input file remained open"
 raise SystemExit(status)
 """
-    bound = ["perl", "-e", 'alarm shift; exec @ARGV or die "exec: $!"', "600"]
-    args = [*bound, sys.executable, "-c", source] if label == "D3c" else [sys.executable, "-c", source]
+    args = [*BOUND, "600", sys.executable, "-c", source] if label == "D3c" else [sys.executable, "-c", source]
     sig = signal.SIGALRM if label == "D3c" else signal.SIGTERM
+    result, out, err = wait_then_signal(args, f.repo, env, event, sig, group=False)
+    assert result == 2 and out.endswith(b"incomplete: interrupted\n"), err.decode()
+    assert not any(f.work_root.iterdir()), "interrupted work directory was retained"
     try:
-        result, out, err = wait_then_signal(args, f.repo, env, event, sig, group=False)
-        assert result == 2 and out.endswith(b"incomplete: interrupted\n"), err.decode()
-        assert not any(f.work_root.iterdir()), "interrupted work directory was retained"
-        try:
-            os.killpg(int(pid.read_text()), 0)
-        except ProcessLookupError:
-            pass
-        else:
-            if label == "D3h":
-                raise AssertionError("interrupted Git group still exists")
-            raise AssertionError("interrupted scanner group still exists")
-    finally:
-        if pid.exists():
-            try:
-                os.killpg(int(pid.read_text()), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-
+        os.killpg(int(pid.read_text()), 0)
+    except ProcessLookupError:
+        pass
+    else:
+        if label == "D3h":
+            raise AssertionError("interrupted Git group still exists")
+        raise AssertionError("interrupted scanner group still exists")
 
 
 @case("D3d")
@@ -444,11 +443,10 @@ def interrupt_during_launch(f: Fixture, label: str) -> None:
     scanner = f.directory / "scanner-launched"
     scanner.write_text(
         f"#!{sys.executable}\n"
-        "import signal, sys\n"
+        "import sys\n"
         "if sys.argv[1:] == ['version']:\n"
         f"    print({rc.VERSION!r})\n"
-        "    raise SystemExit(0)\n"
-        "signal.pause()\n"
+        "    raise SystemExit(0)\n" + waiting()
     )
     scanner.chmod(0o700)
     original = subprocess.Popen
@@ -472,3 +470,134 @@ def interrupt_during_launch(f: Fixture, label: str) -> None:
             if child.poll() is None:
                 os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
+
+
+@case("D3i", "D3j", "D3p")
+def session_stop(f: Fixture, label: str) -> None:
+    if label == "D3p":
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    disposition = signal.getsignal(signal.SIGCHLD)
+    stubborn = waiting(Path("/dev/stderr"), setup="signal.signal(signal.SIGTERM, signal.SIG_IGN)\n")
+    source = stubborn if label == "D3j" else (
+        f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {stubborn!r}])")
+    now = 0.0
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    deliver = os.killpg
+
+    def send(group: int, signum: int) -> None:
+        deliver(group, signum)
+        if label == "D3j" and signum == signal.SIGTERM:
+            raise PermissionError("synthetic refusal")
+
+    fake = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+    clock = patch.object(rc, "time", fake) if label == "D3j" else nullcontext()
+    held, stderr = os.pipe()
+    with (os.fdopen(held, "rb") as holders, (f.directory / "session.log").open("wb") as log,
+          patch.object(os, "killpg", side_effect=send) as sender, clock):
+        with rc.sessions(f.work_root, log) as session:
+            session.active = child = subprocess.Popen(
+                [sys.executable, "-c", source], stdout=subprocess.PIPE, stderr=stderr, start_new_session=True)
+            os.close(stderr)
+            assert holders.readline() == b"ready\n", "child never reached readiness"
+        assert select.select([holders], [], [], 30)[0] and not holders.read(), "a process outlived the stop"
+        assert child.returncode is not None and child.stdout is not None and child.stdout.closed
+    assert sender.call_args_list == [sent(child.pid, signal.SIGTERM), sent(child.pid, signal.SIGKILL)]
+    if label == "D3j":
+        assert round(now, 1) == 5, f"waited {now} s before KILL"
+    assert signal.getsignal(signal.SIGCHLD) == disposition, "SIGCHLD was not restored"
+
+
+@case("D3o")
+def ignored_child_signal(f: Fixture, label: str) -> None:
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    with ((f.directory / "session.log").open("wb") as log,
+          patch.object(os, "killpg", side_effect=os.killpg) as sender):
+        with rc.sessions(f.work_root, log) as session:
+            status, _ = session.run((sys.executable, "-c", "raise SystemExit(7)"))
+    assert status == 7, f"a child that exited 7 was reported as {status}"
+    assert not sender.called, sender.call_args_list
+    assert signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN, "SIGCHLD was not restored"
+
+
+@case("D3q")
+def interrupted_setup(f: Fixture, label: str) -> None:
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    for sig in rc.TERMINATION_SIGNALS:
+        signal.signal(sig, lambda signum, frame: None)
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGCHLD, *rc.TERMINATION_SIGNALS)}
+    install = signal.signal
+    fired = entered = propagated = False
+
+    def interrupted(sig: int, handler: Any) -> Any:
+        nonlocal fired
+        if sig == signal.SIGTERM and not fired:
+            fired = True
+            current = signal.getsignal(signal.SIGINT)
+            assert callable(current)
+            current(signal.SIGINT, None)
+        return install(sig, handler)
+
+    try:
+        with patch.object(signal, "signal", interrupted), rc.sessions(f.work_root, io.BytesIO()):
+            entered = True
+    except rc.Interrupted:
+        propagated = True
+    assert fired, "the interrupt never reached the setup"
+    assert not entered, "the session started after an interrupted setup"
+    assert propagated, "the interrupt was not reported"
+    changed = [sig.name for sig, handler in before.items() if signal.getsignal(sig) != handler]
+    assert not changed, f"not restored after an interrupted setup: {' '.join(changed)}"
+
+
+@case("D3k", "D3l")
+def interrupted_collection(f: Fixture, label: str) -> None:
+    survivor = waiting(setup="signal.signal(signal.SIGTERM, signal.SIG_IGN)\n")
+    source = "" if label == "D3k" else (
+        f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {survivor!r}], stdout=subprocess.DEVNULL)")
+    owner, name = (subprocess.Popen, "wait") if label == "D3k" else (os, "waitid")
+    original = getattr(owner, name)
+    fired = False
+
+    def interrupted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal fired
+        result = original(*args, **kwargs)
+        if not fired:
+            fired = True
+            signal.raise_signal(signal.SIGTERM)
+        return result
+
+    held, output = os.pipe()
+    with (os.fdopen(held, "rb") as holders, patch.object(os, "killpg", side_effect=os.killpg) as sender,
+          patch.object(owner, name, interrupted)):
+        with os.fdopen(output, "wb", buffering=0) as log:
+            try:
+                with rc.sessions(f.work_root, log) as session:
+                    session.run((sys.executable, "-c", source))
+            except rc.Interrupted:
+                pass
+        assert fired, "the interrupt never reached the collection"
+        assert select.select([holders], [], [], 30)[0] and not holders.read(), "a process outlived the interrupt"
+    signals = [] if label == "D3k" else [signal.SIGTERM, signal.SIGKILL]
+    assert [entry.args[1] for entry in sender.call_args_list] == signals, sender.call_args_list
+
+
+@case("D3m", "D3n")
+def stand_in_lifetime(f: Fixture, label: str) -> None:
+    event = f.directory / "event"
+    os.mkfifo(event, 0o600)
+    with patch.dict(globals(), STAND_IN_LIFE=3):
+        env = configure_recorder(f, ready=event)
+    reader = os.open(event, os.O_RDWR | os.O_NONBLOCK) if label == "D3n" else None
+    launch = "import subprocess, sys\nsubprocess.Popen(sys.argv[1:], start_new_session=True)"
+    with subprocess.Popen([sys.executable, "-c", launch, *BOUND, "60", "git", "push"], env=env,
+                          stdout=subprocess.PIPE) as owner:
+        assert owner.wait(30) == 0 and owner.stdout is not None
+        if reader is not None:
+            assert select.select([reader], [], [], 30)[0] and os.read(reader, 80) == b"ready\n"
+            os.close(reader)
+        ended = select.select([owner.stdout], [], [], 30)[0]
+        assert ended and not owner.stdout.read(), "stand-in outlived its limit after losing its owner and reader"
