@@ -122,7 +122,7 @@ def unset_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def checks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def checks(monkeypatch: pytest.MonkeyPatch, full_password_cost: None) -> list[str]:
     calls: list[str] = []
 
     def verifier(_password: str) -> str:

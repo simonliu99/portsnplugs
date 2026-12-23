@@ -237,6 +237,22 @@ THROTTLED = b'{"detail":"Sign-in temporarily unavailable"}'
 UNAVAILABLE = b'{"detail":"Sign-in is unavailable"}'
 
 
+def test_cases_hash_passwords_at_the_quick_cost(tmp_path: Path) -> None:
+    database = fresh_site(tmp_path)
+    account = provision(database)
+    stored = stored_verifier(database, account.username)
+    assert extract_parameters(stored).memory_cost == 10_000
+    full = PasswordHasher(time_cost=PINNED.time_cost, memory_cost=PINNED.memory_cost, parallelism=PINNED.parallelism)
+    set_account(database, account.username, "credential_hash = ?", full.hash(account.password))
+    with fixture_client(database) as client, pytest.raises(AssertionError, match="needs full_password_cost"):
+        sign_in(client, account.username, account.password)
+
+
+@pytest.mark.usefixtures("full_password_cost")
+def test_product_password_cost_is_pinned() -> None:
+    assert extract_parameters(store.hash_password(token_hex(12))) == PINNED
+
+
 class NativeChecks:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1079,11 +1095,13 @@ WORK: dict[str, Callable[[Path, pytest.MonkeyPatch], None]] = {
 }
 
 
+@pytest.mark.usefixtures("full_password_cost")
 @pytest.mark.parametrize("scenario", list(WORK))
 def test_login_failure_verifier_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
     WORK[scenario](tmp_path, monkeypatch)
 
 
+@pytest.mark.usefixtures("full_password_cost")
 def test_login_ineligible_device_uses_ordinary_lane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     database = fresh_site(tmp_path)
     clock = TestClock()
