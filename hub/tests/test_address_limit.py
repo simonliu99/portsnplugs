@@ -703,8 +703,9 @@ def test_untrusted_forwarding_header_is_refused(tmp_path: Path, checks: list[str
     database = fresh_site(tmp_path)
     with started(database, TestClock()) as hub:
         before = snapshot(database)
-        unset = hub.reply(PROXY, shard_name("untrusted", 1), headers=forwarded(FIRST))
-        assert (unset.status_code, unset.content) == (400, REFUSED)
+        for peer in (PROXY, None, "not-an-address", SCOPED):
+            unset = hub.reply(peer, shard_name("untrusted", 1), headers=forwarded(FIRST))
+            assert (unset.status_code, unset.content) == (400, REFUSED)
         assert (snapshot(database), checks) == (before, [])
     with started(database, TestClock(), trusted_proxy=PROXY) as hub:
         before = snapshot(database)
