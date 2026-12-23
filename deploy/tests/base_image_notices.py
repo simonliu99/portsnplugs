@@ -211,7 +211,7 @@ def verify_supplement(cpython: dict[str, Any]) -> None:
     same_content(cpython["supplemental"], files, "CPython notice")
 
 
-def probe(image: str, platform: str, revision: str, tree: str, out: Path) -> None:
+def probe(image: str, platform: str, revision: str, tree: str, out: Path, work: Path) -> None:
     image_id, diff_ids = image_identity(image, platform, revision)
     out.mkdir()
     stamp = {"platform": platform, "revision": revision, "tree": tree, "image_id": image_id,
@@ -226,7 +226,7 @@ def probe(image: str, platform: str, revision: str, tree: str, out: Path) -> Non
         sys.exit(result.returncode)
     runtime = json.loads(result.stdout)
     (out / "runtime.json").write_text(json_data({"image": stamp, "runtime": runtime}))
-    archive = out / "image.tar"
+    archive = work / f"base-image-{platform.removeprefix('linux/')}.tar"
     try:
         subprocess.run(["docker", "image", "save", "--output", str(archive), image_id],
                        check=True, timeout=120)
@@ -349,6 +349,7 @@ def main() -> None:
         else:
             target.add_argument("--platform", choices=PLATFORMS, required=True)
             target.add_argument("--image", required=True)
+            target.add_argument("--work", type=Path, required=True)
         target.add_argument("--run", type=Path, required=True)
         target.add_argument("--revision", required=True)
         target.add_argument("--tree", required=True)
@@ -359,7 +360,7 @@ def main() -> None:
         resolve_inventory(args.amd64, args.arm64, args.revision, args.tree, args.run)
     else:
         approved = load_inventories(INVENTORY_DIR) if args.mode == "check" else None
-        probe(args.image, args.platform, args.revision, args.tree, args.run)
+        probe(args.image, args.platform, args.revision, args.tree, args.run, args.work)
         actual = platform_inventory(args.run, args.platform, args.revision, args.tree)
         if approved is not None:
             check_inventory(actual, approved[args.platform], args.platform)

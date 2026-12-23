@@ -3,40 +3,34 @@
 set -eo pipefail
 
 mode=$1
-if [[ $mode == report ]]; then
+if [[ $mode == report || $mode == check-report ]]; then
     platform=$2
     out=$3
     mkdir -p "$(dirname "$out")"
     docker buildx build --platform "$platform" --target dependency-license-report \
         --output "type=local,dest=$out" --file deploy/Dockerfile .
+    if [[ $mode == check-report ]]; then
+        exec scripts/dependency-licenses check --platform "$platform" --out "$out"
+    fi
     cat "$out/platform"
     exit
 fi
 
-if [[ $mode != check && $mode != capture ]]; then
+if [[ $mode != image ]]; then
     printf 'Unknown license check %s\n' "$mode" >&2
     exit 2
 fi
 
 image=$2
 platform=$3
-revision=$4
-tree=$5
-out=$6
-identity=$(timeout -k 5 20 docker image inspect \
-    --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Id}}' "$image")
-read -r actual actual_revision image_id <<< "$identity"
+actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
 if [[ $actual != "$platform" ]]; then
     printf 'Expected %s final image, got %s\n' "$platform" "$actual" >&2
     exit 1
 fi
-if [[ $actual_revision != "$revision" ]]; then
-    printf 'Expected image revision %s, got %s\n' "$revision" "$actual_revision" >&2
-    exit 1
-fi
 
 scripts/dependency-licenses grant
-python3.13 - "$image_id" "$platform" <<'PY'
+python3.13 - "$image" "$platform" <<'PY'
 import hashlib
 import json
 import subprocess
@@ -118,5 +112,3 @@ subprocess.run(
 )
 print(f"{platform}: {rows.strip()} dependency rows, notice SHA-256 {image_hash.strip(' `')}")
 PY
-exec python3.13 -m deploy.tests.base_image_notices "$mode" \
-    --image "$image_id" --platform "$platform" --revision "$revision" --tree "$tree" --run "$out"

@@ -654,13 +654,44 @@ else
     revision=$(git rev-parse HEAD)
     context="$artifact/context"
     mkdir -m 0700 "$context"
-    git -c tar.umask=022 archive "$revision" | tar -x -p -C "$context"
+    (
+        archive="$artifact/source.tar"
+        cleanup_archive() {
+            local status=$?
+            if ! rm -f -- "$archive"; then
+                echo 'container mode: archive cleanup failed' >&2
+                if (( status == 0 )); then status=1; fi
+            fi
+            exit "$status"
+        }
+        trap cleanup_archive EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        trap 'exit 129' HUP
+        trap 'exit 124' ALRM
+        git -c tar.umask=022 archive "$revision" > "$archive" || {
+            status=$?
+            printf 'container mode: archive creation failed (exit %s)\n' "$status" >&2
+            exit "$status"
+        }
+        tar -x -p -C "$context" -f "$archive" || {
+            status=$?
+            printf 'container mode: archive extraction failed (exit %s)\n' "$status" >&2
+            exit "$status"
+        }
+    )
     chmod 0600 "$context/fixtures/generic/site.json"
-    if [[ "$(stat -f %Lp "$context/hub/live.py" 2>/dev/null || stat -c %a "$context/hub/live.py")" != 644 ||
-          "$(stat -f %Lp "$context/fixtures/generic/site.json" 2>/dev/null || stat -c %a "$context/fixtures/generic/site.json")" != 600 ]]; then
-        echo 'restrictive-source control: context modes not as set' >&2
-        exit 1
-    fi
+    python3 - "$context" <<'PY'
+import stat
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+for name, expected in (("hub/live.py", 0o644), ("fixtures/generic/site.json", 0o600)):
+    mode = stat.S_IMODE((root / name).stat().st_mode)
+    if mode != expected:
+        raise SystemExit(f"restrictive-source control: {name} has mode {mode:04o}, expected {expected:04o}")
+PY
     tag="portsnplugs-mode:$project"
     cleanup_mode() {
         local status=$? remaining
@@ -671,7 +702,7 @@ else
         cleanup_test
     }
     trap cleanup_mode EXIT
-    docker build --quiet --build-arg "VCS_REF=$revision" --build-arg APP_VERSION=v77.2.9 \
+    docker build --quiet --platform linux/arm64 --build-arg "VCS_REF=$revision" --build-arg APP_VERSION=v77.2.9 \
         --build-arg SOURCE_URL=https://source.example.test/portsnplugs/build-42 \
         --file "$context/deploy/Dockerfile" --tag "$tag" "$context"
     deploy/tests/image-labels.sh "$tag" "$revision"

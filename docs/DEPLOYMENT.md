@@ -88,9 +88,13 @@ For a legacy account marked **Recovery pending**, the host operator uses the `re
 
 ## Sign-in limits
 
-Each account accepts five sign-in attempts a minute. Usernames that match no account share one allowance of five attempts a minute. Once an allowance is spent, sign-in is refused until the minute ends, and the Audit page records one refusal for that allowance in that minute.
+Sign-in attempts from a browser without a remembered sign-in are counted in 32 username groups. The group depends only on the username entered, whether or not an account uses it. Each group accepts five attempts a minute. Once a group's allowance is spent, every sign-in to a username in that group is refused until the minute ends, including one with the correct password. The Audit page records one refusal for that group in that minute.
 
-Browsers that have signed in to an account successfully share a separate allowance of five attempts a minute for that account, so they can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. After a personal password change, the browser that made the change keeps its eligibility and uses any attempts left in the current remembered-browser window. Other browsers need a successful sign-in within the ordinary allowance. That also applies to all browsers after an editor resets the password or after a restore, and to a browser with a new profile or cleared cookies. A browser remembers one account at a time. Personal password changes have a separate allowance of five current-password checks a minute per account.
+A client that knows no usernames can keep all 32 groups spent with 192 requests a minute, about 3 a second. While it does, sign-in is refused from a new browser or one with cleared cookies, and for the first sign-in after setup, a restore or an editor password reset. Spending the group of one known username takes six requests a minute. Earlier versions gave usernames that match no account one shared allowance, so a client that knew no usernames could not refuse sign-in to an existing account. Keeping every group spent adds about 276,000 failed sign-in records a day to the audit log, and the audit log keeps every record. To prevent this, restrict which clients can reach the hub's port.
+
+Those 192 requests include 160 admitted attempts. The daily audit figure is a sustained rate through the first refusal in each group's window. Under the same conditions, the previous shared allowance for unknown usernames produced about 8,640 failed sign-in records per day.
+
+Browsers that have signed in to an account successfully share a separate allowance of five attempts a minute for that account, so they can still sign in while someone else keeps the account's ordinary allowance spent. The browser keeps this status for 90 days after its last successful sign-in, and signing out keeps it. After a personal password change, the browser that made the change keeps its eligibility and uses any attempts left in the current remembered-browser window. Other browsers need a successful sign-in within their username group's allowance. That also applies to all browsers after an editor resets the password or after a restore, and to a browser with a new profile or cleared cookies. A browser remembers one account at a time. Personal password changes have a separate allowance of five current-password checks a minute per account.
 
 ## Fill the inventory
 
@@ -136,7 +140,9 @@ Saving a change to the source or changing the UPS asset's management address dis
 
 ### Server Technology PDUs
 
-1. On the PDU, configure an SNMP v2c community whose effective permissions allow reads and deny writes. Choose a read-only community that does not occur in the PDU's serial number or outlet IDs. Restrict it to the hub's IP address. Use the site's approved authorization check to verify that a write attempt with this community is refused before commissioning. The community travels in clear text under SNMP v2c.
+SNMP v2c sends the community string in clear text.
+
+1. On the PDU, configure an SNMP v2c community whose effective permissions allow reads and deny writes. Choose a read-only community that does not occur in the PDU's serial number or outlet IDs. Restrict it to the hub's IP address. Use the site's approved authorization check to verify that a write attempt with this community is refused before commissioning.
 2. Read the unit's serial number from its label or management page. If the address serves multiple units, record each serial separately.
 3. In **Sources**, select **Add reader source**, then **Server Technology PDU over SNMP**. Enter the device IP address, port (161 by default), and the read-only community. Name a new PDU or select an existing PDU from inventory. Save the source. Add one source per unit when an address serves multiple units.
 4. Select **Enable**. Compare the reported serial with the one on the unit, then select it and confirm. The hub checks the serial and adds its outlets. The confirmation and the Sources page identify the answering MIB. The hub tries **Sentry4-MIB** first and reads **Sentry3-MIB** when the Sentry4 serial table is empty.
@@ -147,7 +153,9 @@ Saving a source or changing the PDU's management address disables it. Enable it 
 
 ### Dell OS9 switches
 
-1. Configure a read-only SNMP v2c community restricted to the hub's IP address. Confirm that the community can read the required tables and that the site's approved authorization check refuses a write. SNMP v2c sends the community in clear text. Choose a community that does not occur in the switch's interface names.
+SNMP v2c sends the community string in clear text.
+
+1. Configure a read-only SNMP v2c community restricted to the hub's IP address. Confirm that the community can read the required tables and that the site's approved authorization check refuses a write. Choose a community that does not occur in the switch's interface names.
 2. Record the bridge MAC address from the switch. Check the port and status columns in both forwarding tables with the read-only community. Verify a known learned address on the default VLAN in `dot1dTpFdbPort` and `dot1dTpFdbStatus` and another on a nondefault VLAN in `dot1qTpFdbPort` and `dot1qTpFdbStatus`. Where [Dell KB 000140453](https://www.dell.com/support/kbdoc/en-sg/000140453/force10-how-to-view-mac-address-table-entries-via-snmp-from-dell-force10-switches) applies, follow its steps to enable and save the BRIDGE-MIB walk setting, then check the default-VLAN read again.
 3. In **Sources**, select **Add reader source** and choose **Dell OS9 switch over SNMP**. Enter the device IP address, port (161 by default), and community. Name a new switch or choose an existing switch without a source. Save it, select **Enable**, and compare the reported bridge MAC address with the one you recorded before confirming.
 4. Verify that the switch reports the intended physical ports as Ethernet, with stable interface names and explicit `dot1dBasePortIfIndex` mappings. In **Networking**, check the discovered ports, speeds, memberships by VLAN ID, and learned MACs against known connections. The hub reads current VLAN egress membership at time mark 0. When that subtree is empty, it reads static egress membership. Each membership requires a VLAN ID from 1 to 4094 and an explicit mapping to the Ethernet port. MAC addresses learned on a link aggregation group are outside member-port attribution.
@@ -354,7 +362,7 @@ serving_compose up -d --wait --pull never hub
 )
 ```
 
-Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, enabled state, and attempt counters from the selected backup, including the current personal password-check window. It also preserves stored reader settings and credentials. Restore clears sessions and every browser's remembered sign-in status. Sign in again with the password in effect when the backup was taken. Restore keeps the target's own TLS files and records the operation in Audit.
+Replace the example filename with the actual backup basename in either procedure. Restore refuses a busy volume or a volume with SQLite sidecars or interrupted staging. A backup or current hub startup waits while restore holds the volume lock. Restore preserves account passwords, roles, enabled state, and attempt counters from the selected backup, including the current personal password-check window. A backup made before username groups existed restores with every group's allowance unused. It also preserves stored reader settings and credentials. Restore clears sessions and every browser's remembered sign-in status. Sign in again with the password in effect when the backup was taken. Restore keeps the target's own TLS files and records the operation in Audit.
 
 ## Local build
 
