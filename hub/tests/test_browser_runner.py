@@ -32,6 +32,7 @@ DRIVER = """
 import os, signal, sys, time
 from pathlib import Path
 from hub.tests import browser
+from hub.tests.operator_controls import browser as controls
 assert signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
 state = Path(sys.argv[1])
 send = os.killpg
@@ -57,7 +58,8 @@ def grace():
 started = time.monotonic()
 clock = lambda: time.monotonic() if (state / "ready").exists() else started
 HOOK
-raise SystemExit(browser.run(state, [], limit=float(sys.argv[2]), clock=clock, grace=grace))
+run, target = (controls.run, state) if sys.argv[4] == "controls" else (browser.run, [])
+raise SystemExit(run(state, target, limit=float(sys.argv[2]), clock=clock, grace=grace))
 """
 
 SIGNAL_BEFORE_LAUNCH = """
@@ -124,7 +126,10 @@ class Links:
 
 
 class Suite:
-    def __init__(self, state: Path, limit: float, resist: bool, signal_during_grace: bool = False, hook: str = "") -> None:
+    def __init__(
+        self, state: Path, limit: float, resist: bool, signal_during_grace: bool = False, hook: str = "",
+        suite: str = "stock",
+    ) -> None:
         self.state = state
         self.links = Links()
         self.events = self.links.events
@@ -136,7 +141,7 @@ class Suite:
         self.runner = subprocess.Popen(
             ["perl", "-e", '$SIG{CHLD} = "IGNORE"; exec @ARGV or die "exec: $!"',
              sys.executable, "-c", DRIVER.replace("HOOK", hook), str(state), str(limit),
-             str(int(signal_during_grace))], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+             str(int(signal_during_grace)), suite], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             env=dict(os.environ, PATH=f"{state / 'bin'}:{os.environ['PATH']}", PYTHONWARNINGS="ignore",
                      RUNNER_TEST_PORT=str(self.links.port), RUNNER_TEST_RESIST=str(int(resist))),
         )
@@ -180,6 +185,12 @@ def test_timeout_kills_a_suite_that_survives_termination(start: list[Suite], tmp
     assert (code, last) == (124, "Browser suite timed out after 0.2 seconds")
     assert {"term launcher", "term member"} <= set(suite.events)
     assert (tmp_path / "signaled").exists(), "the runner was not signaled during grace"
+
+
+def test_controls_timeout_stops_a_suite_that_ignores_termination(start: list[Suite], tmp_path: Path) -> None:
+    start.append(suite := Suite(tmp_path, 0.2, True, suite="controls"))
+    assert suite.finish() == (124, "Browser suite timed out after 0.2 seconds")
+    assert {"term launcher", "term member"} <= set(suite.events)
 
 
 def test_signaled_runner_stops_the_suite(start: list[Suite], tmp_path: Path) -> None:

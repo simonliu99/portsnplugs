@@ -3,7 +3,8 @@ import json
 import os
 import socket
 import sys
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
@@ -12,7 +13,7 @@ import uvicorn
 from hub.app import create_app
 from hub.models import stamp
 from hub.serve import openssl_pair
-from hub.tests.browser import BrowserServer
+from hub.tests.browser import BrowserServer, end_grace, run_suite
 from hub.tests.operator_controls import journal
 from hub.tests.operator_controls.custody import Custody
 from hub.tests.operator_controls.harness import Harness
@@ -117,27 +118,21 @@ async def serve(directory: Path, static: Path) -> None:
                     raise ValueError("Second synthetic rollback refused")
 
 
-async def run(directory: Path, static: Path) -> int:
-    runner = ["npm", "run", "test:e2e", "--", "--config=e2e/operator-controls/playwright.config.ts"]
-    if sys.platform == "darwin":
-        runner = ["caffeinate", "-d", "-i", *runner]
+def run(
+    directory: Path, static: Path, *, limit: float = 110,
+    clock: Callable[[], float] = time.monotonic, grace: Callable[[], None] = end_grace,
+) -> int:
     env = dict(
         os.environ, PORTSNPLUGS_BROWSER_URL="https://127.0.0.1",
         PORTSNPLUGS_CONTROLS_STATIC=str(static), PORTSNPLUGS_CONTROLS_RUN=str(directory),
         PORTSNPLUGS_BROWSER_PYTHON=sys.executable,
     )
-    process = await asyncio.create_subprocess_exec(*runner, cwd="web", env=env)
-    try:
-        async with asyncio.timeout(110):
-            return await process.wait()
-    finally:
-        if process.returncode is None:
-            process.terminate()
-            await process.wait()
+    command = ["npm", "run", "test:e2e", "--", "--config=e2e/operator-controls/playwright.config.ts"]
+    return run_suite(command, env, limit, clock=clock, grace=grace)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--serve":
         asyncio.run(serve(Path(sys.argv[2]), Path(sys.argv[3])))
     else:
-        raise SystemExit(asyncio.run(run(Path(sys.argv[1]), Path(sys.argv[2]))))
+        raise SystemExit(run(Path(sys.argv[1]), Path(sys.argv[2])))

@@ -23,7 +23,7 @@ Before approving a migration that adds a SQLite trigger or constraint, check pro
 - **Deployment cleanup.** The sequence sweeps the deploy case's Compose project on exit once dispatch enters the `deploy` phase, including partial startup before the case records `deploy-started`. It checks port 8443 after the deploy case reaches that marker.
 - **Stage receipts.** The workflow's `scripts/lead-stage` writes a separate receipt directory for job results. It holds `<job id>.json`, `<job id>.json.err`, and its own `summary.txt`. The receipt summary starts with the workflow checkout's revision and tree, records a successful job as `job <id> passed exit 0`, and ends with `stage result <rc> members <n>`. The receipt has no sequence step logs or `steps:` and `result:` lines.
 
-The synthetic control browser and packaged isolation steps write to `control-browser/`, `control-baseline/`, and `control-stock-*` under the run root. The synthetic browser build uses `control-static/`.
+The synthetic control browser and packaged isolation steps write to `control-browser/`, `control-baseline/`, and `control-stock-*` under the run root. The synthetic browser build uses `control-static/`. `control-browser` needs the browser build from `control-browser-build`, the Chromium installed by `browser-install`, and `openssl` on the host for its loopback certificate. `control-containment` needs the staged image, that Chromium, and Docker with Compose.
 
 Update this section in the same pull request whenever `scripts/sequence` changes these conventions.
 
@@ -53,7 +53,7 @@ For a registered job, retrieve its `job.json` and `out/sequence/` with `run-queu
 
 ## Browser suite cleanup
 
-`hub/tests/browser.py` runs the Chromium suite in its own session and process group. After the suite's time limit, a signal to the runner, or the launcher's own exit, every process in that group is gone, or the last line says some may still be running and the run exits nonzero. Chromium has its own group and normally exits with Playwright, so a frozen Chromium may be left running. A job's stop signals reach only the runner on the Mac worker and in a direct run, so the suite is also left running when the runner is frozen, gets SIGKILL, or reaches the sequence step's own limit.
+`hub/tests/browser.py` runs the Chromium suite in its own session and process group. The synthetic control browser runner, `hub/tests/operator_controls/browser.py`, uses the same launch and cleanup with a 110-second suite limit. After the suite's time limit, a signal to the runner, or the launcher's own exit, every process in that group is gone, or the last line says some may still be running and the run exits nonzero. Chromium has its own group and normally exits with Playwright, so a frozen Chromium may be left running. A job's stop signals reach only the runner on the Mac worker and in a direct run, so the suite is also left running when the runner is frozen, gets SIGKILL, or reaches the sequence step's own limit.
 
 The runner watches the launcher with `WNOWAIT`, which leaves it unreaped and reserves its group number until the last real signal is sent. In `hub/tests/test_browser_runner.py`, each fake suite process holds a connection to the test. End of file on it shows the process is gone, and closing it makes the process exit, so no case signals a recorded process ID.
 
