@@ -6,7 +6,7 @@ The browser bundle includes the web notices alongside its assets.
 
 The [native provenance record](../deploy/licenses/NATIVE.md) identifies embedded components and wheel evidence.
 The [reviewed policy](../deploy/licenses/policy.json) pins choices, notice sources, and native path hashes.
-Base-image notices and release source verification are tracked in [#67](https://github.com/simonliu99/portsnplugs/issues/67).
+The base-image inventories for [amd64](../deploy/licenses/base-image-amd64.json) and [arm64](../deploy/licenses/base-image-arm64.json) record Debian, CPython and pip notices.
 
 | Ecosystem | Name | Version | Platform | Evidence | Upstream terms | Selected terms | Assessment |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -309,5 +309,5 @@ Base-image notices and release source verification are tracked in [#67](https://
 
 | Platform | Rows | Image notice SHA-256 | Browser notice SHA-256 |
 | --- | --- | --- | --- |
-| linux/amd64 | 166 | `960e6557a14967c026493e630817585bf5ef0fbc27d256e82a20e9dace8446f4` | `80ad4c81d08772a6dd52365a39c6c5003b6ed061059a4df353820ab44ba3ed0a` |
-| linux/arm64 | 166 | `95a1dd0841cd11c1fd4e9551e901424118a9f26ba4ef6cf1f2f979983c7480a6` | `80ad4c81d08772a6dd52365a39c6c5003b6ed061059a4df353820ab44ba3ed0a` |
+| linux/amd64 | 166 | `3918bf456068d85154e4b9961bb578ccb741d934f3cbc54f9dc1c0aaebca8308` | `80ad4c81d08772a6dd52365a39c6c5003b6ed061059a4df353820ab44ba3ed0a` |
+| linux/arm64 | 166 | `6cd35ba74c75c93fe2bf5dfaba0b0f2973c561c0a6a12b9d937191eaac9a937c` | `80ad4c81d08772a6dd52365a39c6c5003b6ed061059a4df353820ab44ba3ed0a` |

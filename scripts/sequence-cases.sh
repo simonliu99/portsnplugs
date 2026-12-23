@@ -4,13 +4,13 @@ sequence_capabilities() {
     local capabilities=(source) phase python=0 node=0 docker=0 compose=0 buildx=0 arm64=0 amd64=0 api=0 chromium=0 firefox=0 port=0 go=0
     for phase in "$@"; do
         case "$phase" in
-            checkout|web-deps|web-lint|web-types|image|image-metadata|dependency-license-report-arm64|dependency-license-report-amd64) ;;
+            checkout|web-deps|web-lint|web-types|image|image-amd64|image-metadata|dependency-license-report-arm64|dependency-license-report-amd64) ;;
             *) python=1 ;;
         esac
         case "$phase" in
             web-deps) node=1 ;;
             image) docker=1; buildx=1; arm64=1 ;;
-            image-inputs|dependency-licenses-amd64|dependency-license-report-amd64) docker=1; buildx=1; amd64=1 ;;
+            image-amd64|image-inputs|dependency-licenses-amd64|dependency-license-report-amd64) docker=1; buildx=1; amd64=1 ;;
             dependency-licenses-arm64|dependency-license-report-arm64) docker=1; buildx=1; arm64=1 ;;
             image-inputs-reproduce) docker=1; buildx=1; arm64=1; amd64=1 ;;
             image-promotion) buildx=1; api=1 ;;
@@ -64,9 +64,10 @@ sequence_cases() {
 }
 
 select_sequence() {
-    sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image dependency-licenses-arm64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser control-browser-build control-browser control-containment demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-snmpv3 readers-redfish readers-bmc portability docs-smoke
+    sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image base-image-notices-arm64 dependency-licenses-arm64 image-amd64 dependency-licenses-image-amd64 base-image-notices-amd64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser control-browser-build control-browser control-containment demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-snmpv3 readers-redfish readers-bmc portability docs-smoke
     sequence_cases source-check -- checkout
     sequence_cases portable-checks -- checkout python-env python-deps web-deps "${portable_phases[@]}"
+    sequence_cases file-sizes -- checkout python-env file-sizes
     sequence_cases hub-lint -- checkout python-env python-deps hub-lint
     sequence_cases hub-types -- checkout python-env python-deps hub-types
     sequence_cases dependency-advisories -- checkout dependency-advisories
@@ -80,7 +81,7 @@ select_sequence() {
     sequence_cases sequence-python -- checkout python-env python-deps hub-tests
     sequence_cases runtime-policy -- checkout runtime-policy
     sequence_cases image-metadata -- checkout image
-    sequence_cases dependency-licenses -- checkout image dependency-licenses-image dependency-licenses-arm64 dependency-licenses-amd64
+    sequence_cases dependency-licenses dependency-license-evidence -- checkout image dependency-licenses-image base-image-notices-arm64 dependency-licenses-arm64 image-amd64 dependency-licenses-image-amd64 base-image-notices-amd64 dependency-licenses-amd64
     sequence_cases dependency-license-reports -- checkout dependency-license-report-arm64 dependency-license-report-amd64
     sequence_cases dependency-license-policy -- checkout python-env python-deps hub-tests
     sequence_cases image-inputs -- checkout image image-inputs

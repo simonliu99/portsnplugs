@@ -22,9 +22,10 @@ if [[ $mode != image ]]; then
 fi
 
 image=$2
-platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
-if [[ $platform != linux/arm64 ]]; then
-    printf 'Expected the arm64 worker image, got %s\n' "$platform" >&2
+platform=$3
+actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+if [[ $actual != "$platform" ]]; then
+    printf 'Expected %s final image, got %s\n' "$platform" "$actual" >&2
     exit 1
 fi
 
@@ -72,15 +73,19 @@ assert hashlib.sha256((licenses / "LICENSE").read_bytes()).hexdigest() == (
     "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
 ), "image LICENSE differs from the FSF text"
 notice = (licenses / "THIRD-PARTY-NOTICES.txt").read_bytes()
+for source in ("/usr/share/doc/gzip/copyright", "/usr/local/lib/python3.13/LICENSE.txt"):
+    assert Path(source).read_bytes(), f"Stock notice was empty: {source}"
+    print(f"Readable stock notice {source}", flush=True)
 for source in (
     b"application Python and web-bundle dependencies",
     b"/usr/share/doc/<package>/copyright",
     b"/usr/local/lib/python3.13/LICENSE.txt",
-    b"https://github.com/simonliu99/portsnplugs/issues/67",
+    b"/usr/local/lib/python3.13/site-packages/pip-<version>.dist-info/licenses/",
+    b"/usr/local/lib/python3.13/ensurepip/_bundled/",
+    b"/usr/share/common-licenses/",
+    b"/app/licenses/base/cpython/",
 ):
     assert source in notice.splitlines()[0], f"Image notice scope is missing {source!r}"
-for source in ("/usr/share/doc/openssl/copyright", "/usr/local/lib/python3.13/LICENSE.txt"):
-    assert Path(source).read_bytes(), f"Stock notice was empty: {source}"
 browser = (dist / "assets/THIRD-PARTY-WEB-NOTICES.txt").read_bytes()
 assert b"--- node_modules/lucide-react/dist/" not in browser, "Browser notices include Lucide code files"
 assert b"/assets/THIRD-PARTY-WEB-NOTICES.txt" in (dist / "index.html").read_bytes()
@@ -101,7 +106,8 @@ assert hashlib.sha256(browser).hexdigest() == web_hash, "Browser notices differ 
 """
 subprocess.run(
     ["docker", "run", "--rm", "--init", "-i", "--network", "none", "--pull", "never",
-     "--entrypoint", "python", image, "-", image_hash.strip(" `"), web_hash.strip(" `"), json.dumps(controls)],
+     "--platform", platform, "--entrypoint", "python", image, "-",
+     image_hash.strip(" `"), web_hash.strip(" `"), json.dumps(controls)],
     input=probe, text=True, check=True, timeout=40,
 )
 print(f"{platform}: {rows.strip()} dependency rows, notice SHA-256 {image_hash.strip(' `')}")
