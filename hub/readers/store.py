@@ -461,7 +461,7 @@ def change(context: Context, source_id: str, revision: int, draft: SourceUpdate)
     except ValueError as exc:
         raise write.MutationError(str(exc)) from None
     if settings.options != previous_options and isinstance(settings.options, vault.SnmpV3Options):
-        if not credential_changed:
+        if draft.credential is None:
             raise write.MutationError("credential_required")
         require_engine(conn, settings.options, source_id)
     host = checked_host(settings.host, context.policy, adapter=row["adapter"])

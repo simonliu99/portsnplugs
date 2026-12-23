@@ -765,7 +765,11 @@ def test_engine_change_needs_the_credential(readers: ReaderCase) -> None:
             return detail
 
         moved = {"engine_id": "8000000001"}
-        assert patch(422, options=moved) == "credential_required"
+        for sent in ({}, {"credential": None}):
+            assert patch(422, options=moved, **sent) == "credential_required", f"An engine change was saved with {sent}"
+            kept = view(client, source["id"])
+            assert (kept["revision"], kept["options"]) == (1, {"engine_id": ENGINE})
+            assert secret(readers, source["id"]) == before
         assert patch(409, options={"engine_id": OTHER_ENGINE}, credential=CREDENTIAL) == "engine_in_use"
         assert patch(422, options={}) is not None
         assert patch(422, adapter="snmp-switch") is not None
@@ -777,6 +781,11 @@ def test_engine_change_needs_the_credential(readers: ReaderCase) -> None:
         assert view(client, source["id"])["credential_available"] is True
         assert view(client, other["id"])["credential_available"] is True
         change(client, security, source["id"], 2, options={"engine_id": "80:00:00:00:01"}, interval_seconds=45)
+        change(client, security, source["id"], 3, options={"engine_id": "0x8000000001"}, credential=None)
+        cleared = view(client, source["id"])
+        assert (cleared["credential_set"], cleared["credential_available"], cleared["options"]) == (False, False, moved)
+        assert query(readers.database, "SELECT 1 FROM reader_credentials WHERE source_id = ?", source["id"]) == []
+        assert view(client, other["id"])["credential_available"] is True
 
 
 def test_store_refuses_a_v3_credential_outside_the_vault(readers: ReaderCase) -> None:
