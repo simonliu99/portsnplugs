@@ -17,7 +17,7 @@ sequence_capabilities() {
             browser-install) chromium=1 ;;
             firefox-install) firefox=1 ;;
             deploy) compose=1; port=1 ;;
-            demo|container|container-setup-firefox|container-machine|authenticated-profiles|recovery|export|live|readers|readers-pdu|readers-switch|readers-redfish|readers-bmc|portability) compose=1 ;;
+            demo|container|container-setup-firefox|container-machine|authenticated-profiles|recovery|export|live|readers|readers-pdu|readers-switch|readers-snmpv3|readers-redfish|readers-bmc|portability) compose=1 ;;
             ipmi-peer-build) go=1 ;;
         esac
     done
@@ -64,7 +64,7 @@ sequence_cases() {
 }
 
 select_sequence() {
-    sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image base-image-notices-arm64 dependency-licenses-arm64 image-amd64 dependency-licenses-image-amd64 base-image-notices-amd64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-redfish readers-bmc portability docs-smoke
+    sequence_cases '' -- checkout dependency-advisories python-env release-check python-deps image-workflow runtime-policy web-deps image dependency-licenses-image base-image-notices-arm64 dependency-licenses-arm64 image-amd64 dependency-licenses-image-amd64 base-image-notices-amd64 dependency-licenses-amd64 image-inputs image-promotion assets "${portable_phases[@]}" browser-install browser demo container firefox-install container-setup-firefox deploy authenticated-profiles recovery export live readers readers-pdu readers-switch readers-snmpv3 readers-redfish readers-bmc portability docs-smoke
     sequence_cases source-check -- checkout
     sequence_cases portable-checks -- checkout python-env python-deps web-deps "${portable_phases[@]}"
     sequence_cases hub-lint -- checkout python-env python-deps hub-lint
@@ -95,13 +95,14 @@ select_sequence() {
     sequence_cases machine-auth machine-cache machine-cache-disclosure -- checkout python-env python-deps hub-tests
     sequence_cases machine-lifecycle machine-serving -- checkout python-env python-deps hub-tests image container-machine
     sequence_cases live-profile live-commission live-drift-refusal live-audit-failure live-import live-import-guard live-read live-read-guard live-retire live-transition live-restore live-no-refresh live-audit live-public-data schema-upgrade-v3 -- checkout python-env python-deps hub-tests
-    sequence_cases reader-config reader-schedule reader-identity reader-bounds reader-egress reader-discovery reader-restore reader-site-file reader-mapping reader-secrets nut-read nut-commands nut-malformed snmp-client pdu-read switch-read switch-same-sample schema-upgrade-reader -- checkout python-env python-deps hub-tests
+    sequence_cases reader-config reader-schedule reader-identity reader-bounds reader-egress reader-discovery reader-restore reader-site-file reader-mapping reader-secrets nut-read nut-commands nut-malformed snmp-client snmpv3-client pdu-read switch-read switch-same-sample schema-upgrade-reader -- checkout python-env python-deps hub-tests
     sequence_cases bmc-schema bmc-config bmc-secrets redfish-trust redfish-commands redfish-read bmc-node -- checkout python-env python-deps hub-tests
     sequence_cases ipmi-commands ipmi-session ipmi-bounds ipmi-read bmc-detect bmc-generation -- checkout python-env python-deps hub-tests
     sequence_cases live-snapshot -- checkout web-deps image browser-install live
     sequence_cases readers-nut -- checkout image readers
     sequence_cases readers-pdu -- checkout image readers-pdu
     sequence_cases readers-switch -- checkout image readers-switch
+    sequence_cases readers-snmpv3 -- checkout image readers-snmpv3
     sequence_cases readers-redfish -- checkout image readers-redfish
     sequence_cases readers-bmc -- checkout image readers-bmc
     sequence_cases ipmi-qualification -- checkout python-env python-deps hub-tests ipmi-peer-build ipmi-qualification
@@ -112,7 +113,7 @@ select_sequence() {
     sequence_cases container-start container-setup container-browser-http container-browser-upgrade -- checkout web-deps image browser-install container
     sequence_cases container-setup-firefox -- checkout web-deps image firefox-install container-setup-firefox
     sequence_cases deploy -- checkout web-deps image browser-install deploy
-    sequence_cases container-tls container-address container-mode container-readiness -- checkout image container
+    sequence_cases container-tls container-address container-mode container-readiness container-sign-in-limit -- checkout image container
     sequence_cases profile-demo -- checkout web-deps image browser-install authenticated-profiles
     sequence_cases backup-compose -- checkout image recovery
     sequence_cases export-compose -- checkout image export
