@@ -1,5 +1,3 @@
-"""Send sign-ins to a hub from inside its Docker network and print each status and refusal."""
-
 import http.client
 import json
 import os
@@ -10,7 +8,6 @@ import sys
 def send(
     authority: str, method: str, path: str, headers: dict[str, str], body: str | None = None,
 ) -> tuple[int, dict[str, str]]:
-    # The staged hub serves a self-signed certificate, which the tls case verifies.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE

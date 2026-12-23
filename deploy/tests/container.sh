@@ -650,7 +650,6 @@ PY
     expect_readiness repaired 200 ready 0
     result='1 case passed: staged HTTPS readiness and launcher fail on volume invalidation and recover without restart'
 elif [[ "$case_name" == sign-in-limit ]]; then
-    # Two clients keep their addresses on the hub's network while they run. Only the proxy's is trusted.
     cat > "$artifact/limit.yaml" <<'YAML'
 services:
   hub:

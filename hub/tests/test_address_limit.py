@@ -67,18 +67,14 @@ def forwarded(*values: str) -> list[tuple[str, str]]:
 
 
 class Hub:
-    """A started hub and browsers that reach it from chosen peer addresses."""
-
     def __init__(self, server: TestClient, database: Path, clock: TestClock) -> None:
         self.server = server
         self.database = database
         self.clock = clock
 
     def browser(self, peer: str | None) -> TestClient:
-        # Starlette omits the ASGI client when no address is given; its annotation allows only a pair.
         client = (peer, 50000) if peer is not None else None
         browser = TestClient(self.server.app, base_url=ORIGIN, client=client)  # type: ignore[arg-type]
-        # Requests share the started hub's event loop instead of each starting one.
         browser.portal = self.server.portal
         return browser
 
@@ -103,7 +99,6 @@ class Hub:
         return self.reply(peer, username, password, device=device, headers=headers).status_code
 
     def spend(self, peer: str | None, prefix: str, headers: Sequence[tuple[str, str]] = ()) -> None:
-        """Use an address's four checks, each in its own username group."""
         spent = [self.status(peer, shard_name(prefix, group), headers=headers) for group in range(24, 28)]
         assert spent == [401] * 4
 
@@ -128,7 +123,6 @@ def unset_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def checks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record each password check, accept only RIGHT and store well-formed verifiers without computing them."""
     calls: list[str] = []
 
     def verifier(_password: str) -> str:
@@ -162,9 +156,6 @@ def group_count(database: Path, group: int) -> int:
     count = counts.get(f"name:{group}", 0)
     assert isinstance(count, int)
     return count
-
-
-# The limit off, its settings, and changing it.
 
 
 def test_limit_is_off_by_default(tmp_path: Path, checks: list[str]) -> None:
@@ -331,13 +322,9 @@ def test_forwarded_value_is_unused_while_off(tmp_path: Path, checks: list[str]) 
         create_app(database=database, fixture="dual", origin=ORIGIN, address_limit=False, trusted_proxy="junk")
 
 
-# Charging an address.
-
-
 def test_second_address_uses_the_fifth_check(
     tmp_path: Path, checks: list[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The setting comes from the environment so this case also runs against a revision without it.
     monkeypatch.setenv(LIMIT_SETTING, "1")
     database = fresh_site(tmp_path)
     clock = TestClock()
@@ -544,7 +531,6 @@ def test_charges_survive_restart_and_restore(
         recovery.restore(database, artifact, site, "demo:dual", "fixture-operator", clock())
         return database
 
-    # A hub with the limit off writes the same rows as a version without the setting.
     earlier = fresh_site(tmp_path / "earlier")
     with started(earlier, clock, address_limit=False) as hub:
         assert [hub.status(FIRST, shard_name("earlier", 3)) for _ in range(5)] == [401] * 5
@@ -570,9 +556,6 @@ def test_charges_survive_restart_and_restore(
     clock.advance(1)
     with started(kept, clock) as hub:
         assert hub.status(FIRST, shard_name("restart", 10)) == 401
-
-
-# Replies and earlier guarantees with the limit on.
 
 
 def test_address_and_group_refusals_look_the_same(tmp_path: Path, checks: list[str]) -> None:
@@ -696,9 +679,6 @@ def test_disabled_account_cookie_uses_the_ordinary_allowance(tmp_path: Path, che
     assert (group_count(database, 3), len(checks), len(address_rows(database))) == (6, 5, 5)
 
 
-# Proxy trust and address identity.
-
-
 def test_untrusted_forwarding_header_is_refused(tmp_path: Path, checks: list[str]) -> None:
     database = fresh_site(tmp_path)
     with started(database, TestClock()) as hub:
@@ -779,7 +759,6 @@ def test_invalid_proxy_setting_stops_startup(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setenv(PROXY_SETTING, value)
     with pytest.raises(ValueError, match="^PORTSNPLUGS_TRUSTED_PROXY must be one IP address$") as raised:
         create_app(database=tmp_path / "inventory.db", fixture="dual", origin=ORIGIN)
-    # The parser's own error names the value, so the traceback must not show it.
     assert raised.value.__suppress_context__
 
 
