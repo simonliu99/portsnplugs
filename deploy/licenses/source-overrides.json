@@ -71,7 +71,7 @@
           "paths": ["packages/vite/src/node/plugins/modulePreloadPolyfill.ts"]
         }
       },
-      "reason": "Vite's pnpm-lock.yaml at this release pins @rollup/plugin-commonjs 29.0.0, which supplies the CommonJS helper."
+      "reason": "The CommonJS helper comes from the @rollup/plugin-commonjs release in Vite's pnpm-lock.yaml. Vite writes the module preload helper itself."
     }
   },
   "pip-patches": {

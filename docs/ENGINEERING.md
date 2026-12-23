@@ -169,7 +169,7 @@ The resolver downloads each source from the committed version, commit or checksu
 | Python packages, pip and its vendored packages | The PyPI source distribution by SHA-256, with its metadata, build file and code, and pip's vendoring list and patches |
 | Rust crates | The crates.io archive at the checksum locked by the owning wheel or its Rust release |
 | Rust standard library and `compiler_builtins` | The Rust source release whose recorded commit matches the wheel's compiler |
-| Other native libraries | The GitHub archive of the exact commit, with a C or Cargo build file |
+| Other native libraries | The GitHub archive of the exact commit, with a C or Cargo build file. Unless the audit gives the commit itself as the version, the source must state the shipped version: `VERSION.dat` for OpenSSL, and `configure.ac` for libffi and LibYAML. A library without such a check is unresolved. |
 | Browser packages | The GitHub archive of the commit named by the publisher's provenance, a reviewed release tag or the registry's `gitHead`, with authored code and a build script. TypeScript files count as authored, and JavaScript and CSS only under `src`. Other handwritten files need a reviewed entry that names them. A registry package alone is never enough. When the source states another version, only the checks listed below can accept it. The provenance must name the locked archive's SHA-512 and the package's repository. Its signature is not verified. |
 
 `deploy/licenses/source-overrides.json` holds reviewed facts for exact versions that the registries do not supply. Each entry applies to one version and must give its reason, so an upgrade needs a new review. An entry can name a tag, a package folder, handwritten files, extra source paths or a build recipe. It cannot name a file or line as proof of a version.
@@ -180,7 +180,9 @@ The resolver accepts a browser package whose source states another version in th
 - **`lucide-react`:** the tag named exactly like the published version points to the selected commit, including when publisher provenance chose that commit. The release workflow at that commit must list the package in its job matrix and pass the release version to the version command before it publishes.
 - **A reviewed `same_build` entry:** the published files of a neighboring release are identical except for the named `package.json` fields, and the source states that release's version.
 
-Any other package is listed as unresolved. The first two checks compare fixed text in `scripts/check_published_source.py`, so a changed upstream file also leaves the package unresolved until someone reviews the check. A build recipe for OpenSSL or libffi must contain a fixed line that names the shipped version. A recipe for any other library is refused.
+Any other package is listed as unresolved. The first two checks compare fixed text in `scripts/check_published_source.py`, so a changed upstream file also leaves the package unresolved until someone reviews the check. A build recipe for OpenSSL or libffi must contain a fixed line that names the shipped version. The libffi recipe must also come from the cffi tag of the shipped cffi version. A recipe for any other library is refused.
+
+The source of Vite's CommonJS helper must be the `rollup/plugins` tag for the `@rollup/plugin-commonjs` version that `pnpm-lock.yaml` records for `packages/vite` at the selected Vite commit. A patched plugin, or an outside source for any other helper, is refused.
 
 The resolver cannot tell whether a TypeScript file, or a file under `src`, was itself generated. When a refresh adds a package or changes its version, open the source paths in its row and confirm by hand that they are the authored files.
 

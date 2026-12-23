@@ -519,26 +519,161 @@ def test_lucide_version_comes_from_the_tagged_release(
         assert result.unresolved[need.key].endswith(reason)
 
 
+LIBRARIES = {
+    "OpenSSL": ("openssl/openssl", "VERSION.dat",
+                b'MAJOR=1\nMINOR=2\nPATCH=3\nPRE_RELEASE_TAG=\nBUILD_METADATA=\nRELEASE_DATE="1 Dec 2026"\nSHLIB_VERSION=1\n'),
+    "libffi": ("libffi/libffi", "configure.ac",
+               b"AC_PREREQ([2.68])\n\nAC_INIT([libffi],[1.2.3],[http://github.com/libffi/libffi/issues])\n"),
+    "LibYAML": ("yaml/libyaml", "configure.ac",
+                b"m4_define([YAML_MAJOR], 1)\nm4_define([YAML_MINOR], 2)\nm4_define([YAML_PATCH], 3)\n"),
+    "zlib": ("example/zlib", "configure.ac", b""),
+}
+
+
+def library(name: str, text: bytes | None = None) -> tuple[source.Need, Pages]:
+    repository, path, stated = LIBRARIES[name]
+    need = source.Need("native", name, COMMIT if name == "zlib" else "1.2.3", ("linux/amd64",),
+                       {"repository": repository, "commit": COMMIT}, ("cffi==2.0.0",))
+    files = {"Configure": b"", "main.c": b"", path: stated if text is None else text}
+    return need, {f"{GITHUB}{repository}/tar.gz/{COMMIT}": tar(files, commit=COMMIT)}
+
+
+def build_recipe(name: str, text: str) -> tuple[dict[str, Any], Pages]:
+    archive = tar({"build.sh": text.encode()}, commit=OTHER)
+    recipe: dict[str, Any] = {"paths": ["build.sh"], "reason": "reviewed"}
+    if name == "libffi":
+        return (recipe | {"repository": "python-cffi/cffi", "tag": "v2.0.0"},
+                {f"{GITHUB}python-cffi/cffi/tar.gz/{ref}": archive for ref in (OTHER, "refs/tags/v2.0.0")})
+    return recipe | {"repository": "example/builder", "commit": OTHER}, {f"{GITHUB}example/builder/tar.gz/{OTHER}": archive}
+
+
 @pytest.mark.parametrize(("name", "line", "others"), [
     ("OpenSSL", 'export OPENSSL_VERSION="openssl-1.2.3"',
      ('export OPENSSL_VERSION="openssl-1.2.2"', '# export OPENSSL_VERSION="openssl-1.2.3"')),
     ("libffi", "curl -L -O https://github.com/libffi/libffi/archive/v1.2.3.tar.gz && \\",
      ("curl -L -O https://github.com/libffi/libffi/archive/v1.2.2.tar.gz && \\", "echo libffi/archive/v1.2.3.tar.gz")),
-    ("zlib", None, ("zlib 1.2.3",)),
+    ("zlib", None, (f"zlib {COMMIT}",)),
 ], ids=["OpenSSL", "libffi", "unlisted"])
 def test_native_build_recipe_must_set_the_shipped_version(
     tmp_path: Path, name: str, line: str | None, others: tuple[str, ...],
 ) -> None:
-    need = source.Need("native", name, "1.2.3", ("linux/amd64",), {"repository": "example/library", "commit": COMMIT})
-    library = tar({"Configure": b"", "main.c": b""}, commit=COMMIT)
-    recipe = {"repository": "example/builder", "commit": OTHER, "paths": ["build.sh"], "reason": "reviewed"}
+    need, pages = library(name)
     for text in (*others, *([line] if line else [])):
-        pages = {f"{GITHUB}example/library/tar.gz/{COMMIT}": library,
-                 f"{GITHUB}example/builder/tar.gz/{OTHER}": tar({"build.sh": f"  {text}\n".encode()}, commit=OTHER)}
+        recipe, builder = build_recipe(name, f"  {text}\n")
         entry = {f"{name}=={need.version}": recipe | {"contains": text}}
-        result = resolver(tmp_path, need, pages, recipes=entry).resolve()
-        expected = {} if text == line else {need.key: f"build.sh does not build {name} 1.2.3"}
+        result = resolver(tmp_path, need, pages | builder, recipes=entry).resolve()
+        expected = {} if text == line else {need.key: f"build.sh does not build {name} {need.version}"}
         assert result.unresolved == expected
+
+
+@pytest.mark.parametrize(("name", "stated"), [
+    ("OpenSSL", (b"PATCH=3\n", b"PATCH=2\n")),
+    ("OpenSSL", (b"PRE_RELEASE_TAG=\n", b"PRE_RELEASE_TAG=beta1\n")),
+    ("libffi", (b"[1.2.3]", b"[1.2.2]")),
+    ("libffi", (b"AC_INIT", b"dnl AC_INIT")),
+    ("LibYAML", (b"[YAML_PATCH], 3", b"[YAML_PATCH], 2")),
+], ids=["OpenSSL-version", "OpenSSL-prerelease", "libffi-version", "libffi-comment", "LibYAML-version"])
+def test_native_commit_must_state_the_shipped_version(tmp_path: Path, name: str, stated: tuple[bytes, bytes]) -> None:
+    _, path, text = LIBRARIES[name]
+    assert text.count(stated[0]) == 1
+    need, pages = library(name, text.replace(*stated))
+    wrong = resolver(tmp_path, need, pages).resolve()
+    assert wrong.rows == {}
+    assert wrong.unresolved == {need.key: f"{path} at {COMMIT} does not state {name} 1.2.3"}
+    need, pages = library(name)
+    good = resolver(tmp_path, need, pages).resolve()
+    assert good.unresolved == {} and path in good.rows[need.key]["sources"][0]["paths"]
+
+
+def test_native_library_without_a_version_check_is_unresolved(tmp_path: Path) -> None:
+    need, pages = library("zlib")
+    assert resolver(tmp_path, need, pages).resolve().unresolved == {}
+    versioned = dataclasses.replace(need, version="1.2.3")
+    result = resolver(tmp_path, versioned, pages).resolve()
+    assert result.rows == {}
+    assert result.unresolved == {versioned.key: "no version check for zlib from example/zlib"}
+
+
+@pytest.mark.parametrize("change", [
+    {"tag": "v2.0.1"}, {"commit": OTHER}, {"repository": "example/builder"},
+], ids=["another-tag", "commit", "another-repository"])
+def test_libffi_recipe_must_be_the_shipped_cffi_release(tmp_path: Path, change: dict[str, str]) -> None:
+    need, pages = library("libffi")
+    recipe, builder = build_recipe("libffi", "curl -L -O https://github.com/libffi/libffi/archive/v1.2.3.tar.gz && \\\n")
+    key = f"{need.name}=={need.version}"
+    assert resolver(tmp_path, need, pages | builder, recipes={key: recipe}).resolve().unresolved == {}
+    changed = recipe | change
+    archive = next(iter(builder.values()))
+    for ref in (OTHER, f"refs/tags/{changed['tag']}"):
+        builder[f"{GITHUB}{changed['repository']}/tar.gz/{ref}"] = archive
+    result = resolver(tmp_path, need, pages | builder, recipes={key: changed}).resolve()
+    assert result.rows == {}
+    assert result.unresolved == {need.key: "the libffi recipe is not the shipped cffi release v2.0.0"}
+
+
+VITE_LOCK = b"""\
+lockfileVersion: '9.0'
+
+importers:
+
+  packages/plugin-legacy:
+    devDependencies:
+      '@rollup/plugin-commonjs':
+        specifier: ^28.0.0
+        version: 28.0.0(rollup@4.43.0)
+
+  packages/vite:
+    dependencies:
+      rollup:
+        specifier: ^4.43.0
+        version: 4.43.0
+    devDependencies:
+      '@rollup/plugin-alias':
+        specifier: ^5.1.1
+        version: 5.1.1(rollup@4.43.0)
+      '@rollup/plugin-commonjs':
+        specifier: ^29.0.0
+        version: 29.0.0(rollup@4.43.0)
+
+packages:
+
+  '@rollup/plugin-commonjs@29.0.0':
+    engines: {node: '>=16.0.0 || 14 >= 14.17'}
+"""
+
+
+@pytest.mark.parametrize(("change", "lock", "reason"), [
+    ({"tag": "commonjs-v28.0.0"}, None, "the source of commonjsHelpers.js is not the locked @rollup/plugin-commonjs 29.0.0"),
+    ({"commit": OTHER}, None, "the source of commonjsHelpers.js is not the locked @rollup/plugin-commonjs 29.0.0"),
+    ({"repository": "example/plugins"}, None,
+     "the source of commonjsHelpers.js is not the locked @rollup/plugin-commonjs 29.0.0"),
+    ({}, (b"version: 29.0.0(", b"version: 29.0.1("),
+     "the source of commonjsHelpers.js is not the locked @rollup/plugin-commonjs 29.0.1"),
+    ({}, (b"29.0.0(rollup@", b"29.0.0(patch_hash=1)(rollup@"), "pnpm-lock.yaml has no plain @rollup/plugin-commonjs version"),
+], ids=["another-tag", "commit", "another-repository", "another-locked-version", "patched"])
+def test_vite_helper_source_is_the_locked_plugin_release(
+    tmp_path: Path, change: dict[str, str], lock: tuple[bytes, bytes] | None, reason: str,
+) -> None:
+    helper = {"repository": "rollup/plugins", "tag": "commonjs-v29.0.0", "paths": ["helpers.js"]}
+    plugin = tar({"helpers.js": b""}, commit=OTHER)
+
+    def outcome(text: bytes, entry: dict[str, Any]) -> source.Manifest:
+        package = {"name": "vite", "version": "1.2.3", "scripts": {"build": "x"}}
+        files = {"packages/vite/package.json": json.dumps(package).encode(), "pnpm-lock.yaml": text}
+        need, pages = published("vite", "vitejs/vite", files, {}, head=COMMIT)
+        for repository in ("rollup/plugins", "example/plugins"):
+            for ref in (OTHER, "refs/tags/commonjs-v29.0.0", "refs/tags/commonjs-v28.0.0"):
+                pages[f"{GITHUB}{repository}/tar.gz/{ref}"] = plugin
+        need = dataclasses.replace(need, parts=("commonjsHelpers.js",))
+        reviewed_entry = {"vite==1.2.3": {"helpers": {"commonjsHelpers.js": entry}, "reason": "reviewed"}}
+        return resolver(tmp_path, need, pages, npm=reviewed_entry).resolve()
+
+    result = outcome(VITE_LOCK.replace(*lock) if lock else VITE_LOCK, helper | change)
+    assert result.rows == {}
+    assert result.unresolved == {"npm vite==1.2.3": reason}
+    good = outcome(VITE_LOCK, helper)
+    assert good.unresolved == {}
+    assert "pnpm-lock.yaml" in good.rows["npm vite==1.2.3"]["sources"][0]["paths"]
 
 
 def test_handwritten_script_outside_src_must_be_named(tmp_path: Path) -> None:

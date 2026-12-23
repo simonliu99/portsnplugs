@@ -72,8 +72,8 @@ DOWNLOAD_SECONDS = 900
 RUN_SECONDS = 5400
 WORKERS = 6
 TEXTS = {
-    "Cargo.lock", "Cargo.toml", "Dockerfile", "PKG-INFO", "ReactVersions.js", "git-commit-hash", "package.json",
-    "release.yml", "rules", "rules.patch", "series", "vendor.txt",
+    "Cargo.lock", "Cargo.toml", "Dockerfile", "PKG-INFO", "ReactVersions.js", "VERSION.dat", "configure.ac",
+    "git-commit-hash", "package.json", "pnpm-lock.yaml", "release.yml", "rules", "rules.patch", "series", "vendor.txt",
 }
 READINESS = "source-readiness.json"
 COMPRESSED: tuple[tuple[bytes, Any], ...] = (
@@ -88,11 +88,18 @@ NOT_WEB_SOURCE = {*NOT_SOURCE, "bin", "scripts"}
 TYPESCRIPT = re.compile(r"(?<!\.d)\.(?:cts|mts|ts|tsx)$")
 SCRIPT_OR_STYLE = re.compile(r"(?<!\.min)\.(?:cjs|css|js|jsx|mjs)$")
 WEB_TOOLING = re.compile(r"(?:^\.|\.(?:config|test|spec|page|stories)\.)")
+NATIVE_VERSIONS = {
+    "libffi/libffi": ("configure.ac", "AC_INIT([libffi],[{}.{}.{}],[http://github.com/libffi/libffi/issues])\n"),
+    "openssl/openssl": ("VERSION.dat", "MAJOR={}\nMINOR={}\nPATCH={}\nPRE_RELEASE_TAG=\nBUILD_METADATA=\n"),
+    "yaml/libyaml": ("configure.ac", "m4_define([YAML_MAJOR], {})\nm4_define([YAML_MINOR], {})\n"
+                     "m4_define([YAML_PATCH], {})\n"),
+}
 RECIPE_LINES = {
     "OpenSSL": 'export OPENSSL_VERSION="openssl-{}"',
     "libffi": "curl -L -O https://github.com/libffi/libffi/archive/v{}.tar.gz && \\",
 }
 REACT_VERSIONS = "ReactVersions.js"
+VITE_LOCK = "pnpm-lock.yaml"
 LUCIDE_RELEASE = ".github/workflows/release.yml"
 LUCIDE_VERSION_OUTPUT = """\
 - name: Get the version
@@ -677,8 +684,14 @@ class Resolver:
             paths = [path for path in C_RECIPES if path in archive.files][:1]
             require(paths, "missing a C build recipe")
             require(any(path.endswith(".c") for path in archive.files), "no C source files")
-        sources = [self.commit_source(repository, commit, paths)]
+        if need.version != commit:
+            paths.append(native_version(archive, repository, need))
+        sources = [self.commit_source(repository, commit, sorted(set(paths)))]
         if recipe := self.overrides["recipes"].get(f"{need.name}=={need.version}"):
+            if need.name == "libffi":
+                shipped = ["v" + owner.removeprefix("cffi==") for owner in need.owners]
+                require((recipe["repository"], recipe.get("commit"), [recipe.get("tag")]) == ("python-cffi/cffi", None, shipped),
+                        f"the libffi recipe is not the shipped cffi release {', '.join(shipped)}")
             source = self.reviewed(recipe)
             path = recipe["paths"][0]
             line = RECIPE_LINES.get(need.name, "").format(need.version)
@@ -772,6 +785,12 @@ class Resolver:
             if source is None:
                 raise SourceError(f"no reviewed source for emitted helper {helper}")
             if "repository" in source:
+                locked = commonjs_version(archive.text(VITE_LOCK))
+                require((repository, helper) == ("vitejs/vite", "commonjsHelpers.js")
+                        and (source["repository"], source.get("commit"), source.get("tag"))
+                        == ("rollup/plugins", None, f"commonjs-v{locked}"),
+                        f"the source of {helper} is not the locked @rollup/plugin-commonjs {locked}")
+                paths.append(VITE_LOCK)
                 extra.append(self.reviewed(source))
             else:
                 paths.extend(source["paths"])
@@ -875,24 +894,42 @@ def react_version(text: str, name: str) -> str:
     return versions[name]
 
 
-def nested(text: str, *keys: str) -> str:
+def native_version(archive: Archive, repository: str, need: Need) -> str:
+    require(repository in NATIVE_VERSIONS, f"no version check for {need.name} from {repository}")
+    path, stated = NATIVE_VERSIONS[repository]
+    numbers = need.version.split(".")
+    require(len(numbers) == 3 and ("\n" + archive.text(path)).count("\n" + stated.format(*numbers)) == 1,
+            f"{path} at {need.pin['commit']} does not state {need.name} {need.version}")
+    return path
+
+
+def commonjs_version(text: str) -> str:
+    entry = nested(VITE_LOCK, text, "importers", "packages/vite", "devDependencies", "'@rollup/plugin-commonjs'")
+    match = re.fullmatch(r"specifier: \S+\nversion: ([^\s()]+)(?:\(rollup@[^\s()]+\))?", entry)
+    if match is None:
+        raise SourceError(f"{VITE_LOCK} has no plain @rollup/plugin-commonjs version")
+    return match[1]
+
+
+def nested(path: str, text: str, *keys: str) -> str:
     for key in keys:
         found = re.findall(rf"^{re.escape(key)}:\n((?:(?: .*)?(?:\n|\Z))*)", text, re.M)
-        require(len(found) == 1 and not re.search("^#", text, re.M), f"{LUCIDE_RELEASE} has no single plain {key} block")
+        require(len(found) == 1 and not re.search("^#", text, re.M), f"{path} has no single plain {key} block")
         text = textwrap.dedent(found[0]).strip("\n")
     return text
 
 
 def check_lucide_release(text: str, name: str) -> None:
-    nested(text, "on", "workflow_dispatch", "inputs", "version")
-    require(nested(text, "jobs", "pre-release", "outputs") == "VERSION: ${{ steps.get_version.outputs.VERSION }}"
-            and nested(text, "jobs", "pre-release", "steps") == LUCIDE_VERSION_OUTPUT,
+    nested(LUCIDE_RELEASE, text, "on", "workflow_dispatch", "inputs", "version")
+    require(nested(LUCIDE_RELEASE, text, "jobs", "pre-release", "outputs") == "VERSION: ${{ steps.get_version.outputs.VERSION }}"
+            and nested(LUCIDE_RELEASE, text, "jobs", "pre-release", "steps") == LUCIDE_VERSION_OUTPUT,
             f"{LUCIDE_RELEASE} does not take the version from the release")
-    job = nested(text, "jobs", "release")
-    matrix = re.fullmatch(r"package:\s*\[((?:\s*'[\w-]+',?)+)\s*\]", nested(job, "strategy", "matrix"))
+    job = nested(LUCIDE_RELEASE, text, "jobs", "release")
+    matrix = re.fullmatch(r"package:\s*\[((?:\s*'[\w-]+',?)+)\s*\]", nested(LUCIDE_RELEASE, job, "strategy", "matrix"))
     require(matrix and f"'{name}'" in re.findall(r"'[\w-]+'", matrix[1]),
             f"{LUCIDE_RELEASE} does not release {name}")
-    require("needs: pre-release" in job.splitlines() and nested(job, "steps").endswith("\n\n" + LUCIDE_PUBLISH_STEPS),
+    require("needs: pre-release" in job.splitlines()
+            and nested(LUCIDE_RELEASE, job, "steps").endswith("\n\n" + LUCIDE_PUBLISH_STEPS),
             f"{LUCIDE_RELEASE} does not set the package version before it publishes")
 
 
