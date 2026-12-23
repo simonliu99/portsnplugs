@@ -154,6 +154,8 @@ def verify_key_changes(
         body = body.replace(first_name, unset_copy)
         refuse(f"An unset copy file must stop {name}", *site, folder, unset_copy, body, privileged=False)
     refuse("An unset key directory must stop move aside", *site, unset_folder, aside, privileged=False)
+    for empty in ("export PORTSNPLUGS_SNMPV3_KEY_DIR=", "KEY_COPY="):
+        refuse("An empty variable must stop put back", *site, folder, first_name, empty, put_back, privileged=False)
     creation = [line for line in create.splitlines() if "PORTSNPLUGS_SNMPV3_KEY_DIR" in line and line not in folder]
     assert len(creation) == 3, "The key commands use the key directory three times"
     for line in creation:

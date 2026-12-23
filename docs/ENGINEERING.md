@@ -44,7 +44,7 @@ For any other change, add to `portable-checks` the cases below that run what cha
 | --- | --- |
 | `web/src` and `web/e2e` | The `browser-*` cases for the screens that changed. Several browser specs open each page and no focused case runs the whole Chromium suite, so the gate covers the rest. |
 | Hub runtime code | The `browser-*` cases for the screens that show the change, and the packaged case for its area: `container-*` for serving, setup and sign-in, `readers-*` for readers, `backup-compose` for backup and restore, `export-compose` for export, `live-snapshot` for the live profile, and `machine-lifecycle` or `machine-serving` for machine access |
-| `deploy/compose*.yaml` | `deploy` and the `container-*` cases, `backup-compose` for the maintenance overrides, and `readers-switch-v3` for the SNMPv3 key override |
+| `deploy/compose*.yaml` | `deploy` and the `container-*` cases, `backup-compose` for the maintenance overrides, `readers-switch-v3` for the SNMPv3 key override, and `docs-smoke`, which runs the guide's commands with these files |
 | `deploy/Dockerfile`, dependency locks, base image and Debian pins, notices | `image-metadata`, `image-inputs`, `dependency-licenses` and `dependency-advisories`, and `image-inputs-reproduce` for a changed image input |
 | `.github/workflows/release-image.yml` | `image-workflow` and `image-promotion` |
 | Release check code, policy or cases | `release-check` |

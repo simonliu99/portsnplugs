@@ -257,7 +257,7 @@ openssl rand -hex 32 | sudo sh -ec 'umask 077; set -C; cat > "$1"; chown 10001:1
 sudo grep -Ecx '[0-9a-f]{64}' "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
 ```
 
-Keep one copy of each key in protected storage that your backups do not include. Anyone with both the key and a backup can recover the SNMPv3 credentials. Set `KEY_COPY` to a file in its own directory on that storage. The last command refuses to replace an existing copy.
+Keep one copy of each key in protected storage that your backups do not include. Anyone with both the key and a backup can recover the SNMPv3 credentials. Choose a new file name in a protected directory for each key. Set `KEY_COPY` to that path and record which backups use it. The last command refuses to replace an existing copy.
 
 ```sh
 KEY_COPY=/srv/portsnplugs-key-copy/snmpv3-key
@@ -279,18 +279,18 @@ If the hub cannot use the key file, only SNMPv3 sources stop. They show **Creden
 
 #### Put the same key back
 
-Set `PORTSNPLUGS_SNMPV3_KEY_DIR` as above and `KEY_COPY` to the copy of the key that encrypted the saved credentials, and define `serving_compose` with the site's settings. If the key directory is gone, run the first three key creation commands above. If an unusable key file is still there, move it aside. Nothing here deletes it.
+Set `PORTSNPLUGS_SNMPV3_KEY_DIR` as above and `KEY_COPY` to the copy of the key that encrypted the saved credentials, and define `serving_compose` with the site's settings. If the key directory is gone, run the first three key creation commands above. If a key file is still there, move it aside. This keeps it.
 
 ```sh
 sudo mv -n "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key.$(date +%s)"
 ```
 
-Install the copy and recreate the hub. These commands refuse to replace a key file. A restart is not enough, because it cannot add the key mount to a hub that started without it. The saved credentials open again.
+Install the copy and recreate the hub. These commands refuse to replace a key file. A restart is not enough, because it cannot add the key mount to a hub that started without it. After recreation, refresh Sources and check that the affected rows show **Credentials set**. If they still show **Credentials cannot be opened**, verify the selected copy before entering credentials again.
 
 ```sh
 (
 set -eu
-sudo sh -ec 'umask 077; set -C; cat < "$1" > "$2"; chown 10001:10001 "$2"; chmod 0400 "$2"' sh "$KEY_COPY" "$PORTSNPLUGS_SNMPV3_KEY_DIR/key"
+sudo sh -ec 'umask 077; set -C; cat < "$1" > "$2"; chown 10001:10001 "$2"; chmod 0400 "$2"' sh "${KEY_COPY:?}" "${PORTSNPLUGS_SNMPV3_KEY_DIR:?}/key"
 serving_compose up -d --wait --pull never --force-recreate hub
 )
 ```
@@ -299,7 +299,7 @@ serving_compose up -d --wait --pull never --force-recreate hub
 
 A new key cannot open credentials saved with the old one. Have the username and passphrases of every SNMPv3 switch ready. If the old key may have leaked, change the passphrases on the switches too. Keep the old copy as long as you might restore a backup made with it.
 
-1. If the current key is still there, set `KEY_COPY` to its copy and run the command below. It prints `Removed` only if the copy has the same bytes. Otherwise it changes nothing. If the copy is missing, make one first. If the current key is damaged, [move it aside](#put-the-same-key-back) instead.
+1. If the current key is still there, set `KEY_COPY` to its copy and run the command below. It prints `Removed` only if the copy has the same bytes. Otherwise it changes nothing. Stop unless the command prints `Removed`. If the copy is missing, make one first. If the current key is damaged, [move it aside](#put-the-same-key-back) instead.
 2. Run the [key creation commands](#snmpv3-key) again.
 3. Run the copy commands there again with a new file name in `KEY_COPY`.
 4. Recreate the hub with the second command below.
@@ -318,8 +318,8 @@ For each SNMPv3 source, select **Edit**, enter the username and both passphrases
 
 A restore pauses every SNMPv3 source that has ever been enabled. Each one shows **Needs re-enable after restore** and has no new readings until you enable it. Other readers resume when the hub starts.
 
-1. Put the key directory in place if you kept it. The backup and restore commands never mount it.
-2. Restore as described under [Restore](#restore), and start the hub with `serving_compose`.
+1. Put the key directory in place if you kept it. The backup and restore commands never mount it. If another hub on this machine uses that directory, make a separate one for the restored hub. Run the first three [key creation commands](#snmpv3-key) with another path in the first one, such as `/srv/portsnplugs-keys/restored`.
+2. Restore as described under [Restore](#restore), and start the hub with `serving_compose`. After a restore to a fresh project, set `PROJECT` to its name in your shell. Otherwise later commands act on the original hub.
 3. For each SNMPv3 source, compare the IP address and engine ID with the switch. If the row says **Credentials cannot be opened**, [put back](#put-the-same-key-back) the key in use when the backup was made, or enter the username and both passphrases again.
 4. Select **Enable**. The hub checks the engine and the confirmed bridge MAC address before it resumes reads.
 
