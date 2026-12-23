@@ -2,17 +2,16 @@ import logging
 import sqlite3
 import sys
 import threading
+from base64 import b64encode
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from secrets import token_hex
+from secrets import token_bytes, token_hex
 
 import httpx
 import pytest
-from argon2 import PasswordHasher
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from hub import backup as recovery
@@ -40,7 +39,6 @@ from hub.tests.test_auth import (
     NOT_SIGNED_IN,
     THROTTLED,
     UNAVAILABLE,
-    NativeChecks,
     account_id,
     corrupt,
     envelope,
@@ -71,15 +69,18 @@ def forwarded(*values: str) -> list[tuple[str, str]]:
 class Hub:
     """A started hub and browsers that reach it from chosen peer addresses."""
 
-    def __init__(self, app: FastAPI, database: Path, clock: TestClock) -> None:
-        self.app = app
+    def __init__(self, server: TestClient, database: Path, clock: TestClock) -> None:
+        self.server = server
         self.database = database
         self.clock = clock
 
     def browser(self, peer: str | None) -> TestClient:
         # Starlette omits the ASGI client when no address is given; its annotation allows only a pair.
         client = (peer, 50000) if peer is not None else None
-        return TestClient(self.app, base_url=ORIGIN, client=client)  # type: ignore[arg-type]
+        browser = TestClient(self.server.app, base_url=ORIGIN, client=client)  # type: ignore[arg-type]
+        # Requests share the started hub's event loop instead of each starting one.
+        browser.portal = self.server.portal
+        return browser
 
     def reply(
         self, peer: str | None, username: str, password: str = WRONG, *, device: str | None = None,
@@ -103,9 +104,8 @@ class Hub:
 
     def spend(self, peer: str | None, prefix: str, headers: Sequence[tuple[str, str]] = ()) -> None:
         """Use an address's four checks, each in its own username group."""
-        assert [
-            self.status(peer, shard_name(prefix, group), headers=headers) for group in range(24, 28)
-        ] == [401] * 4
+        spent = [self.status(peer, shard_name(prefix, group), headers=headers) for group in range(24, 28)]
+        assert spent == [401] * 4
 
 
 @contextmanager
@@ -116,8 +116,8 @@ def started(
         database=database, fixture="dual", origin=ORIGIN, clock=clock, schedule=False,
         announce=lambda _line: None, address_limit=address_limit, trusted_proxy=trusted_proxy,
     )
-    with TestClient(app, base_url=ORIGIN):
-        yield Hub(app, database, clock)
+    with TestClient(app, base_url=ORIGIN) as server:
+        yield Hub(server, database, clock)
 
 
 @pytest.fixture(autouse=True)
@@ -128,13 +128,18 @@ def unset_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def checks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record each password check and accept only RIGHT."""
+    """Record each password check, accept only RIGHT and store well-formed verifiers without computing them."""
     calls: list[str] = []
+
+    def verifier(_password: str) -> str:
+        salt, tag = (b64encode(token_bytes(size)).decode("ascii").rstrip("=") for size in (16, 32))
+        return f"$argon2id$v=19$m=65536,t=3,p=1${salt}${tag}"
 
     def check(verifier: str, password: str) -> bool:
         calls.append(verifier)
         return password == RIGHT
 
+    monkeypatch.setattr(store, "hash_password", verifier)
     monkeypatch.setattr(store, "password_matches", check)
     return calls
 
@@ -339,8 +344,8 @@ def test_second_address_uses_the_fifth_check(
     owner = provision(database, username=shard_name("owner", 3))
     absent = shard_name("absent", 3)
     app = create_app(database=database, fixture="dual", origin=ORIGIN, clock=clock, schedule=False)
-    with TestClient(app, base_url=ORIGIN):
-        hub = Hub(app, database, clock)
+    with TestClient(app, base_url=ORIGIN) as server:
+        hub = Hub(server, database, clock)
         assert [hub.status(FIRST, absent) for _ in range(4)] == [401] * 4
         before = snapshot(database)
         fifth = hub.reply(FIRST, absent)
@@ -647,30 +652,30 @@ def test_missing_generation_charges_nothing(tmp_path: Path, checks: list[str]) -
     assert throttled == 1
 
 
-def test_each_account_state_selects_its_verifier(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_account_state_selects_its_verifier(tmp_path: Path, checks: list[str]) -> None:
     database = fresh_site(tmp_path)
     clock = TestClock()
     kinds = ("active", "disabled", "pending", "malformed", "salt", "tag", "off-profile")
     names = {kind: shard_name(kind, 20 + index) for index, kind in enumerate((*kinds, "absent"))}
-    accounts = {kind: provision(database, username=names[kind]) for kind in kinds}
+    for kind in kinds:
+        provision(database, username=names[kind])
     store.change_account(database, names["disabled"], "disable", "fixture-operator", clock())
     set_account(database, names["pending"], "recovery_pending = 1")
-    set_account(database, names["malformed"], "credential_hash = ?", "not-an-argon2-verifier")
-    for field in ("salt", "tag"):
-        damaged = corrupt(stored_verifier(database, names[field]), field)
-        set_account(database, names[field], "credential_hash = ?", damaged)
-    other = PasswordHasher(time_cost=2, memory_cost=65_536, parallelism=1, hash_len=32, salt_len=16)
-    set_account(database, names["off-profile"], "credential_hash = ?", other.hash(accounts["off-profile"].password))
+    good = stored_verifier(database, names["off-profile"])
+    for kind, verifier in {
+        "malformed": "not-an-argon2-verifier", "off-profile": good.replace("t=3", "t=2"),
+        "salt": corrupt(good, "salt"), "tag": corrupt(good, "tag"),
+    }.items():
+        set_account(database, names[kind], "credential_hash = ?", verifier)
     stored = {stored_verifier(database, names[kind]): kind for kind in kinds}
-    checks = NativeChecks(monkeypatch)
-    seen: dict[str, tuple[int, list[tuple[str, str]]]] = {}
+    assert len(stored) == len(kinds)
+    seen: dict[str, tuple[int, list[str]]] = {}
     with started(database, clock) as hub:
         for index, (kind, name) in enumerate(names.items()):
-            start = len(checks.calls)
-            status = hub.status(f"198.51.100.{index + 1}", name, "wrong-" + token_hex(10))
-            seen[kind] = (status, [(stored.get(used, "dummy"), result) for used, result in checks.calls[start:]])
-    mismatch = "VerifyMismatchError"
-    assert seen == {**dict.fromkeys(names, (401, [("dummy", mismatch)])), "active": (401, [("active", mismatch)])}
+            checks.clear()
+            status = hub.status(f"198.51.100.{index + 1}", name)
+            seen[kind] = (status, [stored.get(verifier, "dummy") for verifier in checks])
+    assert seen == {**dict.fromkeys(names, (401, ["dummy"])), "active": (401, ["active"])}
     assert len(address_rows(database)) == 8
 
 
@@ -792,9 +797,8 @@ def test_unidentified_peers_share_one_allowance(tmp_path: Path, checks: list[str
     database = fresh_site(tmp_path)
     peers = (None, "not-an-address", SCOPED, None)
     with started(database, TestClock(), trusted_proxy="2001:db8::1") as hub:
-        assert [
-            hub.status(peer, shard_name("unidentified", group)) for group, peer in enumerate(peers)
-        ] == [401] * 4
+        shared = [hub.status(peer, shard_name("unidentified", group)) for group, peer in enumerate(peers)]
+        assert shared == [401] * 4
         assert hub.status(SCOPED, shard_name("unidentified", 9)) == 429
         before = snapshot(database)
         refused = [hub.reply(peer, shard_name("unidentified", 9), headers=forwarded(FIRST)) for peer in peers]
