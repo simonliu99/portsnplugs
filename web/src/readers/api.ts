@@ -41,6 +41,21 @@ const bmcDetails: Record<string, string> = {
   unsupported: 'This BMC did not report a supported Redfish system or IPMI suite.',
 };
 
+const snmpV3Details: Record<string, string> = {
+  credential_missing: 'Set the SNMPv3 credentials before enabling this reader.',
+  credential_required: 'Enter the username and both passphrases to change the engine ID.',
+  credential_unavailable: 'The hub cannot open the saved credentials. Check the SNMPv3 key file, or enter the credentials again.',
+  engine_in_use: 'Another reader source already uses this engine ID.',
+  engine_time: 'The switch reported an earlier boot count or time than before. Check that it is the expected switch, then restart the hub.',
+  key_unavailable: 'The hub has no usable SNMPv3 key file, so nothing was saved. Check the key file, then restart the hub.',
+  timeout: 'No valid reply arrived in time. Check connectivity, the engine ID, the username and both passphrases.',
+};
+
+const adapterDetails: Partial<Record<Schema['SourceCreate']['adapter'], Record<string, string>>> = {
+  bmc: bmcDetails,
+  'snmp-switch-v3': snmpV3Details,
+};
+
 const statuses: Record<number, string> = {
   403: 'This session cannot manage reader sources.',
   404: 'The reader source or its asset is no longer available.',
@@ -56,10 +71,10 @@ export class ReaderError extends Error {
   }
 }
 
-async function requireOk(response: Response, fallback: string, adapter?: string) {
+async function requireOk(response: Response, fallback: string, adapter?: Schema['SourceCreate']['adapter']) {
   if (response.ok) return;
   const detail = await response.json().then((body: { detail?: unknown }) => body.detail, () => undefined);
-  const table = adapter === 'bmc' ? { ...details, ...bmcDetails } : details;
+  const table = { ...details, ...(adapter && adapterDetails[adapter]) };
   const message = typeof detail === 'string' && Object.hasOwn(table, detail) ? table[detail] : undefined;
   throw new ReaderError(response.status, message ?? statuses[response.status] ?? fallback);
 }

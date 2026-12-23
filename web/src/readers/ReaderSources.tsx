@@ -20,12 +20,21 @@ type Dialog =
 
 type Adapter = Schema['SourceCreate']['adapter'];
 const readerTypes = {
-  nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493 },
-  'snmp-sentry': { title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161 },
-  'snmp-switch': { title: 'Dell OS9 switch over SNMP', asset: 'Switch', kind: 'switch', port: 161 },
-  'snmp-switch-v3': { title: 'Dell OS9 switch over SNMPv3', asset: 'Switch', kind: 'switch', port: 161 },
-  bmc: { title: 'Node BMC', asset: 'Node', kind: 'node', port: 443 },
-} as const satisfies Record<Adapter, { title: string; asset: string; kind: string; port: number }>;
+  nut: { title: 'UPS over NUT', asset: 'UPS', kind: 'ups', port: 3493, identity: 'the serial number on the device' },
+  'snmp-sentry': {
+    title: 'Server Technology PDU over SNMP', asset: 'PDU', kind: 'pdu', port: 161,
+    identity: 'the serial number on the device',
+  },
+  'snmp-switch': {
+    title: 'Dell OS9 switch over SNMP', asset: 'Switch', kind: 'switch', port: 161,
+    identity: 'the bridge MAC address on the device',
+  },
+  'snmp-switch-v3': {
+    title: 'Dell OS9 switch over SNMPv3', asset: 'Switch', kind: 'switch', port: 161,
+    identity: 'the bridge MAC address on the device',
+  },
+  bmc: { title: 'Node BMC', asset: 'Node', kind: 'node', port: 443, identity: 'the system UUID at the BMC console' },
+} as const satisfies Record<Adapter, { title: string; asset: string; kind: string; port: number; identity: string }>;
 
 const snmpWarning = 'SNMP v2c sends the community string in clear text.';
 
@@ -45,6 +54,14 @@ function bmcOptions(source?: ReaderSource): Schema['BmcOptions'] | undefined {
   return undefined;
 }
 
+function engineId(source?: ReaderSource) {
+  return source && 'engine_id' in source.options ? source.options.engine_id : undefined;
+}
+
+function sameEngine(entered: string, saved: string) {
+  return entered.trim().toLowerCase().replace(/^0x/, '').replaceAll(':', '') === saved;
+}
+
 function needsDiscovery(source: ReaderSource) {
   return source.identity === null
     || (source.adapter === 'bmc' && source.identity.startsWith('redfish:') && !bmcOptions(source)?.redfish_sha256);
@@ -56,6 +73,41 @@ function target(source: ReaderSource, protocol?: string) {
   const ipmi = protocol === 'IPMI 2.0' || (protocol === undefined
     && (source.identity?.startsWith('ipmi:') || options?.protocol === 'ipmi'));
   return host + ':' + (ipmi ? options?.ipmi_port ?? 623 : source.port);
+}
+
+function SnmpV3Fields({ source }: { source?: ReaderSource }) {
+  const saved = engineId(source);
+  const [changed, setChanged] = useState(false);
+  const [clear, setClear] = useState(false);
+  const credential = { required: changed, disabled: clear, spellCheck: false };
+  const passphrase = {
+    ...credential, type: 'password', autoComplete: 'new-password',
+    pattern: String.raw`[\x20-\x7e]{8,64}`, title: 'Enter 8 to 64 printable ASCII characters.',
+  };
+  return (
+    <>
+      <Field label="Engine ID" name="engine_id" defaultValue={saved} autoComplete="off" spellCheck={false}
+        pattern="\s*(0[xX])?[0-9a-fA-F]{2}(:?[0-9a-fA-F]{2}){4,31}\s*" title="Enter 5 to 32 bytes in hexadecimal."
+        onChange={(event) => setChanged(saved !== undefined && !sameEngine(event.target.value, saved))} required mono />
+      <Field label="Username" name="v3_username" autoComplete="off" pattern="[\x20-\x7e]{1,32}"
+        title="Enter 1 to 32 printable ASCII characters." {...credential} />
+      <Field label="Authentication passphrase (SHA-1)" name="v3_authentication_passphrase" {...passphrase} />
+      <Field label="Privacy passphrase (AES-128)" name="v3_privacy_passphrase" {...passphrase} />
+      {source && (
+        <p className="text-sm text-muted-foreground">
+          {source.credential_set && 'Leave the username and both passphrases blank to keep the saved credentials. '}
+          A new engine ID needs all three.
+        </p>
+      )}
+      {source?.credential_set && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="clear_credential" checked={clear}
+            onChange={(event) => setClear(event.target.checked)} />
+          Clear the stored SNMPv3 credentials
+        </label>
+      )}
+    </>
+  );
 }
 
 function SettingsFields({ source, availableAssets }: { source?: ReaderSource; availableAssets: InventoryAsset[] }) {
@@ -77,7 +129,7 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
               setExisting(false);
               setClear(false);
             }}>
-            {Object.entries(readerTypes).filter(([value]) => value !== 'snmp-switch-v3')
+            {Object.entries(readerTypes)
               .map(([value, type]) => <option key={value} value={value}>{type.title}</option>)}
           </Field>
           <Field as="select" label="Inventory asset" value={existing ? 'existing' : 'new'}
@@ -111,7 +163,7 @@ function SettingsFields({ source, availableAssets }: { source?: ReaderSource; av
       {adapter === 'nut' ? (
         <Field label="NUT UPS name" name="ups_name" defaultValue={ups}
           pattern="[A-Za-z0-9._\x2d]{1,64}" maxLength={64} spellCheck={false} required mono />
-      ) : adapter !== 'bmc' ? (
+      ) : adapter === 'snmp-switch-v3' ? <SnmpV3Fields source={source} /> : adapter !== 'bmc' ? (
         <>
           <Field label="SNMP community" name="community" type="password" maxLength={64} autoComplete="new-password"
             spellCheck={false} disabled={clear} />
@@ -356,6 +408,24 @@ export function ReaderSources({ observations, refresh, onChanged }: {
           if (credential.redfish) settings.credential = { ...credential, redfish: credential.redfish };
           else if (credential.ipmi) settings.credential = { ipmi: credential.ipmi };
         }
+      } else if (adapter === 'snmp-switch-v3') {
+        settings.options = { engine_id: String(fields.get('engine_id')).trim() };
+        if (clear) {
+          settings.credential = null;
+        } else {
+          const credential = {
+            username: String(fields.get('v3_username') ?? ''),
+            authentication_passphrase: String(fields.get('v3_authentication_passphrase') ?? ''),
+            privacy_passphrase: String(fields.get('v3_privacy_passphrase') ?? ''),
+          };
+          const entered = Object.values(credential).filter(Boolean).length;
+          if (entered === 3) {
+            settings.credential = credential;
+          } else if (entered) {
+            setError('Enter the username and both passphrases.');
+            return;
+          }
+        }
       } else if (clear || community) {
         settings.credential = clear ? null : { community };
       }
@@ -414,6 +484,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
               const asset = assetById.get(source.asset_id);
               const observation = observationById.get(source.id);
               const snmp = isSnmpV2c(source.adapter);
+              const v3 = source.adapter === 'snmp-switch-v3';
               const options = bmcOptions(source);
               const discovery = discoveries[source.id];
               return (
@@ -435,6 +506,12 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                     {source.enabled ? 'Enabled' : 'Disabled'}
                     {source.restore_inhibited && <div className="link-proof">Needs re-enable after restore</div>}
                     {snmp && <div className="link-proof">{source.credential_set ? 'Community set' : 'Community needed'}</div>}
+                    {v3 && (
+                      <div className="link-proof">
+                        {!source.credential_set ? 'Credentials needed'
+                          : source.credential_available ? 'Credentials set' : 'Credentials cannot be opened'}
+                      </div>
+                    )}
                     {options && (options.protocol !== 'ipmi' || source.redfish_credential_set) && (
                       <div className="link-proof">
                         {source.redfish_credential_set ? 'Redfish credentials set' : 'Redfish credentials needed'}
@@ -448,7 +525,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                   <DataTable.Cell>{source.identity ?? 'Unconfirmed'}</DataTable.Cell>
                   <DataTable.Cell>
                     <ObservationQuality quality={observation?.quality ?? 'unknown'} />
-                    {(snmp || options) && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
+                    {(snmp || v3 || options) && observation?.provenance && <div className="link-proof">{observation.provenance}</div>}
                     {discovery && (
                       <div className="link-proof">
                         {discovery.created} added · {discovery.adopted} adopted · {discovery.missing} missing
@@ -458,7 +535,7 @@ export function ReaderSources({ observations, refresh, onChanged }: {
                   </DataTable.Cell>
                   <DataTable.Cell>
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" disabled={blocked || source.adapter === 'snmp-switch-v3'}
+                      <Button size="sm" variant="outline" disabled={blocked}
                         onClick={(event) => open({ action: 'edit', opener: event.currentTarget, source })}>Edit</Button>
                       <Button size="sm" variant="outline" disabled={blocked || (!source.enabled && !!asset?.retired_at)}
                         onClick={(event) => toggleSource(event, source)}>
@@ -504,11 +581,9 @@ export function ReaderSources({ observations, refresh, onChanged }: {
             {dialog.action === 'enable' && (
               <>
                 <p>
-                  Compare the identity reported by {target(dialog.source, dialog.provenance)} with
-                  {dialog.source.adapter === 'bmc' ? (dialog.provenance === 'IPMI 2.0'
-                    ? ' the managed system GUID in wire byte order.' : ' the system UUID at the BMC console.')
-                    : dialog.source.adapter === 'snmp-switch' ? ' the bridge MAC address on the device.'
-                      : ' the serial number on the device.'}
+                  Compare the identity reported by {target(dialog.source, dialog.provenance)} with{' '}
+                  {dialog.provenance === 'IPMI 2.0'
+                    ? 'the managed system GUID in wire byte order' : readerTypes[dialog.source.adapter].identity}.
                 </p>
                 {dialog.source.adapter !== 'nut' && <p>{dialog.provenance}</p>}
                 <Field as="select" label="Device identity" name="identity"
