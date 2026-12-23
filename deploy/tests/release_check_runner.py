@@ -4,6 +4,7 @@ import argparse
 import io
 import os
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -30,6 +31,50 @@ type FixtureType = Callable[[Path, Path, Path], Fixture]
 STOPS: dict[int, str] = {
     signal.SIGALRM: "its time limit", signal.SIGTERM: "SIGTERM", signal.SIGINT: "SIGINT", signal.SIGHUP: "SIGHUP",
 }
+
+CANDIDATE = "v1.2.3"
+TAG_REF = f"refs/tags/{CANDIDATE}"
+type Case = Callable[[Fixture, str], None]
+CASES: dict[str, Case] = {}
+
+
+def case(*names: str) -> Callable[[Case], Case]:
+    def register(test: Case) -> Case:
+        for name in names:
+            assert name not in CASES
+            CASES[name] = test
+        return test
+    return register
+
+
+def call(args: list[str | Path], cwd: Path, env: dict[str, str],
+         *, data: bytes | None = None, expected: int = 0) -> subprocess.CompletedProcess[bytes]:
+    result = subprocess.run(args, cwd=cwd, env=env, input=data, capture_output=True, timeout=60)
+    assert result.returncode == expected, (
+        f"{Path(args[0]).name} exit {result.returncode}, expected {expected}: "
+        f"{result.stderr.decode(errors='replace')}"
+    )
+    return result
+
+
+def python_header() -> str:
+    return f"#!/bin/sh\n'''exec' {shlex.quote(sys.executable)} \"$0\" \"$@\"\n' '''"
+
+
+def rewrite_env(f: Fixture, other: Path) -> dict[str, str]:
+    source, target = f.remote.as_uri(), other.as_uri()
+    key = f"url.{target}.insteadOf"
+    xdg = f.home / "xdg"
+    (xdg / "git").mkdir(parents=True, exist_ok=True)
+    lines = f'[url "{target}"]\n\tinsteadOf = {source}\n\tpushInsteadOf = {source}\n'
+    (f.home / ".gitconfig").write_text(lines)
+    (xdg / "git/config").write_text(lines)
+    f.git("config", "--local", key, source)
+    return {
+        "HOME": str(f.home), "XDG_CONFIG_HOME": str(xdg),
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": key, "GIT_CONFIG_VALUE_0": source,
+        "GIT_CONFIG_PARAMETERS": f"'{key}={source}'",
+    }
 
 
 def run_case(name: str, cases: Cases, fixture: FixtureType, run: Path, archive: Path) -> int:
@@ -141,6 +186,7 @@ def main(cases: Cases, fixture: FixtureType) -> int:
     run = args.run.resolve()
     archive = Path(args.scanner_archive).resolve() if args.scanner_archive else rc.cached_archive()
     if args.worker:
+        sys.executable = str(run / "python/bin" / Path(sys.executable).name)
         return run_case(args.case[0], cases, fixture, run, archive)
     selected = args.case or sorted(cases)
     if repeated := sorted(Counter(selected) - Counter(set(selected))):
@@ -149,6 +195,9 @@ def main(cases: Cases, fixture: FixtureType) -> int:
     for signum in STOPS:
         signal.signal(signum, lambda signum, frame: stops.append(signum))
     run.mkdir(mode=0o700)
+    run = run / "run folder"
+    run.mkdir()
+    (run / "python").symlink_to(Path(sys.executable).parents[1])
     return run_cases(selected, run, archive, stops)
 
 
@@ -158,7 +207,7 @@ def runner_outcome(f: Fixture, label: str) -> None:
     event, lock, ran = (f.directory / name for name in ("event", "lock", "ran"))
     os.mkfifo(event, 0o600)
     waiter = f.directory / "waiter"
-    waiter.write_text(f"""#!{sys.executable}
+    waiter.write_text(f"""{python_header()}
 import fcntl, signal, sys
 if sys.argv[1:] == ["version"]:
     print({rc.VERSION!r})
@@ -272,6 +321,7 @@ if "--worker" not in sys.argv:
             original(*args, **kwargs, pass_fds=[os.dup(2)])
             os.kill(os.getpid(), signal.SIGKILL)
         subprocess.Popen = start
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
 raise SystemExit(harness.main())
 """)
     waits = {"H-limit": 2, "H-stubborn": 2}.get(label, 0)
@@ -326,7 +376,7 @@ raise SystemExit(harness.main())
         assert ("synthetic launch failure" if label == "H-launch" else "BrokenPipeError") in err, err
     elif label == "H-lost":
         assert child.returncode == -signal.SIGKILL and not marked, f"exit {child.returncode}: {out}{err}"
-        assert "no readiness record in time" in (f.directory / "nested/A/failure.txt").read_text()
+        assert "no readiness record in time" in (f.directory / "nested/run folder/A/failure.txt").read_text()
     elif label == "H-results":
         assert child.returncode == 1 and marked == ["good"], out + err
         assert out.endswith("release-check cases: 1 passed, 7 failed\n"), out + err
