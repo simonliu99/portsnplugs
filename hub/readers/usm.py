@@ -157,7 +157,14 @@ def is_time_report(reply: Signed, request_id: int) -> bool:
         got, status, rows = snmp.decode_pdu(Cursor(reply.pdu))
     except ReaderFailure:
         return False
-    return got in (0, request_id) and not status and [(row.oid, row.tag) for row in rows] == [(NOT_IN_TIME_WINDOW, COUNTER32)]
+    return got in (0, request_id) and not status and len(rows) == 1 and is_time_counter(rows[0])
+
+
+def is_time_counter(row: snmp.Binding) -> bool:
+    return (
+        row.oid == NOT_IN_TIME_WINDOW and row.tag == COUNTER32
+        and 1 <= len(row.value) <= 5 and 0 <= int.from_bytes(row.value, signed=True) < 2**32
+    )
 
 
 class Client(snmp.Client):
