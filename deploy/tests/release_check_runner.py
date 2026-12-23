@@ -31,6 +31,46 @@ STOPS: dict[int, str] = {
     signal.SIGALRM: "its time limit", signal.SIGTERM: "SIGTERM", signal.SIGINT: "SIGINT", signal.SIGHUP: "SIGHUP",
 }
 
+CANDIDATE = "v1.2.3"
+TAG_REF = f"refs/tags/{CANDIDATE}"
+type Case = Callable[[Fixture, str], None]
+CASES: dict[str, Case] = {}
+
+
+def case(*names: str) -> Callable[[Case], Case]:
+    def register(test: Case) -> Case:
+        for name in names:
+            assert name not in CASES
+            CASES[name] = test
+        return test
+    return register
+
+
+def call(args: list[str | Path], cwd: Path, env: dict[str, str],
+         *, data: bytes | None = None, expected: int = 0) -> subprocess.CompletedProcess[bytes]:
+    result = subprocess.run(args, cwd=cwd, env=env, input=data, capture_output=True, timeout=60)
+    assert result.returncode == expected, (
+        f"{Path(args[0]).name} exit {result.returncode}, expected {expected}: "
+        f"{result.stderr.decode(errors='replace')}"
+    )
+    return result
+
+
+def rewrite_env(f: Fixture, other: Path) -> dict[str, str]:
+    source, target = f.remote.as_uri(), other.as_uri()
+    key = f"url.{target}.insteadOf"
+    xdg = f.home / "xdg"
+    (xdg / "git").mkdir(parents=True, exist_ok=True)
+    lines = f'[url "{target}"]\n\tinsteadOf = {source}\n\tpushInsteadOf = {source}\n'
+    (f.home / ".gitconfig").write_text(lines)
+    (xdg / "git/config").write_text(lines)
+    f.git("config", "--local", key, source)
+    return {
+        "HOME": str(f.home), "XDG_CONFIG_HOME": str(xdg),
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": key, "GIT_CONFIG_VALUE_0": source,
+        "GIT_CONFIG_PARAMETERS": f"'{key}={source}'",
+    }
+
 
 def run_case(name: str, cases: Cases, fixture: FixtureType, run: Path, archive: Path) -> int:
     stopped: list[int] = []
