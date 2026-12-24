@@ -10,6 +10,8 @@ image=$1
 run=$2
 base_project=$3
 
+python3 deploy/tests/deploy-port.py check
+
 source deploy/tests/support.sh
 configure_test container "$image" "$run/deploy" "$base_project-deploy"
 compose=(docker compose --project-name "$project" -f deploy/compose.yaml -f deploy/tests/compose.deploy-test.yaml)
@@ -64,8 +66,6 @@ printf 'versions: Docker Compose %s, Docker Engine %s\n' "$compose_version" "$en
 # A17: the preflight's port check refuses a port held by this process before anything starts.
 python3 deploy/tests/deploy-port.py control
 [[ -z "$(project_containers)" ]] || fail 'deploy: a project container exists before up'
-
-python3 deploy/tests/deploy-port.py check
 
 # A13: the deployed configuration is the shipped file with only the image replaced.
 docker compose --project-name "$project" -f deploy/compose.yaml config --format json > "$artifact/config-shipped.json"
