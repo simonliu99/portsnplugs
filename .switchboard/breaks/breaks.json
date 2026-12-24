@@ -1,0 +1,458 @@
+{
+ "accept-any-archive-commit": {
+  "tests": [
+   "test_project_archive_must_be_the_tagged_commit"
+  ],
+  "expect": {
+   "test_project_archive_must_be_the_tagged_commit": "assert candidate.refusal(tmp_path / \"parent\") == ("
+  }
+ },
+ "skip-required-recipes": {
+  "tests": [
+   "test_release_refuses_a_candidate_without_a_build_recipe"
+  ],
+  "expect": {
+   "test_release_refuses_a_candidate_without_a_build_recipe": "assert candidate.refusal(tmp_path / \"run\") == \"the candidate has no build recipe deploy/debian/install.py\""
+  }
+ },
+ "skip-file-comparison": {
+  "tests": [
+   "test_project_archive_must_hold_the_tagged_files[content]",
+   "test_project_archive_must_hold_the_tagged_files[mode]",
+   "test_project_archive_must_hold_the_tagged_files[missing]",
+   "test_project_archive_must_hold_the_tagged_files[extra]"
+  ],
+  "expect": {
+   "test_project_archive_must_hold_the_tagged_files[content]": "with pytest.raises(source.SourceError, match=rf\"^archive differs from the candidate tree at {name} \\(1 paths\\)$\"):",
+   "test_project_archive_must_hold_the_tagged_files[mode]": "with pytest.raises(source.SourceError, match=rf\"^archive differs from the candidate tree at {name} \\(1 paths\\)$\"):",
+   "test_project_archive_must_hold_the_tagged_files[missing]": "with pytest.raises(source.SourceError, match=rf\"^archive differs from the candidate tree at {name} \\(1 paths\\)$\"):",
+   "test_project_archive_must_hold_the_tagged_files[extra]": "with pytest.raises(source.SourceError, match=rf\"^archive differs from the candidate tree at {name} \\(1 paths\\)$\"):"
+  }
+ },
+ "ignore-file-modes": {
+  "tests": [
+   "test_project_archive_must_hold_the_tagged_files[mode]"
+  ],
+  "expect": {
+   "test_project_archive_must_hold_the_tagged_files[mode]": "with pytest.raises(source.SourceError, match=rf\"^archive differs from the candidate tree at {name} \\(1 paths\\)$\"):"
+  }
+ },
+ "accept-a-repeated-path": {
+  "tests": [
+   "test_a_repeated_path_in_the_project_archive_is_refused"
+  ],
+  "expect": {
+   "test_a_repeated_path_in_the_project_archive_is_refused": "with pytest.raises(source.SourceError, match=\"repeated or misplaced path source/a\"):"
+  }
+ },
+ "accept-an-unhealthy-control": {
+  "tests": [
+   "test_project_archive_must_be_the_tagged_commit"
+  ],
+  "expect": {
+   "test_project_archive_must_be_the_tagged_commit": "assert candidate.refusal(tmp_path / \"unhealthy\", source.Incomplete) == ("
+  }
+ },
+ "accept-a-lightweight-tag": {
+  "tests": [
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[lightweight]"
+  ],
+  "expect": {
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[lightweight]": "assert candidate.refusal(tmp_path / \"run\") == reason"
+  }
+ },
+ "accept-another-checkout": {
+  "tests": [
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[moved]"
+  ],
+  "expect": {
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[moved]": "assert candidate.refusal(tmp_path / \"run\") == reason"
+  }
+ },
+ "accept-a-dirty-checkout": {
+  "tests": [
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[dirty]",
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[untracked]"
+  ],
+  "expect": {
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[dirty]": "assert candidate.refusal(tmp_path / \"run\") == reason",
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[untracked]": "assert candidate.refusal(tmp_path / \"run\") == reason"
+  }
+ },
+ "ignore-untracked-files": {
+  "tests": [
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[untracked]"
+  ],
+  "expect": {
+   "test_release_needs_an_annotated_tag_at_a_clean_checkout[untracked]": "assert candidate.refusal(tmp_path / \"run\") == reason"
+  }
+ },
+ "skip-the-sequence": {
+  "tests": [
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[another-tree]",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-job]",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[focused-case]",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-step]",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[another-run]"
+  ],
+  "expect": {
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[another-tree]": "refused = candidate.refusal(tmp_path / \"run\")",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-job]": "refused = candidate.refusal(tmp_path / \"run\")",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[focused-case]": "refused = candidate.refusal(tmp_path / \"run\")",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-step]": "refused = candidate.refusal(tmp_path / \"run\")",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[another-run]": "refused = candidate.refusal(tmp_path / \"run\")"
+  }
+ },
+ "skip-the-sequence-job": {
+  "tests": [
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-job]",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[focused-case]"
+  ],
+  "expect": {
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-job]": "refused = candidate.refusal(tmp_path / \"run\")",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[focused-case]": "refused = candidate.refusal(tmp_path / \"run\")"
+  }
+ },
+ "skip-the-sequence-steps": {
+  "tests": [
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-step]",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[another-run]"
+  ],
+  "expect": {
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[failed-step]": "refused = candidate.refusal(tmp_path / \"run\")",
+   "test_release_needs_a_passing_full_sequence_of_the_tagged_tree[another-run]": "refused = candidate.refusal(tmp_path / \"run\")"
+  }
+ },
+ "read-the-list-from-the-checkout": {
+  "tests": [
+   "test_release_reads_its_inputs_from_the_tag"
+  ],
+  "expect": {
+   "test_release_reads_its_inputs_from_the_tag": "assert candidate.release(tmp_path / \"run\")[\"verified\"] == 8"
+  }
+ },
+ "read-the-inventories-from-the-checkout": {
+  "tests": [
+   "test_release_reads_its_inputs_from_the_tag"
+  ],
+  "expect": {
+   "test_release_reads_its_inputs_from_the_tag": "assert candidate.release(tmp_path / \"run\")[\"verified\"] == 8"
+  }
+ },
+ "compare-with-the-checkout": {
+  "tests": [
+   "test_release_reads_its_inputs_from_the_tag"
+  ],
+  "expect": {
+   "test_release_reads_its_inputs_from_the_tag": "assert candidate.release(tmp_path / \"run\")[\"verified\"] == 8"
+  }
+ },
+ "skip-the-byte-comparison": {
+  "tests": [
+   "test_release_compares_a_new_generation_with_the_tagged_files"
+  ],
+  "expect": {
+   "test_release_compares_a_new_generation_with_the_tagged_files": "assert candidate.refusal(tmp_path / \"changed\") == ("
+  }
+ },
+ "skip-the-debian-comparison": {
+  "tests": [
+   "test_release_compares_a_new_generation_with_the_tagged_files"
+  ],
+  "expect": {
+   "test_release_compares_a_new_generation_with_the_tagged_files": "assert candidate.refusal(tmp_path / \"debian\") == ("
+  }
+ },
+ "skip-accounting": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[wheel-platform]",
+   "test_every_shipped_component_needs_one_source"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[wheel-platform]": "refused = candidate.refusal(tmp_path / \"refused\")",
+   "test_every_shipped_component_needs_one_source": "with pytest.raises(source.SourceError, match=f\"^{re.escape(key)}: the image ships it, but it has no source\"):"
+  }
+ },
+ "accept-a-source-without-paths": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[no-path]",
+   "test_a_defect_repeated_in_both_generations_is_refused[no-paths-field]",
+   "test_the_reviewed_list_gets_the_same_checks[no-path]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[no-path]": "refused = candidate.refusal(tmp_path / \"refused\")",
+   "test_a_defect_repeated_in_both_generations_is_refused[no-paths-field]": "refused = candidate.refusal(tmp_path / \"refused\")",
+   "test_the_reviewed_list_gets_the_same_checks[no-path]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):"
+  }
+ },
+ "accept-a-row-without-a-source": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[no-source]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[no-source]": "refused = candidate.refusal(tmp_path / \"refused\")"
+  }
+ },
+ "accept-a-missing-digest": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[no-tar]",
+   "test_a_defect_repeated_in_both_generations_is_refused[no-sha256]",
+   "test_a_defect_repeated_in_both_generations_is_refused[short-sha256]",
+   "test_the_reviewed_list_gets_the_same_checks[no-digest]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[no-tar]": "refused = candidate.refusal(tmp_path / \"refused\")",
+   "test_a_defect_repeated_in_both_generations_is_refused[no-sha256]": "refused = candidate.refusal(tmp_path / \"refused\")",
+   "test_a_defect_repeated_in_both_generations_is_refused[short-sha256]": "refused = candidate.refusal(tmp_path / \"refused\")",
+   "test_the_reviewed_list_gets_the_same_checks[no-digest]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):"
+  }
+ },
+ "accept-a-malformed-digest": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[short-sha256]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[short-sha256]": "refused = candidate.refusal(tmp_path / \"refused\")"
+  }
+ },
+ "accept-any-address": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[tag-address]",
+   "test_the_reviewed_list_gets_the_same_checks[project-address]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[tag-address]": "assert refused.startswith(reason), refused",
+   "test_the_reviewed_list_gets_the_same_checks[project-address]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):"
+  }
+ },
+ "accept-a-tag-archive": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[tag-address]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[tag-address]": "assert refused.startswith(reason), refused"
+  }
+ },
+ "ignore-the-recorded-commit": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[another-commit]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[another-commit]": "refused = candidate.refusal(tmp_path / \"refused\")"
+  }
+ },
+ "ignore-the-audited-pin": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[primary-pin]",
+   "test_the_reviewed_list_gets_the_same_checks[commit]",
+   "test_the_reviewed_list_gets_the_same_checks[order]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[primary-pin]": "refused = candidate.refusal(tmp_path / \"refused\")",
+   "test_the_reviewed_list_gets_the_same_checks[commit]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):",
+   "test_the_reviewed_list_gets_the_same_checks[order]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):"
+  }
+ },
+ "ignore-the-audited-checksum": {
+  "tests": [
+   "test_a_defect_repeated_in_both_generations_is_refused[primary-pin]"
+  ],
+  "expect": {
+   "test_a_defect_repeated_in_both_generations_is_refused[primary-pin]": "refused = candidate.refusal(tmp_path / \"refused\")"
+  }
+ },
+ "skip-the-reviewed-list": {
+  "tests": [
+   "test_the_reviewed_list_gets_the_same_checks[no-path]",
+   "test_the_reviewed_list_gets_the_same_checks[no-digest]",
+   "test_the_reviewed_list_gets_the_same_checks[commit]",
+   "test_the_reviewed_list_gets_the_same_checks[order]",
+   "test_the_reviewed_list_gets_the_same_checks[project-address]",
+   "test_the_reviewed_list_gets_the_same_checks[project-path]",
+   "test_a_project_copy_must_be_in_the_public_archive"
+  ],
+  "expect": {
+   "test_the_reviewed_list_gets_the_same_checks[no-path]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):",
+   "test_the_reviewed_list_gets_the_same_checks[no-digest]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):",
+   "test_the_reviewed_list_gets_the_same_checks[commit]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):",
+   "test_the_reviewed_list_gets_the_same_checks[order]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):",
+   "test_the_reviewed_list_gets_the_same_checks[project-address]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):",
+   "test_the_reviewed_list_gets_the_same_checks[project-path]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):",
+   "test_a_project_copy_must_be_in_the_public_archive": "assert candidate.refusal(tmp_path / \"run\") == f\"{SHADCN}: the project archive has no {COPY}\""
+  }
+ },
+ "accept-another-project-path": {
+  "tests": [
+   "test_the_reviewed_list_gets_the_same_checks[project-path]"
+  ],
+  "expect": {
+   "test_the_reviewed_list_gets_the_same_checks[project-path]": "with pytest.raises(source.SourceError, match=f\"^{re.escape(reason)}$\"):"
+  }
+ },
+ "skip-the-project-copy": {
+  "tests": [
+   "test_a_project_copy_must_be_in_the_public_archive"
+  ],
+  "expect": {
+   "test_a_project_copy_must_be_in_the_public_archive": "assert candidate.refusal(tmp_path / \"run\") == f\"{SHADCN}: the project archive has no {COPY}\""
+  }
+ },
+ "ignore-an-unused-source": {
+  "tests": [
+   "test_release_refuses_a_source_that_no_component_uses"
+  ],
+  "expect": {
+   "test_release_refuses_a_source_that_no_component_uses": "assert candidate.refusal(tmp_path / \"run\") == \"the run differs from the committed manifests\""
+  }
+ },
+ "omit-the-list-digest": {
+  "tests": [
+   "test_release_accepts_the_candidate_and_describes_it"
+  ],
+  "expect": {
+   "test_release_accepts_the_candidate_and_describes_it": "readiness = candidate.release(tmp_path / \"pass\")"
+  }
+ },
+ "skip-the-receipt-identity": {
+  "tests": [
+   "test_record_refuses_a_release_check_for_another_candidate[tag]",
+   "test_record_refuses_a_release_check_for_another_candidate[tag_object]",
+   "test_record_refuses_a_release_check_for_another_candidate[commit]",
+   "test_record_refuses_a_release_check_for_another_candidate[tree]"
+  ],
+  "expect": {
+   "test_record_refuses_a_release_check_for_another_candidate[tag]": "refused = publication.refusal(approved)",
+   "test_record_refuses_a_release_check_for_another_candidate[tag_object]": "refused = publication.refusal(approved)",
+   "test_record_refuses_a_release_check_for_another_candidate[commit]": "refused = publication.refusal(approved)",
+   "test_record_refuses_a_release_check_for_another_candidate[tree]": "refused = publication.refusal(approved)"
+  }
+ },
+ "copy-unchecked-readiness": {
+  "tests": [
+   "test_record_refuses_readiness_that_release_did_not_write"
+  ],
+  "expect": {
+   "test_record_refuses_readiness_that_release_did_not_write": "assert publication.refusal(approved).startswith(f\"source readiness {reason}\"), (section, name)"
+  }
+ },
+ "accept-a-malformed-revision": {
+  "tests": [
+   "test_record_refuses_readiness_that_release_did_not_write"
+  ],
+  "expect": {
+   "test_record_refuses_readiness_that_release_did_not_write": "assert publication.refusal(approved).startswith(f\"source readiness {reason}\"), (section, name)"
+  }
+ },
+ "accept-one-confirmation": {
+  "tests": [
+   "test_record_needs_the_approved_receipt_and_both_confirmations"
+  ],
+  "expect": {
+   "test_record_needs_the_approved_receipt_and_both_confirmations": "assert reason in publication.refusal(approved)"
+  }
+ },
+ "skip-the-confirmation-lines": {
+  "tests": [
+   "test_record_needs_the_approved_receipt_and_both_confirmations"
+  ],
+  "expect": {
+   "test_record_needs_the_approved_receipt_and_both_confirmations": "assert reason in publication.refusal(approved)"
+  }
+ },
+ "accept-another-receipt": {
+  "tests": [
+   "test_record_needs_the_approved_receipt_and_both_confirmations"
+  ],
+  "expect": {
+   "test_record_needs_the_approved_receipt_and_both_confirmations": "assert \"another digest\" in publication.refusal(\"0\" * 64)"
+  }
+ },
+ "trust-the-registry-answer": {
+  "tests": [
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image"
+  ],
+  "expect": {
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image": "assert \"the registry returned another manifest\" in publication.refusal(approved, DIGEST)"
+  }
+ },
+ "skip-the-release-tag": {
+  "tests": [
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image"
+  ],
+  "expect": {
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image": "assert publication.refusal(approved) == f\"tag {TAG} does not resolve to {publication.digest}\""
+  }
+ },
+ "skip-the-attestation": {
+  "tests": [
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image"
+  ],
+  "expect": {
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image": "assert publication.refusal(approved).startswith(\"gh attestation\")"
+  }
+ },
+ "skip-the-image-revision": {
+  "tests": [
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image"
+  ],
+  "expect": {
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image": "assert publication.refusal(approved) == f\"image revision {OTHER}, expected {commit}\""
+  }
+ },
+ "skip-the-platform": {
+  "tests": [
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image"
+  ],
+  "expect": {
+   "test_record_refuses_an_unpublished_unattested_or_mislabeled_image": "assert publication.refusal(approved) == f\"{publication.digest} is not a linux/amd64 image\""
+  }
+ },
+ "accept-a-conflicting-row": {
+  "tests": [
+   "test_record_refuses_a_conflicting_record"
+  ],
+  "expect": {
+   "test_record_refuses_a_conflicting_record": "assert \"already has another row\" in publication.refusal(approved, \"sha256:\" + hashlib.sha256(b\"{}\").hexdigest())"
+  }
+ },
+ "omit-the-list-link": {
+  "tests": [
+   "test_record_writes_one_linked_row_and_is_repeatable"
+  ],
+  "expect": {
+   "test_record_writes_one_linked_row_and_is_repeatable": "assert re.findall(r\"\\]\\(([^)]+)\\)\", added) == ["
+  }
+ },
+ "supervise-another-module": {
+  "tests": [
+   "test_documented_release_command_runs_under_the_supervisor"
+  ],
+  "expect": {
+   "test_documented_release_command_runs_under_the_supervisor": "assert result.returncode == 2 and \"incomplete: Incomplete: git rev-parse\" in result.stderr"
+  }
+ },
+ "look-up-any-provenance": {
+  "tests": [
+   "test_lookup_instructions_follow_one_digest"
+  ],
+  "expect": {
+   "test_lookup_instructions_follow_one_digest": "assert (code, output) == (0, links)"
+  }
+ },
+ "drop-the-statement-about-the-list": {
+  "tests": [
+   "test_the_source_page_explains_every_file_of_a_row"
+  ],
+  "expect": {
+   "test_the_source_page_explains_every_file_of_a_row": "assert \"a person's statements\" in listed"
+  }
+ },
+ "drop-the-warning-before-the-push": {
+  "tests": [
+   "test_the_release_guide_checks_the_source_before_the_push"
+  ],
+  "expect": {
+   "test_the_release_guide_checks_the_source_before_the_push": "assert \"Nothing technical stops a tag that skipped the source check\" in before_push"
+  }
+ }
+}

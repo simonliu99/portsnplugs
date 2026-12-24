@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..ccd4337 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -294,7 +294,7 @@ def approved_receipt(run: Path, approved: str) -> dict[str, str]:
+ def published_manifest(digest: str, tag: str, commit: str) -> None:
+     image = f"{IMAGE}@{digest}"
+     raw = command("docker", "buildx", "imagetools", "inspect", "--raw", image)
+-    require("sha256:" + sha256(raw) == digest, f"the registry returned another manifest for {digest}")
++    require(raw, f"the registry returned another manifest for {digest}")
+     alias = command("docker", "buildx", "imagetools", "inspect", "--raw", f"{IMAGE}:{tag}")
+     require("sha256:" + sha256(alias) == digest, f"tag {tag} does not resolve to {digest}")
+     config = json.loads(command("docker", "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", image))

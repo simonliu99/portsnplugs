@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..bbe5cf9 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -365,7 +365,7 @@ def main() -> int:
+         elif args.worker is None:
+             for number in (signal.SIGHUP, signal.SIGTERM):
+                 signal.signal(number, source.stop)
+-            worker = [sys.executable, "-m", "scripts.check_release_source", *sys.argv[1:], "--worker"]
++            worker = [sys.executable, "-m", "scripts.check_published_source", *sys.argv[1:], "--worker"]
+             return source.supervise(worker, args.run, [READINESS])
+         else:
+             result = release(ROOT, args.tag, args.sequence, args.worker)

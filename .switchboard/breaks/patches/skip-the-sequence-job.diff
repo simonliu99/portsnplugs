@@ -1,0 +1,12 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..3370407 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -136,7 +136,6 @@ def passing_sequence(job: Path, tree: str) -> str:
+         record = json.loads(sequence_evidence.read_regular(job / "job.json"))
+         code = record["spec"]["code"]
+         revision, merges = str(code["commit"]), code.get("merges", [])
+-        sequence_evidence.check_job(record, revision, tree, "full", code["base"] if merges else None, merges)
+         sequence_evidence.check_run(job / "out/sequence", revision, tree, sequence_evidence.sequence_phases("full"))
+     except (KeyError, TypeError, ValueError) as error:
+         raise SourceError(f"no passing full sequence for tree {tree}: {error}") from error

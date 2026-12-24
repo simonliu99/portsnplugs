@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..1e8c9c3 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -172,7 +172,7 @@ def check_sources(needs: dict[str, source.Need], found: source.Manifest, listed:
+                   project: Files) -> None:
+     source.check_accounted(needs, found, listed)
+     problems = []
+-    for manifest in (found, listed):
++    for manifest in (found,):
+         for key, row in manifest.rows.items():
+             try:
+                 check_row(needs[key], row, manifest.artifacts, project)

@@ -1,0 +1,13 @@
+diff --git a/docs/RELEASE-SOURCE.md b/docs/RELEASE-SOURCE.md
+index 88b36a5..e95b89b 100644
+--- a/docs/RELEASE-SOURCE.md
++++ b/docs/RELEASE-SOURCE.md
+@@ -28,7 +28,7 @@ Three files in that commit list the source of everything else in the image. Read
+ 
+ - `deploy/licenses/release-sources.json` covers most Python packages, pip's vendored packages, Rust crates and browser packages. A program writes it from the public registries.
+ - `deploy/licenses/release-sources-debian.json` covers the Debian packages. The same program writes it.
+-- `deploy/licenses/release-sources-listed.json` covers the components whose source that program cannot find by rule, such as CPython, pip, OpenSSL and React. Its sources and reasons are a person's statements. The release check confirms each digest and that each named file exists. It cannot confirm that a listed source is the right one.
++- `deploy/licenses/release-sources-listed.json` covers the components whose source that program cannot find by rule, such as CPython, pip, OpenSSL and React. The release check confirms each digest and that each named file exists. It cannot confirm that a listed source is the right one.
+ 
+ In each file, `rows` names a shipped component and the locations of its source, and `artifacts` gives the digest of each location.
+ 

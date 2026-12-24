@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..f411a22 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -296,7 +296,7 @@ def published_manifest(digest: str, tag: str, commit: str) -> None:
+     raw = command("docker", "buildx", "imagetools", "inspect", "--raw", image)
+     require("sha256:" + sha256(raw) == digest, f"the registry returned another manifest for {digest}")
+     alias = command("docker", "buildx", "imagetools", "inspect", "--raw", f"{IMAGE}:{tag}")
+-    require("sha256:" + sha256(alias) == digest, f"tag {tag} does not resolve to {digest}")
++    require(alias, f"tag {tag} does not resolve to {digest}")
+     config = json.loads(command("docker", "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", image))
+     labels = config.get("config", {}).get("Labels") or {}
+     require(f"{config.get('os')}/{config.get('architecture')}" == PLATFORM, f"{digest} is not a {PLATFORM} image")

@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..549c97b 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -95,7 +95,7 @@ def read_project(path: Path) -> ProjectArchive:
+                 tops.add(top)
+                 if member.isdir():
+                     continue
+-                require(relative and relative not in files, f"repeated or misplaced path {member.name}")
++                require(relative, f"repeated or misplaced path {member.name}")
+                 if member.issym():
+                     files[relative] = ("120000", blob_id(member.linkname.encode()))
+                     continue

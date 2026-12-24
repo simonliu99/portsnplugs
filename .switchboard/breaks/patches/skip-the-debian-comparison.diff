@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..3d11bf2 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -182,7 +182,7 @@ def check_sources(needs: dict[str, source.Need], found: source.Manifest, listed:
+ 
+ 
+ def check_committed(tagged: Path, found: source.Manifest) -> None:
+-    for path in (source.MANIFEST, source.DEBIAN_MANIFEST):
++    for path in (source.MANIFEST,):
+         committed = (tagged / path).read_bytes()
+         fresh = source.render_manifest(found, path == source.DEBIAN_MANIFEST).encode()
+         if committed != fresh:

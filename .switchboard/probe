@@ -1,2 +1,14 @@
 #!/bin/bash
-exec bash .switchboard/proof/prove.sh
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+out="${RUN_QUEUE_OUT:?probe needs RUN_QUEUE_OUT}/probe"
+mkdir -p "$out" || exit 2
+work=$(mktemp -d "${TMPDIR:-/tmp}/source-breaks.XXXXXX") || exit 2
+trap 'rm -rf "$work"' EXIT
+python3.13 -m venv "$work/venv" >"$out/setup.log" 2>&1 &&
+    "$work/venv/bin/python" -m pip install --no-deps -r hub/requirements-dev.lock >>"$out/setup.log" 2>&1 || exit 2
+"$work/venv/bin/python" -B "$here/breaks/run_breaks.py" --checkout "$(git rev-parse --show-toplevel)" \
+    --head "$(cat "$here/head")" --out "$out/breaks" --work "$work/copies" >"$out/summary.txt" 2>&1
+rc=$?
+cat "$out/summary.txt"
+exit "$rc"

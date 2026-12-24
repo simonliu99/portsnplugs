@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..d60cffb 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -195,7 +195,7 @@ def describe_release(root: Path, tag: str, tag_object: str, commit: str, sequenc
+                      project_sha256: str, parent_sha256: str) -> dict[str, Any]:
+     parent = git(root, "rev-parse", "--verify", f"{commit}^1").strip()
+     tree = git(root, "rev-parse", "--verify", f"{commit}^{{tree}}").strip()
+-    texts = {str(path): git(root, "show", f"{commit}:{path}") for path in MANIFESTS}
++    texts = {str(path): git(root, "show", f"{commit}:{path}") for path in MANIFESTS[:2]}
+     documents = [json.loads(text) for text in texts.values()]
+     rows, artifacts = (len({key for document in documents for key in document[name]}) for name in ("rows", "artifacts"))
+     return {

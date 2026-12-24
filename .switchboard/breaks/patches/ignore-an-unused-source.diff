@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..ff41d77 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -242,7 +242,7 @@ def release(root: Path, tag: str, job: Path, run: Path, fetch: Fetch = source.do
+ 
+     readiness = describe_release(root, tag, tag_object, commit, sequence, archive.sha256, wrong.sha256)
+     require((readiness["negative_control"]["refused"], readiness["verified"], readiness["artifacts"])
+-            == (refusal, len(needs), len(found.artifacts.keys() | listed.artifacts.keys())),
++            == (refusal, len(needs), readiness["artifacts"]),
+             "the run differs from the committed manifests")
+     (run / READINESS).write_text(json.dumps(readiness, indent=1) + "\n")
+     return readiness

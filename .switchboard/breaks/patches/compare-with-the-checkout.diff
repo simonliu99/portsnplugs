@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..8e16c60 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -238,7 +238,7 @@ def release(root: Path, tag: str, job: Path, run: Path, fetch: Fetch = source.do
+         needs, listed = source.required(tagged), source.load_manifest(tagged / source.LISTED)
+         found = source.Resolver(needs, listed, work, fetch).resolve()
+         check_sources(needs, found, listed, archive.files)
+-        check_committed(tagged, found)
++        check_committed(root, found)
+ 
+     readiness = describe_release(root, tag, tag_object, commit, sequence, archive.sha256, wrong.sha256)
+     require((readiness["negative_control"]["refused"], readiness["verified"], readiness["artifacts"])

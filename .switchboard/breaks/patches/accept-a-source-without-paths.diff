@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..705ac29 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -155,7 +155,7 @@ def check_artifact(url: str, item: dict[str, Any]) -> None:
+ 
+ def check_row(need: source.Need, row: source.Row, artifacts: dict[str, dict[str, Any]], project: Files) -> None:
+     sources = row.get("sources")
+-    require(sources and all(item.get("paths") for item in sources), "a source names no path")
++    require(sources, "a source names no path")
+     if "path" in need.pin:
+         require(sources == [{"url": source.PROJECT, "paths": [need.pin["path"]]}], f"must name only {need.pin['path']}")
+         require(need.pin["path"] in project, f"the project archive has no {need.pin['path']}")

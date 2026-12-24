@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..baac889 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -235,7 +235,7 @@ def release(root: Path, tag: str, job: Path, run: Path, fetch: Fetch = source.do
+             raise SourceError("the candidate check accepted the parent commit's archive")
+ 
+         tagged = export(root, commit, work / "tagged")
+-        needs, listed = source.required(tagged), source.load_manifest(tagged / source.LISTED)
++        needs, listed = source.required(root), source.load_manifest(tagged / source.LISTED)
+         found = source.Resolver(needs, listed, work, fetch).resolve()
+         check_sources(needs, found, listed, archive.files)
+         check_committed(tagged, found)

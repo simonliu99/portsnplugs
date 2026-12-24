@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..5ea69e1 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -261,7 +261,7 @@ def approved_readiness(root: Path, readiness: dict[str, Any], receipt: dict[str,
+     tag, tag_object, commit = (str(readiness[name]) for name in ("tag", "tag_object", "commit"))
+     approved = describe_release(root, tag, tag_object, commit, *observed)
+     if wrong := sorted(name for name in approved.keys() | readiness.keys()
+-                       if name not in approved or readiness.get(name) != approved[name]):
++                       if name not in approved and not approved):
+         raise SourceError(f"source readiness {wrong[0]} differs from what the candidate commit requires")
+     return approved
+ 

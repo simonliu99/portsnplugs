@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..02c535c 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -310,7 +310,7 @@ def published_manifest(digest: str, tag: str, commit: str) -> None:
+ def index_row(digest: str, tag: str, commit: str) -> str:
+     links = [f"[project]({project_url(commit)})"]
+     links += [f"[{name}]({source.PROJECT}/blob/{commit}/{path})"
+-              for name, path in zip(("components", "Debian", "listed"), MANIFESTS, strict=True)]
++              for name, path in zip(("components", "Debian"), MANIFESTS[:2], strict=True)]
+     return (f"| `{IMAGE}@{digest}` | `{tag}` | `{PLATFORM}` | [`{commit}`]({source.PROJECT}/tree/{commit}) "
+             f"| {', '.join(links)} | [{tag}.json]({RECORDS.name}/{tag}.json) |")
+ 

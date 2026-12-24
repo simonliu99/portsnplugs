@@ -1,0 +1,15 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..06d622e 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -284,8 +284,8 @@ def approved_receipt(run: Path, approved: str) -> dict[str, str]:
+     require((receipt["mode"], receipt["result"], receipt["terms_mode"]) == ("production", "clean", "owner"),
+             "the release check receipt is not a clean owner receipt")
+     lines = (run / "confirm.txt").read_text().splitlines()
+-    require(len(lines) == 2, "the release check needs both confirmations")
+-    for stage, line in zip(("pre", "post"), lines, strict=True):
++    require(lines, "the release check needs both confirmations")
++    for stage, line in zip(("pre", "post"), lines, strict=False):
+         require(line.startswith(f"confirm {stage} receipt-sha256 {approved} tag-object {receipt['tag_oid']} ")
+                 and " result ok exit 0 " in line, f"the release check has no {stage} confirmation")
+     return receipt

@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..b02af26 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -212,7 +212,7 @@ def describe_release(root: Path, tag: str, tag_object: str, commit: str, sequenc
+ def release(root: Path, tag: str, job: Path, run: Path, fetch: Fetch = source.download) -> dict[str, Any]:
+     require(re.fullmatch(release_check.TAG, tag), f"unsupported release tag {tag}")
+     tag_object = git(root, "rev-parse", "--verify", f"refs/tags/{tag}").strip()
+-    require(git(root, "cat-file", "-t", tag_object).strip() == "tag", f"{tag} is not an annotated tag")
++    require(tag_object, f"{tag} is not an annotated tag")
+     commit = git(root, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").strip()
+     require(git(root, "rev-parse", "HEAD").strip() == commit, f"the checkout is not at {tag}")
+     require(not git(root, "status", "--porcelain=v1", "--untracked-files=all"), "the checkout is not clean")

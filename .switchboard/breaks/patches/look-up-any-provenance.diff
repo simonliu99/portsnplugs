@@ -1,0 +1,13 @@
+diff --git a/docs/RELEASE-SOURCE.md b/docs/RELEASE-SOURCE.md
+index 88b36a5..776a3c3 100644
+--- a/docs/RELEASE-SOURCE.md
++++ b/docs/RELEASE-SOURCE.md
+@@ -16,7 +16,7 @@ Look for the digest in the table below. A new digest is added after its release
+ ```sh
+ IMAGE="ghcr.io/simonliu99/portsnplugs@${IMAGE_DIGEST:?set IMAGE_DIGEST to the image digest}"
+ COMMIT=$(docker buildx imagetools inspect --format '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE") &&
+-gh attestation verify "oci://$IMAGE" --bundle-from-oci --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/release-image.yml --predicate-type https://slsa.dev/provenance/v1 --source-digest "$COMMIT" --deny-self-hosted-runners &&
++gh attestation verify "oci://$IMAGE" --bundle-from-oci --repo simonliu99/portsnplugs --signer-workflow simonliu99/portsnplugs/.github/workflows/release-image.yml --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners &&
+ printf '%s\n' "https://github.com/simonliu99/portsnplugs/tree/$COMMIT" "https://codeload.github.com/simonliu99/portsnplugs/tar.gz/$COMMIT"
+ ```
+ 

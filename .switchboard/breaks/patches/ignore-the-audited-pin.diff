@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..2f19cc9 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -163,7 +163,7 @@ def check_row(need: source.Need, row: source.Row, artifacts: dict[str, dict[str,
+     items = [artifacts.get(item["url"], {}) for item in row["sources"]]
+     for origin, item in zip(row["sources"], items, strict=True):
+         check_artifact(origin["url"], item)
+-    for name in ("commit", "sha256"):
++    for name in ("",):
+         require(items[0].get(name) == need.pin.get(name, items[0].get(name)),
+                 f"the first source has {name} {items[0].get(name)}, but the image ships {need.pin.get(name)}")
+ 

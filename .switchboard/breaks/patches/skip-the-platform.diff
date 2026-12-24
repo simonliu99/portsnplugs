@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..f6c6b71 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -299,7 +299,7 @@ def published_manifest(digest: str, tag: str, commit: str) -> None:
+     require("sha256:" + sha256(alias) == digest, f"tag {tag} does not resolve to {digest}")
+     config = json.loads(command("docker", "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", image))
+     labels = config.get("config", {}).get("Labels") or {}
+-    require(f"{config.get('os')}/{config.get('architecture')}" == PLATFORM, f"{digest} is not a {PLATFORM} image")
++    require(config, f"{digest} is not a {PLATFORM} image")
+     revision = labels.get("org.opencontainers.image.revision")
+     require(revision == commit, f"image revision {revision}, expected {commit}")
+     command("gh", "attestation", "verify", f"oci://{image}", "--bundle-from-oci", "--repo", REPOSITORY,

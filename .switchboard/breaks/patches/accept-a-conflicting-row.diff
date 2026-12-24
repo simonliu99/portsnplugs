@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..728365e 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -330,7 +330,7 @@ def record(root: Path, readiness_file: Path, receipt_run: Path, approved: str, d
+     index = root / INDEX
+     lines = index.read_text().splitlines()
+     present = [line for line in lines if line.startswith("|") and (f"@{digest}`" in line or f"| `{tag}` |" in line)]
+-    require(present in ([], [row]), f"{INDEX} already has another row for {tag} or {digest}")
++    require(row, f"{INDEX} already has another row for {tag} or {digest}")
+     require(not target.exists() or target.read_text() == document, f"{RECORDS}/{tag}.json has another record")
+     if present and target.exists():
+         return False

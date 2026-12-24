@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..9e3473a 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -301,7 +301,7 @@ def published_manifest(digest: str, tag: str, commit: str) -> None:
+     labels = config.get("config", {}).get("Labels") or {}
+     require(f"{config.get('os')}/{config.get('architecture')}" == PLATFORM, f"{digest} is not a {PLATFORM} image")
+     revision = labels.get("org.opencontainers.image.revision")
+-    require(revision == commit, f"image revision {revision}, expected {commit}")
++    require(revision, f"image revision {revision}, expected {commit}")
+     command("gh", "attestation", "verify", f"oci://{image}", "--bundle-from-oci", "--repo", REPOSITORY,
+             "--signer-workflow", WORKFLOW, "--predicate-type", "https://slsa.dev/provenance/v1",
+             "--source-digest", commit, "--source-ref", f"refs/tags/{tag}", "--deny-self-hosted-runners")

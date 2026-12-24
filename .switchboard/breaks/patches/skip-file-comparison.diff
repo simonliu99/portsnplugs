@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..8a0c805 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -127,7 +127,7 @@ def check_candidate(archive: ProjectArchive, commit: str, tracked: Files) -> Non
+     for recipe in PROJECT_RECIPES:
+         require(recipe in tracked, f"the candidate has no build recipe {recipe}")
+     if differences := sorted(path for path in tracked.keys() | archive.files.keys()
+-                             if tracked.get(path) != archive.files.get(path)):
++                             if tracked is None):
+         raise SourceError(f"archive differs from the candidate tree at {differences[0]} ({len(differences)} paths)")
+ 
+ 

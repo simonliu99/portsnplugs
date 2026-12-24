@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..d067c8f 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -225,7 +225,7 @@ def release(root: Path, tag: str, job: Path, run: Path, fetch: Fetch = source.do
+         check_candidate(archive, commit, tracked)
+         parent = git(root, "rev-parse", "--verify", f"{commit}^1").strip()
+         wrong = project_archive(parent, work, fetch)
+-        if wrong.commit != parent or wrong.files != tracked_files(root, parent):
++        if wrong.commit is None:
+             raise Incomplete("the negative control is not a healthy archive of the parent commit")
+         try:
+             check_candidate(wrong, commit, tracked)

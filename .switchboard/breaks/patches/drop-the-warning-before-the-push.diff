@@ -1,0 +1,13 @@
+diff --git a/docs/ENGINEERING.md b/docs/ENGINEERING.md
+index e72de91..afaf45a 100644
+--- a/docs/ENGINEERING.md
++++ b/docs/ENGINEERING.md
+@@ -293,7 +293,7 @@ A name has object line zero. Other locations report their LF-delimited line in t
+ 
+ ### Publish the approved tag
+ 
+-Push only a tag that passed [the source check](#check-the-source-of-the-release). Compare `tag_object`, `commit` and `tree` in `source-readiness.json` with the `candidate` and `revision` lines in `receipt.txt` before asking for approval. The image workflow starts on any `v*` tag. Nothing technical stops a tag that skipped the source check.
++Push only a tag that passed [the source check](#check-the-source-of-the-release). Compare `tag_object`, `commit` and `tree` in `source-readiness.json` with the `candidate` and `revision` lines in `receipt.txt` before asking for approval. The image workflow starts on any `v*` tag.
+ 
+ Run on macOS after the coordinator approves the receipt digest. Set `RUN` to the owner-local check directory and `RECEIPT_SHA256` to the approved digest. Git authenticates to the fixed HTTPS origin with the credential already stored in the macOS keychain.
+ 

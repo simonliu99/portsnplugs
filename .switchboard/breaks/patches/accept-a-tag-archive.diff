@@ -1,0 +1,13 @@
+diff --git a/scripts/check_release_source.py b/scripts/check_release_source.py
+index c0c88e9..ec7cf20 100644
+--- a/scripts/check_release_source.py
++++ b/scripts/check_release_source.py
+@@ -146,7 +146,7 @@ def passing_sequence(job: Path, tree: str) -> str:
+ def check_artifact(url: str, item: dict[str, Any]) -> None:
+     address = urlsplit(url)
+     archive = source.ARCHIVE.fullmatch(url)
+-    require(archive or (address.scheme == "https" and address.netloc in source.PUBLIC.hosts - {ARCHIVE_HOST}),
++    require(archive or (address.scheme == "https" and address.netloc in source.PUBLIC.hosts),
+             f"{url} is not a fixed public address")
+     name = "tar" if archive else "sha256"
+     require(SHA256.fullmatch(str(item.get(name))), f"{url} has no {name} digest")
