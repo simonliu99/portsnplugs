@@ -1,5 +1,6 @@
 import errno
 import runpy
+import shlex
 import shutil
 import socket
 import subprocess
@@ -24,13 +25,13 @@ def run_deploy(root: Path, port: int) -> tuple[int, list[str], str]:
     text = script.read_text()
     assert text.count("PORT = 8443\n") == 1
     script.write_text(text.replace("PORT = 8443\n", f"PORT = {port}\n"))
-    for name, body in (("docker", DOCKER), ("timeout", '#!/bin/sh\nshift 3\nexec "$@"\n')):
+    python = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'
+    for name, body in (("docker", DOCKER), ("python3", python), ("timeout", '#!/bin/sh\nshift 3\nexec "$@"\n')):
         (root / name).write_text(body)
         (root / name).chmod(0o755)
     calls = root / "docker.calls"
     calls.touch()
     (root / "run").mkdir()
-    (root / "python3").symlink_to(sys.executable)
     for utility in ("mkdir", "tee", "touch", "awk"):
         executable = shutil.which(utility)
         assert executable is not None
