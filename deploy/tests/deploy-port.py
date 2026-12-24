@@ -6,6 +6,7 @@ control: hold [::]:8443 in this process, require port_free() to report the port 
 hold: hold [::]:8443 and release it; exit 1 with one line when another process holds it.
 """
 
+import errno
 import socket
 import subprocess
 import sys
@@ -37,7 +38,9 @@ def port_free(port: int = PORT) -> bool:
                 candidate.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
             try:
                 candidate.bind((host, port))
-            except OSError:
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
                 return False
     return True
 
@@ -97,7 +100,8 @@ def check(wait: float) -> int:
     deadline = time.monotonic() + wait
     while not port_free():
         if time.monotonic() >= deadline:
-            print("deploy: host port 8443 is in use")
+            print(f"{IN_USE}. The cause may be a test container left by a forced stop, a real deployment or "
+                  "another program. To list the running containers on this host: docker container ls")
             return 1
         time.sleep(0.5)
     print("port 8443: free")
