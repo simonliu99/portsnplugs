@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import release_check
+from scripts import check_published_source, release_check
 from scripts import sequence_evidence as evidence
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -220,6 +220,58 @@ esac
     assert not archive.is_relative_to(tmp_path / "out")
     assert not archive.exists()
     assert not tuple((tmp_path / "out").rglob("*.tar"))
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["passed", "refused"])
+def test_published_sources_returns_only_the_manifests_of_a_passing_run(
+    sequence: tuple[Path, dict[str, str]], tmp_path: Path, refused: bool,
+) -> None:
+    checkout, env = sequence
+    shutil.copy(ROOT / "scripts/sequence-python", checkout / "scripts/sequence-python")
+    (checkout / "scripts/check_published_source.py").write_text(f"""
+import sys
+from pathlib import Path
+run = Path(sys.argv[2])
+run.mkdir()
+if {refused}:
+    (run / "archive").write_text("downloaded")
+    sys.exit("refused: example has no source")
+for name in {evidence.SOURCE_FILES}:
+    (run / name).write_text(name)
+print("3 shipped components: 2 ordinary, 1 listed")
+""")
+    for args in (
+        ("add", "scripts"),
+        ("-c", "user.email=sequence@example.invalid", "-c", "user.name=Sequence tests",
+         "commit", "--quiet", "--no-gpg-sign", "-m", "Add source check"),
+    ):
+        result = run("git", *args, cwd=checkout, env=env)
+        assert result.returncode == 0, result.stderr
+    env["RUN_QUEUE_TREE"] = run("git", "rev-parse", "HEAD^{tree}", cwd=checkout, env=env).stdout.strip()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with Path(env["SEQUENCE_TEST_SHIM"]).open("a") as shim:
+        shim.write(
+            '\nif sys.argv[1] == "step" and sys.argv[2] in {"host-python", "published-sources"}:\n'
+            '    import subprocess\n'
+            '    with Path(sys.argv[4]).open("w") as phase_log:\n'
+            '        sys.exit(subprocess.call(sys.argv[6:], stdout=phase_log, stderr=phase_log))\n'
+        )
+    result = run("scripts/sequence", "--case", "published-sources", cwd=checkout, env=env)
+    run_dir = tmp_path / "out/sequence"
+    assert result.returncode == int(refused), result.stdout + result.stderr
+    calls = [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
+    limit = int(calls[-1][calls[-1].index("-e") + 2])
+    assert calls[-1][1] == "published-sources" and limit > check_published_source.RUN_SECONDS
+    log = (run_dir / "published-sources.log").read_text()
+    returned = sorted(path.name for path in (tmp_path / "out").rglob("*") if path.suffix in ("", ".json") and path.is_file())
+    assert not list(tmp_path.glob("portsnplugs-sequence.*"))
+    if refused:
+        assert log == "refused: example has no source\n" and returned == []
+    else:
+        assert returned == sorted(evidence.SOURCE_FILES)
+        tree = env["RUN_QUEUE_TREE"]
+        revision = run("git", "rev-parse", "HEAD", cwd=checkout, env=env).stdout.strip()
+        evidence.check_run(run_dir, revision, tree, evidence.sequence_phases("published-sources"))
 
 
 def test_step_limit_keeps_python_output(sequence: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
@@ -514,6 +566,40 @@ def test_release_check_readback_requires_passing_cases(tmp_path: Path, last: str
     else:
         with pytest.raises(ValueError, match="^release-check: missing passing case count$"):
             evidence.check_run(tmp_path, SHA, TREE, phases)
+
+
+@pytest.mark.parametrize(("breakage", "diagnostic"), [
+    ("", ""), ("totals", "missing component totals"), ("absent", "release-sources-debian.json"), ("empty", "empty release-sources.json"),
+])
+def test_published_sources_readback_requires_both_manifests(tmp_path: Path, breakage: str, diagnostic: str) -> None:
+    phases = evidence.sequence_phases("published-sources")
+    last_lines = ["Source gitlinks 0", "CPython 3.13", "3 shipped components: 2 ordinary, 1 listed"]
+    if breakage == "totals":
+        last_lines[-1] = "listed example: no rule"
+    summary = [f"revision {SHA} tree {TREE}", "load fixture"]
+    for phase, line in zip(phases, last_lines, strict=True):
+        (tmp_path / f"{phase}.log").write_text(f"{line}\n")
+        (tmp_path / f"{phase}.time").write_text("real 1.0\nuser 1.0\nsys 0.0\n")
+        summary.append(f"{phase} exit=0 wall=1s last={line}")
+    (tmp_path / "summary.txt").write_text("\n".join([*summary, "steps: 3/3 completed", "result: ok", ""]))
+    (tmp_path / "published-sources").mkdir()
+    for name in evidence.SOURCE_FILES:
+        (tmp_path / "published-sources" / name).write_text("{}\n")
+    if breakage == "absent":
+        (tmp_path / "published-sources/release-sources-debian.json").unlink()
+    elif breakage == "empty":
+        (tmp_path / "published-sources/release-sources.json").write_text("")
+    if diagnostic:
+        with pytest.raises((OSError, ValueError), match=diagnostic):
+            evidence.check_run(tmp_path, SHA, TREE, phases)
+    else:
+        evidence.check_run(tmp_path, SHA, TREE, phases)
+
+
+def test_published_sources_run_only_in_their_own_case() -> None:
+    rows = [row.split("\t") for row in run("scripts/sequence", "--list-cases").stdout.splitlines()]
+    assert rows[0][0] == "full" and len(rows) > 200
+    assert [name for name, phases, _ in rows if "published-sources" in phases.split()] == ["published-sources"]
 
 
 def test_full_selector_includes_release_check() -> None:

@@ -84,6 +84,7 @@ select_sequence() {
     sequence_cases dependency-licenses dependency-license-evidence -- checkout image dependency-licenses-image base-image-notices-arm64 dependency-licenses-arm64 image-amd64 dependency-licenses-image-amd64 base-image-notices-amd64 dependency-licenses-amd64
     sequence_cases dependency-license-reports -- checkout dependency-license-report-arm64 dependency-license-report-amd64
     sequence_cases published-source-policy -- checkout python-env python-deps hub-tests
+    sequence_cases published-sources -- checkout published-sources
     sequence_cases dependency-license-policy -- checkout python-env python-deps hub-tests
     sequence_cases image-inputs -- checkout image image-inputs
     sequence_cases image-promotion -- checkout python-env python-deps image image-promotion

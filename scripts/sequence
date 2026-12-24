@@ -221,6 +221,9 @@ for phase in "${steps[@]}"; do
         image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" "$work" ;;
         image-inputs-reproduce)
             check "$phase" 1500 python3.13 scripts/image-inputs check --run "$run/image-inputs-check" ;;
+        published-sources)
+            step "$phase" 5600 python3.13 -m scripts.check_published_source --run "$work/source-check"
+            mv "$work/source-check" "$run/published-sources" ;;
         assets)
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static"
