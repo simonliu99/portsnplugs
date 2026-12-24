@@ -481,7 +481,9 @@ Earlier versions could write a stored SNMP community or BMC account to the conta
 hub_compose logs --no-log-prefix hub | grep -cE 'validation errors? for (Bmc)?Credential'
 ```
 
-If the count is not 0, change that community or BMC password on the device, then enter the new one in **Sources**.
+Check for errors from Compose or grep before using the count. If either reports an error, resolve it and repeat the check before upgrading. A zero count means only that the available log contains no matching validation error headers. The search cannot find entries that were removed, rotated out of this log, or saved without those headers.
+
+A positive count does not identify the affected sources. Use the timing of failed Discover or Enable requests to identify them where possible. Treat the logs as sensitive. Change each potentially exposed SNMP community or BMC password on the device, then enter the replacement in **Sources**. If you cannot narrow down the affected sources, rotate the credentials for all sources that could have been affected.
 
 Use this procedure on the running project before every upgrade, including moves between published and locally built images. Pulling the deployed tag first can move it to a different image. The upgrade keeps a local rollback tag for the running image and backs up the volume before replacing the service or building or pulling the deployed image. Starting a newer hub can migrate the volume.
 
