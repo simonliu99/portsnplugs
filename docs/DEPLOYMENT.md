@@ -396,6 +396,17 @@ hub_compose exec hub python -m hub.cli --site /app/fixtures/generic/site.json ma
 
 Issue and rotate require a terminal and display the complete credential once after the change commits. Transfer it directly to the client's protected credential store or trusted header injector. Keep it out of command arguments, environment variables, logs, prompts, and deployment files. Send it in the `Authorization: Bearer <credential>` header over verified HTTPS. Rotation replaces the secret for the same public ID, and rotation and revocation take effect on the next request. Rotating a revoked public ID reactivates it with a new secret. The previous secret stays invalid. After restoring a backup, issue new credentials for clients.
 
+Check the clock on the Docker host before you issue or rotate a credential, because the clock sets the end time. If the clock was ahead and is then set back, a credential issued or rotated on the wrong clock keeps working and ends late by the size of the error. That has no fixed limit. Until then, anyone who has a copy can read inventory and cached readings. The hub does not find or shorten these credentials. After you correct the clock, replace them:
+
+1. Run `list` as shown above. Its times are in UTC. Skip every entry whose `revoked_at` is not `null`. Rotating a revoked credential reactivates it.
+2. If you know the clock was only ahead, and you know a time when it was still right before the error began, select every remaining entry whose `issued_at` is at or after that time. Do not use a time after the correction, because that misses credentials issued early in the error. Otherwise select every remaining entry. Include expired entries. A date in the past does not prove the clock was right.
+3. For each selected ID, confirm that the client should still have access. If so, run `rotate` for the approved lifetime and give the client the new secret. Otherwise run `revoke`. The old secret stops working on the next request.
+4. Run `list` again. Each rotated credential must show the time you rotated it in `issued_at`, and each one you ended must have a `revoked_at` time.
+
+This can include credentials issued on a correct clock. Rotating them also requires updating their clients. A credential issued while the clock was behind ends early, and its `issued_at` can appear to predate the error. Rotate it to give it a full lifetime.
+
+A clock that is behind is a separate risk, for example when the host starts with an old date. While the clock reads earlier than a credential's stored end, even an expired credential works again with its current secret unless you revoked it, however long ago it expired. This can persist across restarts. Anyone with that secret can read inventory and cached readings during that time. Revoke credentials you no longer need, including expired ones.
+
 The hub writes one sanitized access record per authorized machine request to the container log. Each record contains the public client ID, route template, and final HTTP status. While machine access is enabled, the hub suppresses ordinary HTTP access logging for both browser and machine requests. View the container log with the Compose helper.
 
 ```sh
