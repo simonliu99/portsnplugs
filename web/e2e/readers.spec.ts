@@ -334,7 +334,7 @@ test.describe('live Sentry reader configuration', () => {
       status: 409, contentType: 'application/json', body: '{"detail":"credential_unavailable"}',
     }), { times: 1 });
     await row.getByRole('button', { name: 'Enable', exact: true }).click();
-    await expect(panel(page)).toContainText('The hub cannot read the saved credential.');
+    await expect(panel(page).getByRole('alert')).toHaveText('The hub cannot read the saved credential. Enter it again.');
   });
 });
 
