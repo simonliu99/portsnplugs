@@ -36,14 +36,14 @@ def authorize(
         return None
     client_id, secret = match.groups()
     row = conn.execute(
-        "SELECT verifier, scopes, issued_at, expires_at, revoked_at FROM machine_credentials "
+        "SELECT verifier, scopes, expires_at, revoked_at FROM machine_credentials "
         "WHERE id = ? AND site_id = ? AND profile = ?",
         (client_id, site["id"], site["profile"]),
     ).fetchone()
     if (
         row is None or not compare_digest(sha256(bytes.fromhex(secret)).digest(), row["verifier"])
         or row["revoked_at"] is not None
-        or not datetime.fromisoformat(row["issued_at"]) <= now < datetime.fromisoformat(row["expires_at"])
+        or now >= datetime.fromisoformat(row["expires_at"])
     ):
         return None
     return client_id, row["scopes"]
