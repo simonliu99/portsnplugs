@@ -149,14 +149,17 @@ class Candidate:
     def release(self, run: Path) -> dict[str, Any]:
         run.mkdir()
         try:
-            return releases.release(self.root, TAG, self.job, run, fetcher(self.pages))
-        finally:
-            assert [path.name for path in run.iterdir()] in ([], [releases.READINESS])
+            readiness = releases.release(self.root, TAG, self.job, run, fetcher(self.pages))
+        except (source.SourceError, source.Incomplete) as error:
+            pytest.fail(str(error))
+        assert [path.name for path in run.iterdir()] == [releases.READINESS]
+        return readiness
 
-    def refusal(self, run: Path) -> str:
-        with pytest.raises(source.SourceError) as caught:
-            self.release(run)
-        assert list(run.iterdir()) == []
+    def refusal(self, run: Path, kind: type[Exception] = source.SourceError) -> str:
+        run.mkdir()
+        with pytest.raises((source.SourceError, source.Incomplete)) as caught:
+            releases.release(self.root, TAG, self.job, run, fetcher(self.pages))
+        assert (caught.type, list(run.iterdir())) == (kind, []), str(caught.value)
         return str(caught.value)
 
 
@@ -234,11 +237,10 @@ def test_project_archive_must_be_the_tagged_commit(tmp_path: Path, candidate: Ca
         f"archive revision {candidate.parent}, expected {candidate.commit}")
     candidate.pages[project] = good
     candidate.pages[parent] = good
-    with pytest.raises(source.Incomplete, match="not a healthy archive of the parent commit"):
-        candidate.release(tmp_path / "unhealthy")
+    assert candidate.refusal(tmp_path / "unhealthy", source.Incomplete) == (
+        "the negative control is not a healthy archive of the parent commit")
     del candidate.pages[parent]
-    with pytest.raises(source.Incomplete, match="cannot read the project archive"):
-        candidate.release(tmp_path / "no-parent")
+    assert candidate.refusal(tmp_path / "no-parent", source.Incomplete).startswith("cannot read the project archive: ")
 
 
 @pytest.mark.parametrize("change", ["content", "mode", "missing", "extra"])
@@ -281,7 +283,7 @@ def test_release_refuses_a_candidate_without_a_build_recipe(tmp_path: Path) -> N
 @pytest.mark.parametrize(("state", "reason"), [
     ("lightweight", f"{TAG} is not an annotated tag"), ("dirty", "the checkout is not clean"),
     ("untracked", "the checkout is not clean"), ("moved", f"the checkout is not at {TAG}"),
-])
+], ids=["lightweight", "dirty", "untracked", "moved"])
 def test_release_needs_an_annotated_tag_at_a_clean_checkout(
     tmp_path: Path, candidate: Candidate, state: str, reason: str,
 ) -> None:
@@ -411,6 +413,20 @@ def test_a_defect_repeated_in_both_generations_is_refused(
     assert refused.startswith(reason), refused
     monkeypatch.setattr(releases, "check_sources", lambda *_: None)
     assert candidate.release(tmp_path / "unchecked")["result"] == "pass"
+
+
+def test_release_refuses_a_source_that_no_component_uses(
+    tmp_path: Path, candidate: Candidate, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolve = source.Resolver.resolve
+
+    def extra(self: source.Resolver) -> source.Manifest:
+        found = resolve(self)
+        found.artifacts["https://www.python.org/unused.tar.gz"] = {"sha256": "0" * 64}
+        return found
+
+    monkeypatch.setattr(source.Resolver, "resolve", extra)
+    assert candidate.refusal(tmp_path / "run") == "the run differs from the committed manifests"
 
 
 def test_every_shipped_component_needs_one_source(tmp_path: Path, candidate: Candidate) -> None:
