@@ -16,8 +16,8 @@ When stopping another process, signal only a child you started and have not yet 
 
 - **Run directory.** Pass a fresh absolute path with `scripts/sequence --run <directory>`. When the worker provides `RUN_QUEUE_OUT` and the invocation omits `--run`, the default is `$RUN_QUEUE_OUT/sequence`. The sequence rejects relative paths and uses `mkdir` to create the directory, so the parent must exist and the run directory must be new.
 - **Queue shim.** The sequence uses the executable absolute `RUN_QUEUE_BIN` supplied by the worker for its job membership check, plan, and steps. On macOS, an unset variable selects the existing agent-workflow wrapper in the user's checkout.
-- **Run root.** Each step writes `<step>.log` for output and `<step>.time` for `time -p` timing directly under the run root. Steps can also place artifact files and directories there, such as `browser/`, `osv/`, `image-inputs/`, `base-image-*/`, `container-*/`, `portability-*/`, `readers*/`, `image-id`, `api.generated.ts`, and `schema.json`. The sequence uses one run directory without nested sequence runs.
-- **Registered-job work directory.** When the run uses the worker's default layout, the venv, downloaded browsers, pytest working files, downloaded scanner and parser, synthetic release-check working files, Go caches, and temporary image archives live in a private work directory beside `out/`. Logs, timings, reports, and the summary stay under `out/sequence/`. The wrapper removes that work directory on normal exit and catchable termination.
+- **Run root.** Each step writes `<step>.log` for output and `<step>.time` for `time -p` timing directly under the run root. Steps can also place artifact files and directories there, such as `browser/`, `osv/`, `image-inputs/`, `base-image-*/`, `container-*/`, `portability-*/`, `published-sources/`, `readers*/`, `image-id`, `api.generated.ts`, and `schema.json`. The sequence uses one run directory without nested sequence runs.
+- **Registered-job work directory.** When the run uses the worker's default layout, the venv, downloaded browsers, pytest working files, downloaded scanner and parser, synthetic release-check working files, Go caches, downloaded component sources, and temporary image archives live in a private work directory beside `out/`. Logs, timings, reports, and the summary stay under `out/sequence/`. The wrapper removes that work directory on normal exit and catchable termination.
 - **Summary header.** Before any step, `summary.txt` starts with `revision <commit> tree <tree>` for the checkout the run builds. The second line is `load <uptime output>`.
 - **First steps.** The full sequence and every `--case` start with `checkout`. A run that reaches its first step records a `checkout exit=… wall=…` row in `summary.txt` and writes regular `checkout.log` and `checkout.time` files at the run root. Selections that use host Python run `host-python` next and require CPython 3.13. The step tries `python3.13` on the job's `PATH` first, then `python3`. It records the chosen absolute path and version or stops the run before installs, Docker or case work. Both command names use the chosen interpreter for the rest of the sequence, including when creating the run's virtual environment.
 - **Step rows.** Each step appends `<step> exit=<rc> wall=<s>s last=<last line of the log>` to `summary.txt`, followed by its timing lines.
@@ -45,7 +45,8 @@ For any other change, add to `portable-checks` the cases below that run what cha
 | `web/src` and `web/e2e` | The `browser-*` cases for the screens that changed. Several browser specs open each page and no focused case runs the whole Chromium suite, so the gate covers the rest. |
 | Hub runtime code | The `browser-*` cases for the screens that show the change, and the packaged case for its area: `container-*` for serving, setup and sign-in, `readers-*` for readers, `backup-compose` for backup and restore, `export-compose` for export, `live-snapshot` for the live profile, and `machine-lifecycle` or `machine-serving` for machine access |
 | `deploy/compose*.yaml` | `deploy` and the `container-*` cases, `backup-compose` for the maintenance overrides, `readers-switch-v3` for the SNMPv3 key override, and `docs-smoke`, which runs the guide's commands with these files |
-| `deploy/Dockerfile`, dependency locks, base image and Debian pins, notices | `image-metadata`, `image-inputs`, `dependency-licenses` and `dependency-advisories`, and `image-inputs-reproduce` for a changed image input |
+| `deploy/Dockerfile`, dependency locks, base image and Debian pins, notices | `image-metadata`, `image-inputs`, `dependency-licenses` and `dependency-advisories`, `image-inputs-reproduce` for a changed image input, and `published-sources` when a shipped component changes |
+| `scripts/check_published_source.py` and the source manifests | `published-sources` |
 | `.github/workflows/release-image.yml` | `image-workflow` and `image-promotion` |
 | Release check code, policy or cases | `release-check` |
 | Database migrations and the sample sites in `fixtures/` | `demo-runtime`, `profile-demo` and the `portability-*` cases |
@@ -89,6 +90,8 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.
 - Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its steps against a synthetic registry, attestation store and verifier, from staging by digest through attestation, verification and promotion. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision, source, and license labels. Every sequence selection that builds the image checks those labels.
 - Claim Docker resources for `dependency-licenses`. It builds the final ARM64 and AMD64 images and checks the installed notices and project license as each image's serving user. It compares each image's Debian, CPython and pip notices and its ordered layers with the committed base-image inventory, and compares the exported ARM64 and AMD64 reports with the committed audit. The full sequence runs these checks too. Run the offline policy tests with `dependency-license-policy`.
+- Check the source manifests and the resolver offline with `published-source-policy`. The full hub suite runs the same file.
+- Generate the source manifests with `published-sources`, as [Refresh the source manifests](#refresh-the-source-manifests) describes. It downloads roughly 1 GB from the public registries, so only this case runs it.
 - Check the runtime policy probe with `runtime-policy`. It runs the probe's host mode against a synthetic container and requires a named failure, and no success line, for a missing, ambiguous or malformed serving-process result and for each invalid `/tmp` size, mode or mount flag, and for a writable SNMPv3 key mount.
 - Claim the Docker resource for `image-inputs`, which checks the pinned base digests, the frozen Debian sources and package pins, and the hashed runtime lock offline, compares the staged image's installed versions with the pins, builds the runtime stage for `linux/amd64` without cache, and requires build refusals for an unavailable base digest, a nonexistent Debian version, a mismatched wheel hash and a lock without hashes. Claim it for `image-promotion`, which runs the workflow's promotion step against a registry on an ephemeral loopback port and requires a digest mismatch without `--prefer-index=false`. Both need Docker Hub, `snapshot.debian.org` and PyPI.
 - Run `image-inputs-reproduce` as a focused job on a pushed head that changes image inputs. It runs `scripts/image-inputs check`, which re-derives the base platform manifests, the Debian transaction on both architectures and the hashed lock from the recorded digests and snapshot date, and fails on any difference. It stays out of the full sequence because it depends on those services' current content.
@@ -166,6 +169,46 @@ python3.13 -m deploy.tests.base_image_notices resolve --revision "$REVISION" --t
 ```
 
 Review the proposed `base-image-amd64.json` and `base-image-arm64.json` against the previous inventories and the exact release inputs. Copy both approved files into `deploy/licenses/` and rerun the change's worker cases, including `dependency-licenses`, on the pushed revision. Each file retains the schema and contains exactly one entry in `platforms` for the platform named by its filename.
+
+### Refresh the source manifests
+
+Three files in `deploy/licenses/` name the public source of each component in the image. A program writes `release-sources.json` and `release-sources-debian.json`. A person writes `release-sources-listed.json`. In each file, `rows` names a component and its sources, and `artifacts` gives the digest of each source.
+
+The program finds the source of an ordinary component by one rule for its registry.
+
+| Registry | Rule |
+| --- | --- |
+| Debian | Debian Snapshot has one `.dsc` for the exact source package and version, and every file it lists matches its SHA-256. |
+| PyPI | PyPI has one source distribution for the exact version, and it matches PyPI's SHA-256, states that name and version, and holds a build file. |
+| crates.io | The crate of the exact version matches the SHA-256 in the license audit. |
+| npm | The image ships only the package's modules, and npm's record for the locked archive names a commit in a `github.com` repository whose `package.json` states that name and version. Publisher provenance, if present, must name the same repository. |
+
+Any other component needs an entry in the list. A component without either is refused by name. An entry for a component whose rule works is refused too, so remove it.
+
+After a dependency or base image changes, submit the focused `published-sources` case on the pushed head with `--backstop 6000 --quiet 5400`. The worker needs 3 GB of free disk and HTTPS access to the public registries. The job returns both outputs in `sequence/published-sources/`, and the totals or refusals in `sequence/published-sources.log`. To run the check directly, set `RUN` to a new absolute directory, and run:
+
+```sh
+python3.13 -m scripts.check_published_source --run "$RUN"
+```
+
+The check downloads every source without credentials, roughly 1 GB, and stops after 90 minutes. Each download attempt stops after 15 minutes, so each of the two 263 MB Rust archives needs about 300 KB/s. Copy both outputs into `deploy/licenses/` only after exit 0. Exit 1 means a source or entry was refused. Exit 2 means the check could not finish. Read the diagnostic and correct input or environment errors before retrying.
+
+To add or update an entry:
+
+1. Find the exact source. For GitHub, use `https://codeload.github.com/<owner>/<repository>/tar.gz/<commit>` with the full lowercase commit. No other GitHub address is accepted.
+2. Start with an empty `pin`. The refusal shows the right `pin` and `platforms` before any download. They tie the entry to one version and, in `in`, to each wheel or package that holds the component and its platforms.
+3. Compute the digest yourself. For a GitHub archive, record `commit`, and `tar` as the SHA-256 of the uncompressed archive. For any other file, `sha256` is the SHA-256 of the file. Enable `pipefail` first, and discard the result if any command fails.
+
+   ```sh
+   set -o pipefail
+   curl -sSfL "$URL" | gunzip | shasum -a 256 || echo "Failed. Discard this digest."
+   ```
+
+4. In `from`, say how you confirmed the digest, such as a digest the publisher states, or Git's own archive of the commit.
+5. If the component is a project file copy in the license audit, name the project address and that file, without a digest. No other entry may use the project address.
+6. In `reason`, say why this is the source and why the rule does not find it. State any link you could not show.
+
+The reviewer opens each new or changed source, repeats the digest and checks the reason. No program can tell that a listed source is the right one. The everyday gate checks only that each shipped component has one entry for its exact version. It does not read the sources.
 
 ## Release check
 

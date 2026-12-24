@@ -221,6 +221,9 @@ for phase in "${steps[@]}"; do
         image-promotion) check "$phase" 240 deploy/tests/image-promotion.sh "$image" "$run" "$project" "$python" "$work" ;;
         image-inputs-reproduce)
             check "$phase" 1500 python3.13 scripts/image-inputs check --run "$run/image-inputs-check" ;;
+        published-sources)
+            step "$phase" 5600 python3.13 -m scripts.check_published_source --run "$work/source-check"
+            mv "$work/source-check" "$run/published-sources" ;;
         assets)
             container=$(docker create "$image")
             step "$phase" 60 docker cp "$container:/app/web/dist" "$run/static"
@@ -267,6 +270,7 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py hub/tests/test_base_image_notices.py) ;;
+                published-source-policy) tests=(hub/tests/test_published_source.py) ;;
                 sequence-python) tests=(hub/tests/test_sequence_python.py) ;;
                 sequence-validation) tests=(hub/tests/test_sequence_validation.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;

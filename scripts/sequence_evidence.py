@@ -15,6 +15,7 @@ RAW_LIMIT = 1 << 30
 COMPRESSED_LIMIT = 100 << 20
 PHASE_ROW = re.compile(r"([a-z][a-z0-9-]*) exit=([0-9]+) wall=[0-9]+s last=(.*)")
 CASE_COUNT = re.compile(r"(?:^|\s)[1-9][0-9]* (?:[a-z -]*\b(?:cases?|checks?) )?passed\b", re.M)
+SOURCE_TOTALS = re.compile(r"[1-9][0-9]* shipped components: [0-9]+ ordinary, [0-9]+ listed")
 CASE_PHASES = frozenset({
     "image-workflow", "runtime-policy", "image-metadata", "image-inputs", "image-promotion", "hub-tests",
     "browser", "demo", "container", "container-setup-firefox", "container-machine", "deploy", "authenticated-profiles",
@@ -23,6 +24,7 @@ CASE_PHASES = frozenset({
     "control-containment",
 })
 REPORT_FILES = ("platform", "rows.md", "THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-WEB-NOTICES.txt")
+SOURCE_FILES = ("release-sources.json", "release-sources-debian.json")
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -73,6 +75,23 @@ def check_run(run: Path, revision: str, tree: str, phases: list[str]) -> None:
             check_directory(run / "osv")
             for name in ("report.json", "scanner.stderr", "scanner.exit"):
                 read_regular(run / "osv" / name)
+        if phase == "published-sources":
+            require(SOURCE_TOTALS.fullmatch(last), f"{phase}: missing component totals")
+            total, ordinary, listed = map(int, re.findall(r"[0-9]+", last))
+            require(total == ordinary + listed, f"{phase}: inconsistent component totals")
+            check_directory(run / phase)
+            count = 0
+            for name in SOURCE_FILES:
+                text = read_regular(run / phase / name)
+                require(text.strip(), f"{phase}: empty {name}")
+                manifest = json.loads(text)
+                require(isinstance(manifest, dict) and manifest.get("schema") == 1
+                        and isinstance(manifest.get("artifacts"), dict)
+                        and isinstance(manifest.get("rows"), dict), f"{phase}: invalid {name}")
+                require(all(key.startswith("Debian ") == (name == "release-sources-debian.json")
+                            for key in manifest["rows"]), f"{phase}: wrong component type in {name}")
+                count += len(manifest["rows"])
+            require(count == ordinary, f"{phase}: ordinary count differs from the manifests")
 
     for platform in ("arm64", "amd64"):
         if {f"dependency-licenses-{platform}", f"dependency-license-report-{platform}"}.intersection(phases):

@@ -5,7 +5,7 @@ portable_phases=(file-sizes hub-lint hub-types web-lint web-types api-types bash
 run_portable_phase() {
     local phase=$1 execute=$2 run=$3 work=$4
     local python="$work/venv/bin/python"
-    local hub_sources=(hub scripts/check_dependency_advisories.py scripts/dependency_licenses.py scripts/image-inputs deploy/debian/install.py
+    local hub_sources=(hub scripts/check_dependency_advisories.py scripts/dependency_licenses.py scripts/check_published_source.py scripts/image-inputs deploy/debian/install.py
         scripts/check_bash_statements.py scripts/sequence_evidence.py deploy/tests/bash_statements.py
         scripts/check_file_sizes.py scripts/release_check.py deploy/tests/release_check.py deploy/tests/release_check_processes.py
         deploy/tests/release_check_runner.py
