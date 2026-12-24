@@ -359,7 +359,7 @@ def test_machine_credential_can_be_ended_before_its_issue_time(tmp_path: Path, a
         assert datetime.fromisoformat(entry["issued_at"]) > now, "The list hides an issue time in the future"
         if action == "revoke":
             machine.revoke(case.database, case.verify, case.client_id, "test operator", now)
-            for moment in (now, case.issued, case.expires - timedelta(microseconds=1)):
+            for moment in (now - timedelta(days=3650), now, case.issued, case.expires - timedelta(microseconds=1)):
                 case.clock.now = moment
                 assert case.status(client, case.token) == 401, "A revoked credential worked"
         else:

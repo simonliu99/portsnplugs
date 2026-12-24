@@ -398,6 +398,8 @@ Issue and rotate require a terminal and display the complete credential once aft
 
 Check the clock on the Docker host before you issue or rotate a credential, because the clock sets the end time. If the clock was ahead and is then set back, a credential issued or rotated on the wrong clock keeps working and ends late by the size of the error. That has no fixed limit. Until then, anyone who has a copy can read inventory and cached readings. The hub does not find or shorten these credentials. After you correct the clock, replace them:
 
+Coordinate with other operators so only one person changes machine credentials from the first `list` through the final check. If someone else changes a credential during recovery, stop and start again with a fresh list. Have each client ready to replace its secret before you rotate its ID. The old secret stops working before you can deliver the new one.
+
 1. Run `list` as shown above. Its times are in UTC. Skip every entry whose `revoked_at` is not `null`. Rotating a revoked credential reactivates it.
 2. If you know the clock was only ahead, and you know a time when it was still right before the error began, select every remaining entry whose `issued_at` is at or after that time. Do not use a time after the correction, because that misses credentials issued early in the error. Otherwise select every remaining entry. Include expired entries. A date in the past does not prove the clock was right.
 3. For each selected ID, confirm that the client should still have access. If so, run `rotate` for the approved lifetime and give the client the new secret. Otherwise run `revoke`. The old secret stops working on the next request.
