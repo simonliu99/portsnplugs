@@ -6,15 +6,19 @@ simulators serve from their own threads and a second request is made from a work
 
 import asyncio
 import json
+import logging
+import socket
 import sqlite3
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from hub.audit import write as reader_audit
+from hub.readers import bmc, store
 from hub.readers.egress import production_policy
 from hub.readers.sentry import st4OutletID, st4OutletState
 from hub.tests.readers import (
@@ -30,6 +34,7 @@ from hub.tests.readers import (
 from hub.tests.readers import write as write_sql
 from hub.tests.sentry import add_pdu, outlets, poll, remove_outlet
 from hub.tests.sim.nut import DEFAULT_SERIAL
+from hub.tests.sim.redfish import UUID
 from hub.tests.sim.snmp import COMMUNITY, FIXTURES, Simulator, load_walk
 from hub.tests.support import INVENTORY, provision, write_headers
 
@@ -419,3 +424,124 @@ def test_late_reply_cannot_cross_component_retirement(readers: ReaderCase, snmp_
         listed, = client.get(READERS).json()["sources"]
         assert listed["enabled"] is True
         assert query(readers.database, "SELECT generation FROM source_bindings")[0][0] == 2
+
+
+SAVED = {"community": "SYNTH-DAMAGED-134"}
+SAVED_BMC = {
+    "redfish": {"username": "RFUSR134", "password": "RFKEY134-134"},
+    "ipmi": {"username": "IPUSR134", "password": "IPKEY134-134"},
+}
+MARKERS = ("RFUSR134", "IPUSR134", "RFKEY134", "IPKEY134", "SYNTH-DAMAGED")
+
+
+def leaks(log: str, replies: str, audit: str) -> list[str]:
+    return [marker for marker in MARKERS if any(marker in surface for surface in (log, replies, audit))]
+
+
+def test_credential_search_checks_every_surface() -> None:
+    clean = ("discover: 409", '{"detail":"credential_unavailable"}', "reader_source.create")
+    assert leaks(*clean) == []
+    for marker in MARKERS:
+        for index in range(len(clean)):
+            surfaces = list(clean)
+            surfaces[index] += f" {marker} "
+            assert leaks(*surfaces) == [marker], (marker, index)
+
+
+@pytest.mark.parametrize(("adapter", "options", "identity"), [
+    ("snmp-switch", {}, "02:00:00:00:00:01"), ("snmp-sentry", {}, "SYNTH-SERIAL"),
+    ("bmc", {"protocol": "ipmi"}, "ipmi:" + UUID.replace("-", "")), ("bmc", {"protocol": "auto"}, f"redfish:{UUID}"),
+], ids=["switch", "pdu", "bmc-ipmi", "bmc-auto"])
+def test_unreadable_credential_is_reported_and_stays_private(
+    readers: ReaderCase, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+    adapter: str, options: dict[str, Any], identity: str,
+) -> None:
+    caplog.set_level("DEBUG")
+    other = readers.nut()
+    credential = SAVED_BMC if adapter == "bmc" else SAVED
+    stored = "SELECT CAST(secret_json AS BLOB) AS secret FROM reader_credentials WHERE source_id = ?"
+    with (
+        socket.create_server(("127.0.0.1", 0)) as stream, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as packets,
+        readers.app() as client,
+    ):
+        packets.bind(("127.0.0.1", 0))
+        for peer in (stream, packets):
+            peer.setblocking(False)
+        datagrams = packets.getsockname()[1]
+        if adapter == "bmc":
+            options = {**options, "ipmi_port": datagrams}
+
+        def contacted() -> bool:
+            for receive in (stream.accept, lambda: packets.recv(65_535)):
+                with suppress(BlockingIOError):
+                    receive()
+                    return True
+            return False
+
+        security = readers.signed_in(client)
+        good = create(client, security, other)["id"]
+        enable(client, security, good, 1)
+        reply = client.post(READERS, headers=security, json={
+            "adapter": adapter, "name": "Synthetic damaged source", "host": "127.0.0.1", "timeout_seconds": 1,
+            "port": stream.getsockname()[1] if adapter == "bmc" else datagrams,
+            "options": options, "credential": credential,
+        })
+        assert reply.status_code == 201, reply.text
+        source_id = reply.json()["id"]
+        original = bytes(query(readers.database, stored, source_id)[0]["secret"])
+        assert leaks(original.decode("ascii"), "", "") == list(MARKERS[:4] if adapter == "bmc" else MARKERS[4:])
+
+        def act(action: str) -> tuple[int, str]:
+            headers = {**security, "If-Match": '"reader-1"'}
+            body = {"identity": identity} if action == "enable" else None
+            try:
+                response = client.post(f"{READERS}/{source_id}/{action}", headers=headers, json=body)
+            except Exception:
+                logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
+                return 500, ""
+            return response.status_code, response.text
+
+        def damage(value: bytes) -> None:
+            write_sql(readers.database, "UPDATE reader_credentials SET secret_json = CAST(? AS TEXT) WHERE source_id = ?",
+                      value, source_id)
+
+        def leaked(reply: str = "") -> list[str]:
+            return leaks(caplog.text, reply, str(dump(readers.database)["audit_events"]))
+
+        damages = {
+            "cut-short": original[:-1], "not-utf8": original.replace(b"-134", b"\xff134"),
+            "wrong-shape": original.replace(b"community", b"communitx").replace(b"username", b"usernamx"),
+        }
+        for name, value in damages.items():
+            damage(value)
+            for action in ("discover", "enable"):
+                status, text = act(action)
+                assert not leaked(text), f"{action} showed part of a stored credential ({name})"
+                assert (status, text) == (409, '{"detail":"credential_unavailable"}'), (action, name)
+            listed = client.get(READERS)
+            assert listed.status_code == 200 and not leaked(listed.text)
+            assert bytes(query(readers.database, stored, source_id)[0]["secret"]) == value
+        write_sql(readers.database, "INSERT INTO source_bindings (id, asset_id, object_id) VALUES (?, ?, ?)",
+                  source_id, reply.json()["asset_id"], identity)
+        poll(readers)
+        kept = [bytes(row["secret"]) for row in query(readers.database, stored, source_id)]
+        assert kept == [damages["wrong-shape"]], "Polling changed the stored row"
+        failures = {
+            row["source_id"]: row["failure"] for row in query(readers.database, "SELECT source_id, failure FROM observations")
+        }
+        assert failures == {source_id: "credential_unavailable", good: None}
+        assert not leaked(), "Polling showed part of a stored credential"
+        assert not contacted(), "The hub contacted a device without a usable credential"
+
+        write_sql(readers.database, "UPDATE source_bindings SET suspended = 1 WHERE id = ?", source_id)
+        damage(original)
+        act("discover")
+        assert contacted(), "The control found no traffic with a readable credential"
+
+        def unhandled(*_: object, **__: object) -> None:
+            (bmc.BmcCredential if adapter == "bmc" else store.Credential).model_validate_json(original[:-1])
+
+        caplog.clear()
+        monkeypatch.setattr(store, "load_dispatch", unhandled)
+        assert act("discover")[0] == 500
+        assert set(leaks(caplog.text, "", "")) & {"RFKEY134", "IPKEY134", "SYNTH-DAMAGED"}, "The search missed the log"

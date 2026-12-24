@@ -475,6 +475,14 @@ backup_compose run --rm --no-deps -T --pull never hub python -m hub.cli --site /
 
 ## Upgrade
 
+Earlier versions could write a stored SNMP community or BMC account to the container log when its saved row was damaged. Before upgrading, count such entries, and search any copies of the log you keep.
+
+```sh
+hub_compose logs --no-log-prefix hub | grep -cE 'validation errors? for (Bmc)?Credential'
+```
+
+If the count is not 0, change that community or BMC password on the device, then enter the new one in **Sources**.
+
 Use this procedure on the running project before every upgrade, including moves between published and locally built images. Pulling the deployed tag first can move it to a different image. The upgrade keeps a local rollback tag for the running image and backs up the volume before replacing the service or building or pulling the deployed image. Starting a newer hub can migrate the volume.
 
 The retired `edge` tag and images already pulled from it retain their contents. If your copied Compose file still uses `edge`, use this procedure to move to `latest` once available, to a stable version, or to a [verified digest](#verify-an-image). Keep the running service and its deployed image in place until the procedure captures the rollback image and backs up the volume.

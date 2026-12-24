@@ -18,6 +18,7 @@ const details: Record<string, string> = {
   clock_uncertain: 'The device reported an uncertain reading time.',
   commissioning_write_busy: 'The hub is finishing other reader changes. Try enabling this reader again.',
   credential_missing: 'Set an SNMP community before enabling this reader.',
+  credential_unavailable: 'The hub cannot read the saved credential. Enter it again. For SNMPv3, check the key file first.',
   duplicate_label: 'Rename or retire the duplicate outlet labels, then enable the reader again.',
   identity_in_use: 'Another reader source is bound to this device identity.',
   identity_mismatch: 'The device did not report the expected identity.',

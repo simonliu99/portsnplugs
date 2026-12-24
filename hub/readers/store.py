@@ -7,6 +7,7 @@ dispatched before a change can never store its result after it (`hub/readers/ref
 
 import sqlite3
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from ipaddress import IPv6Address, ip_address
@@ -181,7 +182,7 @@ class Dispatch:
     source_id: str
     asset_id: str
     adapter: str
-    target: Target
+    target: Target | None
     identity: str | None
     generation: int | None
     timeout_seconds: int
@@ -255,12 +256,13 @@ def load_dispatch(
             "SELECT CAST(secret_json AS BLOB) AS secret FROM reader_credentials WHERE source_id = ?", (source_id,),
         ).fetchone()
         if secret is not None:
-            if isinstance(options, vault.SnmpV3Options):
-                user = keys.open(source_id, options.engine_id, secret["secret"])
-            elif row["adapter"] == "bmc":
-                credentials = bmc.BmcCredential.model_validate_json(secret["secret"])
-            else:
-                community = Credential.model_validate_json(secret["secret"]).community
+            with suppress(ValidationError):
+                if isinstance(options, vault.SnmpV3Options):
+                    user = keys.open(source_id, options.engine_id, secret["secret"])
+                elif row["adapter"] == "bmc":
+                    credentials = bmc.BmcCredential.model_validate_json(secret["secret"])
+                else:
+                    community = Credential.model_validate_json(secret["secret"]).community
         if kind is not None and not for_probe:
             component_ids = {
                 part["device_key"]: part["id"] for part in conn.execute(
@@ -271,9 +273,11 @@ def load_dispatch(
                     (row["asset_id"], kind),
                 )
             }
+    target = None
+    if secret is None or community is not None or credentials is not None or user is not None:
+        target = Target(row["host"], row["port"], options, community, credentials, user, row["timeout_seconds"])
     return Dispatch(
-        row["id"], row["asset_id"], row["adapter"],
-        Target(row["host"], row["port"], options, community, credentials, user, row["timeout_seconds"]),
+        row["id"], row["asset_id"], row["adapter"], target,
         row["object_id"], row["generation"], row["timeout_seconds"], row["interval_seconds"],
         secret is not None, MappingProxyType(component_ids),
     )
@@ -336,7 +340,7 @@ def require_asset(context: Context, asset_id: str, adapter: str) -> None:
 
 def credential_opens(conn: sqlite3.Connection, source_id: str, keys: vault.Vault) -> bool:
     dispatch = load_dispatch(conn, source_id, keys, for_probe=True)
-    return dispatch is not None and dispatch.target.user is not None
+    return dispatch is not None and dispatch.target is not None and dispatch.target.user is not None
 
 
 def views(conn: sqlite3.Connection, keys: vault.Vault) -> list[ReaderSourceView]:
@@ -545,7 +549,7 @@ def load_probe(
     assert dispatch is not None
     if dispatch.adapter in SNMP_COMPONENT_KINDS and not dispatch.credential_set:
         raise write.Conflict("credential_missing")
-    if dispatch.adapter == "snmp-switch-v3" and dispatch.target.user is None:
+    if dispatch.target is None:
         raise write.Conflict("credential_unavailable")
     required = row["object_id"]
     if enable:

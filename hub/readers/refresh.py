@@ -132,6 +132,8 @@ def live_plan(database: Path, volume: Volume, readers: Mapping[str, Reader], key
     async def read(job: Job) -> Reading:
         dispatch = job.payload
         assert isinstance(dispatch, store.Dispatch)
+        if dispatch.target is None:
+            raise ReaderFailure("credential_unavailable")
         found = await readers[dispatch.adapter](replace(dispatch.target, deadline=job.deadline), dispatch.identity)
         if dispatch.adapter == "snmp-sentry":
             outlets = tuple(
