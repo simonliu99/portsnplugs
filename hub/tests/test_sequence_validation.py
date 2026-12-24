@@ -410,7 +410,12 @@ def probe_archive_row(
     after = sorted(path for root in (checkout, home) for path in root.rglob("*"))
     assert after == before, "probe changed the checkout or home"
     report = (out / "probe/capabilities.tsv").read_text().splitlines()
-    assert "go\tunverified\t" not in report
+    go_rows = [row for row in report if row.split("\t", 1)[0] == "go"]
+    if go:
+        assert len(go_rows) == 1, go_rows
+        assert re.fullmatch(r"go\t(available|incompatible)\t[0-9]+\.[0-9]+(?:\.[0-9]+)?", go_rows[0]), go_rows
+    else:
+        assert go_rows == ["go\tmissing\t"]
     rows = [row for row in report if row.startswith("gitleaks-archive\t")]
     assert len(rows) == 1, rows
     return rows[0]
