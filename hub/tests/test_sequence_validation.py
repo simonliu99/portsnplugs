@@ -248,7 +248,10 @@ print("3 shipped components: 2 ordinary, 1 listed")
         result = run("git", *args, cwd=checkout, env=env)
         assert result.returncode == 0, result.stderr
     env["RUN_QUEUE_TREE"] = run("git", "rev-parse", "HEAD^{tree}", cwd=checkout, env=env).stdout.strip()
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3.13").symlink_to(sys.executable)
+    env.update(PATH=f"{bin_dir}:{env['PATH']}", PYTHONDONTWRITEBYTECODE="1")
     with Path(env["SEQUENCE_TEST_SHIM"]).open("a") as shim:
         shim.write(
             '\nif sys.argv[1] == "step" and sys.argv[2] in {"host-python", "published-sources"}:\n'
