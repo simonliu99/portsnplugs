@@ -1,5 +1,4 @@
 import errno
-import os
 import runpy
 import shutil
 import socket
@@ -31,9 +30,13 @@ def run_deploy(root: Path, port: int) -> tuple[int, list[str], str]:
     calls = root / "docker.calls"
     calls.touch()
     (root / "run").mkdir()
-    path = f"{root}:{Path(sys.executable).parent}:{os.environ['PATH']}"
+    (root / "python3").symlink_to(sys.executable)
+    for utility in ("mkdir", "tee", "touch", "awk"):
+        executable = shutil.which(utility)
+        assert executable is not None
+        (root / utility).symlink_to(executable)
     result = subprocess.run(["deploy/tests/deploy.sh", "test-image", str(root / "run"), "pn-test"], cwd=root,
-                            env=os.environ | {"PATH": path}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            env={"PATH": "."}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, timeout=300)
     return result.returncode, result.stdout.splitlines(), calls.read_text()
 
