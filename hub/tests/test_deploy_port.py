@@ -59,8 +59,8 @@ def test_free_port_starts_the_service(tmp_path: Path) -> None:
         candidate.bind(("127.0.0.1", 0))
         port = candidate.getsockname()[1]
     _, lines, calls = run_deploy(tmp_path, port)
-    assert "up --detach --wait --wait-timeout 90 --pull never --no-build hub\n" in calls, lines
-    assert not any("is in use" in line for line in lines)
+    assert "up --detach --wait --wait-timeout 90 --pull never --no-build hub\n" in calls, "\n".join(lines)
+    assert not any("is in use" in line for line in lines), "\n".join(lines)
 
 
 def test_other_bind_error_is_not_reported_as_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
