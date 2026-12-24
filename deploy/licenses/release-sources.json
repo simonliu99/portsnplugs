@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "artifacts": {
-  "https://codeload.github.com/lukeed/clsx/tar.gz/925494cf31bcd97d3337aacd34e659e80cae7fe2": {"commit": "925494cf31bcd97d3337aacd34e659e80cae7fe2", "tar": "0930e997c4f010b9fc79a46e767b94c548d887e5510ece41685e2871fbfa8236"},
+  "https://codeload.github.com/lukeed/clsx/tar.gz/925494cf31bcd97d3337aacd34e659e80cae7fe2": {"commit": "925494cf31bcd97d3337aacd34e659e80cae7fe2", "tar": "d930e997c4f010b9fc79a46e767b94c548d887e5510ece41685e2871fbfa8236"},
   "https://codeload.github.com/radix-ui/primitives/tar.gz/bbf91b8dfe4a284fe4de82de0075c9d758b52022": {"commit": "bbf91b8dfe4a284fe4de82de0075c9d758b52022", "tar": "636775a59859e2dbf82dea55609e7e10f2c21fc4ca72e115c1c5f16c010b73c9"},
   "https://codeload.github.com/shadcn-ui/cn/tar.gz/b6a8dbe5ef67bbcafe70bf8548e640ab34a38206": {"commit": "b6a8dbe5ef67bbcafe70bf8548e640ab34a38206", "tar": "09f70023842546e916ee119dc0b471b113a8e5d92c8bb496dcf61d086f13905a"},
   "https://codeload.github.com/theKashey/get-nonce/tar.gz/fe602104915e8a18049dc96dfecbc10a96c03068": {"commit": "fe602104915e8a18049dc96dfecbc10a96c03068", "tar": "64c0dc2415fab0f06833331ab69fd9e1e1f679a2b6cc8cde938a6793c3a979b8"},
