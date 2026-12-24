@@ -24,12 +24,21 @@ If the commands print no links, the label and the provenance do not agree or cou
 
 ## Read the source manifests
 
-Two files in that commit list the source of everything else in the image. Read them at the image's own commit, because later commits describe later images.
+Three files in that commit list the source of everything else in the image. Read them at the image's own commit, because later commits describe later images.
 
-- `deploy/licenses/release-sources.json` covers CPython, pip and its vendored packages, Python packages, native components and browser packages.
-- `deploy/licenses/release-sources-debian.json` covers the Debian packages.
+- `deploy/licenses/release-sources.json` covers most Python packages, pip's vendored packages, Rust crates and browser packages. A program writes it from the public registries.
+- `deploy/licenses/release-sources-debian.json` covers the Debian packages. The same program writes it.
+- `deploy/licenses/release-sources-listed.json` covers the components whose source that program cannot find by rule, such as CPython, pip, OpenSSL and React. Its sources and reasons are a person's statements. The release check confirms each digest and that each named file exists. It cannot confirm that a listed source is the right one.
 
-In each file, `rows` names a shipped component and the locations of its source, and `artifacts` gives the digest of each location. A location with a `sha256` is a fixed file. A location with a `commit` is a GitHub archive of that full commit, whose `content` digest covers the path, mode and Git blob ID of every file. A Debian location is the package's `.dsc` file. Download each file in its `parts` from `https://snapshot.debian.org/file/` followed by the `sha1` value.
+In each file, `rows` names a shipped component and the locations of its source, and `artifacts` gives the digest of each location.
+
+- **`sha256`** is the SHA-256 of the file as downloaded.
+- **`tar`** is the SHA-256 of a GitHub archive after `gunzip`, because GitHub can change the compression. The archive holds the full commit in `commit`.
+- **`commit`** beside a `sha256` is the commit from which the publisher made that file.
+- **`parts`** lists the other files of a Debian package, whose location is its `.dsc` file. Download each part from `https://snapshot.debian.org/file/` followed by its `sha1` value, then compare its `sha256`.
+- **`from`** in the reviewed list says how a person confirmed the digest.
+
+The entry for the copied shadcn/ui components names a file in this project, so its source is the project archive.
 
 ## Published images
 

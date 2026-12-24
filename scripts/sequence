@@ -270,7 +270,7 @@ for phase in "${steps[@]}"; do
                     tests=(hub/tests/test_bmc_auto.py::test_bmc_edit_or_delete_drops_in_flight_ipmi_sample) ;;
                 dependency-advisories-policy) tests=(hub/tests/test_dependency_advisories.py) ;;
                 dependency-license-policy) tests=(hub/tests/test_dependency_licenses.py hub/tests/test_base_image_notices.py) ;;
-                published-source-policy) tests=(hub/tests/test_published_source.py) ;;
+                published-source-policy) tests=(hub/tests/test_published_source.py hub/tests/test_release_source.py) ;;
                 sequence-python) tests=(hub/tests/test_sequence_python.py) ;;
                 sequence-validation) tests=(hub/tests/test_sequence_validation.py) ;;
                 seed-atomic) tests=(hub/tests/test_seed.py::test_seed_validation_and_atomic_import) ;;
