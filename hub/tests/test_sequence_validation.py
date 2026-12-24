@@ -1,17 +1,24 @@
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 import pytest
 
+from scripts import check_published_source, release_check
 from scripts import sequence_evidence as evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA, TREE = "1" * 40, "2" * 40
+SOURCE_MANIFESTS = {
+    "release-sources.json": '{"schema":1,"artifacts":{},"rows":{"PyPI example==1":{}}}',
+    "release-sources-debian.json": '{"schema":1,"artifacts":{},"rows":{"Debian example=1":{}}}',
+}
 
 
 def executable(file: Path, body: str) -> None:
@@ -219,6 +226,61 @@ esac
     assert not tuple((tmp_path / "out").rglob("*.tar"))
 
 
+@pytest.mark.parametrize("refused", [False, True], ids=["passed", "refused"])
+def test_published_sources_returns_only_the_manifests_of_a_passing_run(
+    sequence: tuple[Path, dict[str, str]], tmp_path: Path, refused: bool,
+) -> None:
+    checkout, env = sequence
+    shutil.copy(ROOT / "scripts/sequence-python", checkout / "scripts/sequence-python")
+    (checkout / "scripts/check_published_source.py").write_text(f"""
+import sys
+from pathlib import Path
+run = Path(sys.argv[2])
+run.mkdir()
+if {refused}:
+    (run / "archive").write_text("downloaded")
+    sys.exit("refused: example has no source")
+for name, text in {SOURCE_MANIFESTS}.items():
+    (run / name).write_text(text)
+print("3 shipped components: 2 ordinary, 1 listed")
+""")
+    for args in (
+        ("add", "scripts"),
+        ("-c", "user.email=sequence@example.invalid", "-c", "user.name=Sequence tests",
+         "commit", "--quiet", "--no-gpg-sign", "-m", "Add source check"),
+    ):
+        result = run("git", *args, cwd=checkout, env=env)
+        assert result.returncode == 0, result.stderr
+    env["RUN_QUEUE_TREE"] = run("git", "rev-parse", "HEAD^{tree}", cwd=checkout, env=env).stdout.strip()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3.13").symlink_to(sys.executable)
+    env.update(PATH=f"{bin_dir}:{env['PATH']}", PYTHONDONTWRITEBYTECODE="1")
+    with Path(env["SEQUENCE_TEST_SHIM"]).open("a") as shim:
+        shim.write(
+            '\nif sys.argv[1] == "step" and sys.argv[2] in {"host-python", "published-sources"}:\n'
+            '    import subprocess\n'
+            '    with Path(sys.argv[4]).open("w") as phase_log:\n'
+            '        sys.exit(subprocess.call(sys.argv[6:], stdout=phase_log, stderr=phase_log))\n'
+        )
+    result = run("scripts/sequence", "--case", "published-sources", cwd=checkout, env=env)
+    run_dir = tmp_path / "out/sequence"
+    assert result.returncode == int(refused), result.stdout + result.stderr
+    calls = [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
+    limit = int(calls[-1][calls[-1].index("-e") + 2])
+    assert calls[-1][1] == "published-sources" and limit > check_published_source.RUN_SECONDS
+    log = (run_dir / "published-sources.log").read_text()
+    returned = sorted(path.name for path in (tmp_path / "out").rglob("*") if path.suffix in ("", ".json") and path.is_file())
+    assert not list(tmp_path.glob("portsnplugs-sequence.*"))
+    if refused:
+        assert log == "refused: example has no source\n" and returned == []
+    else:
+        assert returned == sorted(evidence.SOURCE_FILES)
+        tree = env["RUN_QUEUE_TREE"]
+        revision = run("git", "rev-parse", "HEAD", cwd=checkout, env=env).stdout.strip()
+        evidence.check_run(run_dir, revision, tree, evidence.sequence_phases("published-sources"))
+
+
 def test_step_limit_keeps_python_output(sequence: tuple[Path, dict[str, str]], tmp_path: Path) -> None:
     checkout, env = sequence
     env.pop("PYTHONUNBUFFERED", None)
@@ -363,10 +425,85 @@ esac
         browser_rows = {
             "chromium-headless-shell\tavailable\t123.4.56.7 (build 1111)", "firefox\tavailable\t84.2 (build 2222)",
         }
-    expected_rows = distro_rows | browser_rows | {"shasum\tmissing\t"}
+    expected_rows = distro_rows | browser_rows | {"shasum\tmissing\t", "gitleaks-archive\tunverified\t"}
     names = {row.split("\t", 1)[0] for row in expected_rows}
     observed = [row for row in report.splitlines() if row.split("\t", 1)[0] in names]
     assert sorted(observed) == sorted(expected_rows), f"expected {sorted(expected_rows)}, observed {observed}"
+
+
+def probe_archive_row(
+    tmp_path: Path, cached: bytes | None, cache: str = ".cache", python: str = sys.executable,
+) -> str:
+    archive_bytes = b"synthetic scanner archive"
+    checkout = tmp_path / "checkout"
+    (checkout / "scripts").mkdir(parents=True)
+    source, pins = re.subn(
+        r'(": ")[0-9a-f]{64}(",\n)', rf"\g<1>{hashlib.sha256(archive_bytes).hexdigest()}\g<2>",
+        (ROOT / "scripts/release_check.py").read_text(),
+    )
+    assert pins == len(release_check.ARCHIVE_PINS)
+    (checkout / "scripts/release_check.py").write_text(source)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    executable(bin_dir / "python3.13", '#!/bin/sh\nexec "$PROBE_PYTHON" "$@"\n')
+    for tool in ("node", "docker"):
+        executable(bin_dir / tool, "#!/bin/sh\nexit 1\n")
+    if go := shutil.which("go"):
+        (bin_dir / "go").symlink_to(go)
+    home = tmp_path / "home"
+    archive = home / cache / "portsnplugs" / release_check.archive_pin()[0]
+    archive.parent.mkdir(parents=True)
+    if cached is not None:
+        archive.write_bytes(archive_bytes + cached)
+    out = tmp_path / "out"
+    out.mkdir()
+    env = {
+        "HOME": str(home), "RUN_QUEUE_OUT": str(out), "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "PROBE_PYTHON": python,
+    }
+    if cache != ".cache":
+        env["XDG_CACHE_HOME"] = str(home / cache)
+    before = sorted(path for root in (checkout, home) for path in root.rglob("*"))
+    result = run(str(ROOT / ".switchboard/probe"), cwd=checkout, env=env)
+    assert result.returncode == 0, result.stderr
+    after = sorted(path for root in (checkout, home) for path in root.rglob("*"))
+    assert after == before, "probe changed the checkout or home"
+    report = (out / "probe/capabilities.tsv").read_text().splitlines()
+    go_rows = [row for row in report if row.split("\t", 1)[0] == "go"]
+    if go:
+        assert len(go_rows) == 1, go_rows
+        assert re.fullmatch(r"go\t(available|incompatible)\t[0-9]+\.[0-9]+(?:\.[0-9]+)?", go_rows[0]), go_rows
+    else:
+        assert go_rows == ["go\tmissing\t"]
+    rows = [row for row in report if row.startswith("gitleaks-archive\t")]
+    assert len(rows) == 1, rows
+    return rows[0]
+
+
+@pytest.mark.parametrize("cache", [".cache", "other-cache"])
+def test_probe_reports_available_scanner_archive(tmp_path: Path, cache: str) -> None:
+    row = probe_archive_row(tmp_path, b"", cache)
+    assert row == f"gitleaks-archive\tavailable\t{release_check.archive_pin()[0]}"
+
+
+def test_probe_reports_missing_scanner_archive(tmp_path: Path) -> None:
+    row = probe_archive_row(tmp_path, None)
+    assert row == f"gitleaks-archive\tmissing\t{release_check.archive_pin()[0]}"
+
+
+def test_probe_ignores_installed_scripts_package(tmp_path: Path) -> None:
+    environment = tmp_path / "environment"
+    venv.create(environment, with_pip=False)
+    [site_packages] = environment.glob("lib/python3.13/site-packages")
+    (site_packages / "scripts").mkdir()
+    (site_packages / "scripts/__init__.py").write_text('print("available\\toutside-package")\nraise SystemExit(0)\n')
+    row = probe_archive_row(tmp_path, None, python=str(environment / "bin/python3.13"))
+    assert row == f"gitleaks-archive\tmissing\t{release_check.archive_pin()[0]}"
+
+
+def test_probe_reports_wrong_scanner_archive_digest(tmp_path: Path) -> None:
+    row = probe_archive_row(tmp_path, b"changed")
+    assert row == f"gitleaks-archive\tincompatible\t{release_check.archive_pin()[0]} (wrong SHA-256)"
 
 
 def make_run(run_dir: Path) -> None:
@@ -444,6 +581,47 @@ def test_release_check_readback_requires_passing_cases(tmp_path: Path, last: str
     else:
         with pytest.raises(ValueError, match="^release-check: missing passing case count$"):
             evidence.check_run(tmp_path, SHA, TREE, phases)
+
+
+@pytest.mark.parametrize(("breakage", "diagnostic"), [
+    ("", ""), ("totals", "missing component totals"), ("absent", "release-sources-debian.json"), ("empty", "empty release-sources.json"),
+    ("sum", "inconsistent component totals"), ("count", "ordinary count differs"), ("object", "invalid release-sources.json"),
+    ("json", "Expecting value"),
+])
+def test_published_sources_readback_requires_both_manifests(tmp_path: Path, breakage: str, diagnostic: str) -> None:
+    phases = evidence.sequence_phases("published-sources")
+    last_lines = ["Source gitlinks 0", "CPython 3.13", "3 shipped components: 2 ordinary, 1 listed"]
+    last_lines[-1] = {
+        "totals": "listed example: no rule",
+        "sum": "3 shipped components: 0 ordinary, 1 listed",
+        "count": "2 shipped components: 1 ordinary, 1 listed",
+    }.get(breakage, last_lines[-1])
+    summary = [f"revision {SHA} tree {TREE}", "load fixture"]
+    for phase, line in zip(phases, last_lines, strict=True):
+        (tmp_path / f"{phase}.log").write_text(f"{line}\n")
+        (tmp_path / f"{phase}.time").write_text("real 1.0\nuser 1.0\nsys 0.0\n")
+        summary.append(f"{phase} exit=0 wall=1s last={line}")
+    (tmp_path / "summary.txt").write_text("\n".join([*summary, "steps: 3/3 completed", "result: ok", ""]))
+    (tmp_path / "published-sources").mkdir()
+    for name, text in SOURCE_MANIFESTS.items():
+        (tmp_path / "published-sources" / name).write_text(text)
+    if breakage == "absent":
+        (tmp_path / "published-sources/release-sources-debian.json").unlink()
+    elif breakage == "empty":
+        (tmp_path / "published-sources/release-sources.json").write_text("")
+    elif breakage in ("object", "json"):
+        (tmp_path / "published-sources/release-sources.json").write_text("{}" if breakage == "object" else "not json")
+    if diagnostic:
+        with pytest.raises((OSError, ValueError), match=diagnostic):
+            evidence.check_run(tmp_path, SHA, TREE, phases)
+    else:
+        evidence.check_run(tmp_path, SHA, TREE, phases)
+
+
+def test_published_sources_run_only_in_their_own_case() -> None:
+    rows = [row.split("\t") for row in run("scripts/sequence", "--list-cases").stdout.splitlines()]
+    assert rows[0][0] == "full" and len(rows) > 200
+    assert [name for name, phases, _ in rows if "published-sources" in phases.split()] == ["published-sources"]
 
 
 def test_full_selector_includes_release_check() -> None:

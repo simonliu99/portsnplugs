@@ -6,7 +6,7 @@ from threading import Barrier
 
 import pytest
 
-from hub.db import MIGRATIONS, connect, migrate_site, transaction
+from hub.db import MIGRATIONS, connect, migrate, migrate_site, transaction
 from hub.demo import fixture_open
 from hub.tests.compat import materialize
 from hub.tests.support import INVENTORY, cli, fixture_client, login, provision, write_headers
@@ -75,7 +75,7 @@ def test_v3_database_upgrades_and_keeps_fixture_bindings(tmp_path: Path) -> None
         assert prior_bindings and len(prior_bindings) == len(prior_observations)
     fixture_open(database, "dual")
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 10
         assert [tuple(row) for row in conn.execute(bindings)] == prior_bindings
         assert [tuple(row) for row in conn.execute(observations)] == prior_observations
         assert [row[0] for row in conn.execute("SELECT manifest_digest FROM source_bindings")] == [
@@ -123,7 +123,7 @@ def test_v4_database_upgrades_with_empty_reader_sources(tmp_path: Path) -> None:
         ) VALUES (?, ?, 'nut', '192.0.2.10', 3493, '{"ups_name":"ups"}', 60, 5, 300)
     """
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 10
         assert conn.execute("SELECT count(*) FROM reader_sources").fetchone()[0] == 0
         assert [tuple(row) for row in conn.execute(bindings)] == prior
         conn.execute(insert, ("rs-000000000001", "standby"))
@@ -147,9 +147,65 @@ def test_v6_database_preserves_reader_configuration(tmp_path: Path) -> None:
         binding = tuple(conn.execute("SELECT * FROM source_bindings").fetchone())
         with transaction(conn, write=True):
             migrate_site(conn, "fixture-v6", "live:fixture-v6")
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 10
         assert tuple(conn.execute("SELECT * FROM reader_sources").fetchone()) == before
         assert tuple(conn.execute("SELECT * FROM source_bindings").fetchone()) == binding
         assert conn.execute("SELECT count(*) FROM reader_credentials").fetchone()[0] == 0
         assert "device_key" in {row["name"] for row in conn.execute("PRAGMA table_info(components)")}
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_v9_database_keeps_every_reader_source(tmp_path: Path) -> None:
+    database = tmp_path / "v9.db"
+    database.touch(mode=0o600)
+    adapters = (("nut", "ups"), ("snmp-sentry", "pdu"), ("snmp-switch", "switch"), ("bmc", "node"))
+    tables = ("reader_sources", "reader_credentials", "source_bindings", "assets")
+    insert = "INSERT INTO reader_sources VALUES (?, ?, ?, '192.0.2.1', 161, '{}', 60, 10, 300, ?)"
+
+    def dump(conn: sqlite3.Connection) -> list[list[tuple[object, ...]]]:
+        return [[tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY 1")] for table in tables]
+
+    with closing(connect(database)) as conn:
+        with transaction(conn, write=True):
+            migrate(conn, 0, target=9)
+            conn.execute("INSERT INTO site (singleton, id, name, profile) VALUES (1, 'v9', 'V9', 'live:v9')")
+            for number, (adapter, kind) in enumerate(adapters):
+                conn.execute("INSERT INTO assets (id, kind, name) VALUES (?, ?, ?)", (f"a{number}", kind, adapter))
+                conn.execute(insert, (f"rs-{number}", f"a{number}", adapter, number + 3))
+                conn.execute(
+                    "INSERT INTO source_bindings (id, asset_id, object_id) VALUES (?, ?, ?)",
+                    (f"rs-{number}", f"a{number}", f"identity-{number}"),
+                )
+                if adapter != "nut":
+                    conn.execute(
+                        "INSERT INTO reader_credentials VALUES (?, ?)",
+                        (f"rs-{number}", f'{{"community":"SYNTH-V9-{adapter}"}}'),
+                    )
+            conn.execute("INSERT INTO assets (id, kind, name) VALUES ('a9', 'switch', 'v3')")
+        schema = """
+            SELECT name, replace(replace(sql, '"', ''), '    -- ''bmc'' is reserved for the BMC reader (#16); no code accepts it yet.' || char(10), '')
+            FROM sqlite_schema WHERE tbl_name IN ('reader_sources', 'reader_credentials') AND sql IS NOT NULL
+        """
+        shipped = {name: sql for name, sql in conn.execute(schema)}
+        before = dump(conn)
+        assert [len(rows) for rows in before] == [4, 3, 4, 5]
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            conn.execute(insert, ("rs-9", "a9", "snmp-switch-v3", 1))
+        with transaction(conn, write=True):
+            migrate_site(conn, "v9", "live:v9")
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 10
+        assert dump(conn) == before
+        rebuilt = {name: sql for name, sql in conn.execute(schema)}
+        assert rebuilt.pop("reader_sources").replace("'snmp-switch-v3', ", "") == shipped.pop("reader_sources")
+        assert rebuilt == shipped
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        conn.execute(insert, ("rs-9", "a9", "snmp-switch-v3", 1))
+        for statement, refusal in (
+            ("INSERT INTO reader_credentials VALUES ('rs-absent', '{}')", "FOREIGN KEY"),
+            ("UPDATE reader_sources SET adapter = 'nut' WHERE id = 'rs-9'", "association is immutable"),
+            (insert.replace("?, ?, ?, '192", "'rs-8', 'a9', 'nut', '192").replace("300, ?", "300, 1"), "UNIQUE"),
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match=refusal):
+                conn.execute(statement)
+    contents = database.read_bytes()
+    assert [contents.count(f"SYNTH-V9-{adapter}".encode()) for adapter, _ in adapters[1:]] == [1, 1, 1]

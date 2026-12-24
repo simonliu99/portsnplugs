@@ -300,6 +300,85 @@ def test_machine_lifecycle(tmp_path: Path) -> None:
                 pytest.fail("Credential audit exposed the secret")
 
 
+class IssuedAhead:
+    def __init__(self, directory: Path, ahead: timedelta) -> None:
+        self.database, self.clock = seeded(directory), TestClock()
+        provision(self.database, "editor")
+        self.verify = fixture_volume().verify
+        self.true_time = self.clock.now
+        self.clock.now += ahead
+        self.token = issue(self.database, self.verify, self.clock)
+        self.client_id = self.token.partition(".")[0]
+        self.row = self.stored()
+        self.issued, self.expires = (datetime.fromisoformat(self.row[name]) for name in ("issued_at", "expires_at"))
+        assert self.issued == self.clock.now and self.expires == self.issued + timedelta(days=30)
+
+    def stored(self) -> dict[str, Any]:
+        row, = query(self.database, "SELECT * FROM machine_credentials WHERE id = ?", self.client_id)
+        return dict(row)
+
+    def status(self, client: TestClient, token: str) -> int:
+        code: int = client.get(PREFIX + "/nodes", headers=bearer(token)).status_code
+        return code
+
+
+@pytest.mark.parametrize("ahead", [
+    timedelta(microseconds=1), timedelta(seconds=30), timedelta(hours=1), timedelta(days=7), timedelta(days=365),
+], ids=["1us", "30s", "1h", "7d", "365d"])
+def test_machine_credential_works_after_clock_is_set_back(tmp_path: Path, ahead: timedelta) -> None:
+    case = IssuedAhead(tmp_path, ahead)
+    with client_for(case.database, case.clock) as client:
+        assert case.status(client, case.token) == 200
+        case.clock.now = case.true_time
+        assert case.status(client, case.token) == 200, "A backward correction refused a valid credential"
+        assert case.status(client, f"{case.client_id}.{64 * '0'}") == 401, "A wrong secret worked before the issue time"
+        case.clock.now = case.expires - timedelta(microseconds=1)
+        assert case.status(client, case.token) == 200
+        case.clock.now = case.expires
+        assert case.status(client, case.token) == 401, "The credential outlived its stored end"
+    assert case.stored() == case.row, "Using the credential changed its row"
+
+
+def test_machine_credential_works_through_several_small_corrections(tmp_path: Path) -> None:
+    case = IssuedAhead(tmp_path, timedelta())
+    with client_for(case.database, case.clock) as client:
+        for count in range(1, 21):
+            case.clock.now -= timedelta(seconds=30)
+            assert case.status(client, case.token) == 200, f"Correction {count} refused a valid credential"
+        assert case.issued - case.clock.now == timedelta(minutes=10)
+
+
+@pytest.mark.parametrize("action", ["rotate", "revoke"])
+def test_machine_credential_can_be_ended_before_its_issue_time(tmp_path: Path, action: str) -> None:
+    case = IssuedAhead(tmp_path, timedelta(days=7))
+    listed = "SELECT action FROM audit_events WHERE subject_id = ? ORDER BY id"
+    with client_for(case.database, case.clock) as client:
+        case.clock.now = now = case.true_time
+        assert case.status(client, case.token) == 200
+        entry, = machine.list_credentials(case.database, case.verify)
+        assert datetime.fromisoformat(entry["issued_at"]) > now, "The list hides an issue time in the future"
+        if action == "revoke":
+            machine.revoke(case.database, case.verify, case.client_id, "test operator", now)
+            for moment in (now - timedelta(days=3650), now, case.issued, case.expires - timedelta(microseconds=1)):
+                case.clock.now = moment
+                assert case.status(client, case.token) == 401, "A revoked credential worked"
+        else:
+            terminal = StringIO()
+            machine.issue_or_rotate(
+                case.database, case.verify, "test operator", now, 14, terminal, client_id=case.client_id,
+            )
+            rotated = terminal.getvalue().removeprefix("Machine credential: ").strip()
+            for moment in (now, case.issued):
+                case.clock.now = moment
+                assert case.status(client, case.token) == 401, "The old secret worked after rotation"
+                assert case.status(client, rotated) == 200
+            case.clock.now = now + timedelta(days=14)
+            assert case.status(client, rotated) == 401, "Rotation kept the late end"
+    assert [row["action"] for row in query(case.database, listed, case.client_id)] == [
+        "machine_credential.issue", f"machine_credential.{action}",
+    ]
+
+
 def live_client(readers: ReaderCase) -> TestClient:
     return TestClient(
         create_app(

@@ -973,7 +973,7 @@ export interface components {
 			 * Adapter
 			 * @enum {string}
 			 */
-			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
+			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "snmp-switch-v3" | "bmc";
 			/** Changed */
 			changed: string[];
 			/** Target Changed */
@@ -1554,7 +1554,7 @@ export interface components {
 			/** Last Attempt At */
 			last_attempt_at: string | null;
 			/** Failure */
-			failure: ("timeout" | "unavailable" | "invalid_reply" | "identity_mismatch" | "clock_uncertain" | "too_large" | "auth_failed" | "refused" | "unsupported" | "reader_error" | "certificate_unconfirmed" | "certificate_mismatch" | "credential_missing" | "engine_time") | null;
+			failure: ("timeout" | "unavailable" | "invalid_reply" | "identity_mismatch" | "clock_uncertain" | "too_large" | "auth_failed" | "refused" | "unsupported" | "reader_error" | "certificate_unconfirmed" | "certificate_mismatch" | "credential_missing" | "engine_time" | "credential_unavailable") | null;
 			/** Reason Code */
 			reason_code: ("certificate_mismatch" | "identity_mismatch" | "time_uncertain" | "awaiting_observation" | "read_failed" | "capture_time_unknown" | "expired") | null;
 		};
@@ -1728,7 +1728,7 @@ export interface components {
 			 * Adapter
 			 * @enum {string}
 			 */
-			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
+			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "snmp-switch-v3" | "bmc";
 			/** Host */
 			host: string;
 			/** Port */
@@ -1736,7 +1736,7 @@ export interface components {
 			/** Identity */
 			identity: string | null;
 			/** Options */
-			options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
+			options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["SnmpV3Options"] | components["schemas"]["BmcOptions"];
 			/** Interval Seconds */
 			interval_seconds: number;
 			/** Timeout Seconds */
@@ -1751,6 +1751,8 @@ export interface components {
 			restore_inhibited: boolean;
 			/** Credential Set */
 			credential_set: boolean;
+			/** Credential Available */
+			credential_available: boolean | null;
 			/** Redfish Credential Set */
 			redfish_credential_set: boolean;
 			/** Ipmi Credential Set */
@@ -1835,6 +1837,20 @@ export interface components {
 			/** Import Available */
 			import_available: boolean;
 		};
+		/** SnmpV3Credential */
+		SnmpV3Credential: {
+			/** Username */
+			username: string;
+			/** Authentication Passphrase */
+			authentication_passphrase: string;
+			/** Privacy Passphrase */
+			privacy_passphrase: string;
+		};
+		/** SnmpV3Options */
+		SnmpV3Options: {
+			/** Engine Id */
+			engine_id: string;
+		};
 		/** SourceCreate */
 		SourceCreate: {
 			/** Host */
@@ -1848,7 +1864,7 @@ export interface components {
 			 * Options
 			 * @default {}
 			 */
-			options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"];
+			options: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["SnmpV3Options"] | components["schemas"]["BmcOptions"];
 			/**
 			 * Interval Seconds
 			 * @default 60
@@ -1868,13 +1884,13 @@ export interface components {
 			 * Adapter
 			 * @enum {string}
 			 */
-			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "bmc";
+			adapter: "nut" | "snmp-sentry" | "snmp-switch" | "snmp-switch-v3" | "bmc";
 			/** Name */
 			name?: string | null;
 			/** Asset Id */
 			asset_id?: string | null;
 			/** Credential */
-			credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
+			credential?: components["schemas"]["Credential"] | components["schemas"]["SnmpV3Credential"] | components["schemas"]["BmcCredential"] | null;
 		};
 		/** SourceState */
 		SourceState: {
@@ -1927,7 +1943,7 @@ export interface components {
 			/** Port */
 			port?: number | null;
 			/** Options */
-			options?: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["BmcOptions"] | null;
+			options?: components["schemas"]["NutOptions"] | components["schemas"]["SentryOptions"] | components["schemas"]["SnmpV3Options"] | components["schemas"]["BmcOptions"] | null;
 			/** Interval Seconds */
 			interval_seconds?: number | null;
 			/** Timeout Seconds */
@@ -1935,7 +1951,7 @@ export interface components {
 			/** Freshness Seconds */
 			freshness_seconds?: number | null;
 			/** Credential */
-			credential?: components["schemas"]["Credential"] | components["schemas"]["BmcCredential"] | null;
+			credential?: components["schemas"]["Credential"] | components["schemas"]["SnmpV3Credential"] | components["schemas"]["BmcCredential"] | null;
 		};
 		/** Sources */
 		Sources: {

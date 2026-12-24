@@ -16,6 +16,7 @@ from hub.readers import fixture
 from hub.readers.claims import SourceClaims
 from hub.readers.device import Found, PortReading, Target
 from hub.readers.refresh import Refresh, live_plan
+from hub.readers.vault import Vault
 from hub.tests.readers import READERS, SITE_ID, enable, observation, reader_site
 from hub.tests.support import (
     ORIGIN,
@@ -161,7 +162,7 @@ def test_live_states_reach_linked_components_without_machine_disclosure(tmp_path
 
     readers = {"snmp-switch": switch, "snmp-sentry": pdu}
     volume = live.LiveVolume(live.load_site(site))
-    refresh = Refresh(database, volume, claims=SourceClaims(), clock=clock, plan=live_plan(database, volume, readers))
+    refresh = Refresh(database, volume, claims=SourceClaims(), clock=clock, plan=live_plan(database, volume, readers, Vault()))
     editor = provision(database, "editor")
     app = create_app(database=database, site=site, origin=ORIGIN, clock=clock, machine_enabled=True,
                      readers=readers, egress=lambda _address: True, schedule=False)

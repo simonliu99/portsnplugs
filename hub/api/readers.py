@@ -22,6 +22,7 @@ from hub.readers import bmc, store
 from hub.readers.claims import CommissioningWriteBusy, CommissioningWriteUnavailable, SourceClaims
 from hub.readers.device import Found, Reader, failure_code
 from hub.readers.egress import Policy
+from hub.readers.vault import Vault
 
 logger = logging.getLogger(__name__)
 SourceID = Annotated[str, StringConstraints(pattern=r"^rs-[0-9a-f]{12}$")]
@@ -78,7 +79,7 @@ def expected_revision(request: Request) -> int:
 
 def reader_router(
     auth: AuthHTTP, site_assets: Callable[[], frozenset[str] | None], policy: Policy,
-    readers: Mapping[str, Reader], claims: SourceClaims,
+    readers: Mapping[str, Reader], claims: SourceClaims, keys: Vault,
 ) -> APIRouter:
     router = APIRouter(prefix="/reader-sources")
 
@@ -98,7 +99,7 @@ def reader_router(
                 session = auth.require_session(conn, request)
                 auth.require_csrf(request, session)
                 assets = require_editor(session)
-                yield store.Context(conn, session.actor, auth.store.clock(), site, assets, policy)
+                yield store.Context(conn, session.actor, auth.store.clock(), site, assets, policy, keys)
         except write.MutationError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         except (FixtureUnavailable, sqlite3.Error) as exc:
@@ -110,7 +111,7 @@ def reader_router(
     ) -> ReaderSources:
         assert access is not None
         require_editor(access.session)
-        return ReaderSources(sources=store.views(access.conn))
+        return ReaderSources(sources=store.views(access.conn, keys))
 
     @router.post("", status_code=201)
     def create_source(request: Request, response: Response, draft: store.SourceCreate) -> ReaderSourceResult:

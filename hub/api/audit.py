@@ -90,7 +90,7 @@ class AuditDrift(BaseModel):
 
 
 class AuditReaderSource(BaseModel):
-    adapter: Literal["nut", "snmp-sentry", "snmp-switch", "bmc"]
+    adapter: Literal["nut", "snmp-sentry", "snmp-switch", "snmp-switch-v3", "bmc"]
     changed: list[str]
     target_changed: bool
     credential_changed: bool = False

@@ -1,7 +1,6 @@
 """Reader source configuration through the editor API."""
 
 import ast
-import re
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
@@ -487,23 +486,17 @@ def test_colliding_serial_logs_only_discovery_status(
 
 def test_single_credential_reader() -> None:
     hub = Path(__file__).parents[1]
-    readers = []
+    uses = []
     for path in hub.rglob("*.py"):
         if "tests" in path.relative_to(hub).parts:
             continue
         tree = ast.parse(path.read_text())
         functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
-                continue
-            sql = " ".join(node.value.casefold().split())
-            if not re.search(r"\bselect\b.*\b(?:from|join)\s+reader_credentials\b", sql):
-                continue
-            relative = str(path.relative_to(hub))
-            presence = ", exists (select 1 from reader_credentials c where c.source_id = r.id) as credential_set"
-            if (relative, sql) == ("readers/store.py", presence):
-                continue
-            owners = [fn for fn in functions if fn.lineno <= node.lineno <= (fn.end_lineno or 0)]
-            owner = max(owners, key=lambda fn: fn.lineno).name if owners else "<module>"
-            readers.append((relative, owner))
-    assert readers == [("readers/store.py", "load_dispatch")]
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "reader_credentials" in node.value.casefold():
+                owners = [fn for fn in functions if fn.lineno <= node.lineno <= (fn.end_lineno or 0)]
+                owner = max(owners, key=lambda fn: fn.lineno).name if owners else "<module>"
+                uses.append((str(path.relative_to(hub)), owner))
+    assert sorted(uses) == [
+        ("readers/store.py", name) for name in ("<module>", "clear_credential", "load_dispatch", "write_credential")
+    ]

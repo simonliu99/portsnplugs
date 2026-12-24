@@ -8,13 +8,15 @@ import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager, closing, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, closing, nullcontext, suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from unittest.mock import patch
 
 import uvicorn
 
+from hub import backup as recovery
 from hub.app import create_app
 from hub.auth.store import create_account
 from hub.db import connect, initialize, transaction
@@ -27,6 +29,7 @@ from hub.readers.egress import Address, production_policy
 from hub.readers.fixture import Reply, Source, packaged_transport
 from hub.readers.refresh import Refresh, live_plan
 from hub.readers.sentry import st4UnitProductSN
+from hub.readers.vault import Vault
 from hub.tests.bmc import AUTHORIZATION
 from hub.tests.sentry import COLLIDING_SERIAL
 from hub.tests.sim.ipmi import Peer as IpmiPeer
@@ -34,6 +37,7 @@ from hub.tests.sim.nut import NutSimulator
 from hub.tests.sim.redfish import Certificate, Peer
 from hub.tests.sim.snmp import FIXTURES as SNMP_FIXTURES
 from hub.tests.sim.snmp import Simulator, load_walk
+from hub.tests.sim.usm import Account, Agent, Server
 from hub.tests.support import CAPTURED, cli, shard_name
 from hub.tests.support import seeded as seeded_fixture
 
@@ -42,6 +46,31 @@ FIXTURE_ACCOUNTS: dict[str, tuple[str, Literal["viewer", "editor"], int]] = {
     "editor": (shard_name("editor", 1), "editor", 1),
     "otherEditor": (shard_name("other-editor", 2), "editor", 2),
 }
+
+
+SNMPV3_ENGINE = "800000000473796e74683536"
+SNMPV3_CREDENTIAL = {
+    "username": "synth-browser-v3-user", "authentication_passphrase": "synth browser auth 56",
+    "privacy_passphrase": "synth browser priv 56",
+}
+
+
+def write_key(path: Path) -> None:
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    path.unlink(missing_ok=True)
+    path.write_text("5a" * 32 + "\n")
+    path.chmod(0o400)
+
+
+def restore_copy(database: Path, volume: LiveVolume, now: datetime) -> Path:
+    unmounted = nullcontext() if sys.platform == "linux" else patch.object(recovery, "require_local_directory")
+    backups, target = (database.parent.with_name(f"{database.parent.name}-{name}") for name in ("backups", "restored"))
+    backups.mkdir(mode=0o700)
+    target.mkdir(mode=0o700)
+    with unmounted:
+        artifact = recovery.backup(database, backups, volume.site.site_id, volume.profile)
+        recovery.restore(target / database.name, artifact, volume.site.site_id, volume.profile, "browser-fixture", now)
+    return target / database.name
 
 
 class BrowserServer(uvicorn.Server):
@@ -89,6 +118,8 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             fixture_import(database, "dual", "browser-fixture")
         if mixed_audit:
             insert_mixed_audit_fixture(database)
+    snmpv3_key = run_dir / "snmpv3" / "key"
+    write_key(snmpv3_key)
     export_file = None
     if web_export:
         source = seeded_fixture(run_dir / "export-source")
@@ -134,7 +165,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             refresh = Refresh(database, fixture_open(database, "dual"), claims=claims, clock=clock, transport=transport)
         else:
             live = LiveVolume(load_site(site))
-            refresh = Refresh(database, live, claims=claims, clock=clock, plan=live_plan(database, live, readers))
+            refresh = Refresh(database, live, claims=claims, clock=clock, plan=live_plan(database, live, readers, Vault()))
         refresh.tick()
         await refresh.drain()
 
@@ -143,7 +174,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
         app = create_app(
             database=database, fixture="" if site else "dual", site=site, origin=origin, clock=clock,
             transport=transport, egress=loopback if site else production_policy,
-            schedule=not manual_bmc, readers=readers,
+            schedule=not manual_bmc, readers=readers, snmpv3_key=snmpv3_key,
             static=Path(os.environ["PORTSNPLUGS_BROWSER_STATIC"]),
             # Stdout carries the harness protocol; the harness creates its accounts directly.
             announce=lambda _line: None,
@@ -175,6 +206,7 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             await stack.enter_async_context(await simulator.serve("127.0.0.1", 0))
         pdu = None
         switch = None
+        switch_v3 = None
         bmc = None
         ipmi = None
         other_leaf = None
@@ -185,6 +217,12 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
             stack.callback(pdu.close)
             switch = Simulator(load_walk(SNMP_FIXTURES / "switch.walk")).start()
             stack.callback(switch.close)
+            account = Account(
+                bytes.fromhex(SNMPV3_ENGINE), SNMPV3_CREDENTIAL["username"].encode(),
+                SNMPV3_CREDENTIAL["authentication_passphrase"], SNMPV3_CREDENTIAL["privacy_passphrase"],
+            )
+            switch_v3 = Server(Agent(account, load_walk(SNMP_FIXTURES / "switch.walk")))
+            stack.callback(switch_v3.close)
             if manual_bmc:
                 bmc = Peer(Certificate.make(run_dir / "bmc-leaf"), authorization=AUTHORIZATION)
                 stack.callback(bmc.close)
@@ -204,6 +242,9 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                 "nutPort": simulator.port if simulator else None,
                 "snmpPort": pdu.port if pdu else None,
                 "switchPort": switch.port if switch else None,
+                "snmpv3": {
+                    "port": switch_v3.port, "engineId": SNMPV3_ENGINE, "credential": SNMPV3_CREDENTIAL,
+                } if switch_v3 else None,
                 "bmcPort": bmc.port if bmc else None,
                 "bmcFingerprint": bmc.leaf.fingerprint if bmc else None,
                 "bmcIpmiPort": ipmi.port if ipmi else None,
@@ -232,7 +273,13 @@ async def serve_case(run_dir: Path, profile: str, web_export: bool, manual_bmc: 
                     await tick(claims)
                 print("ready", flush=True)
 
-        while command == "restart\n":
+        while command in {"restart\n", "remove-key\n", "restore-backup\n"}:
+            if command == "remove-key\n":
+                snmpv3_key.unlink()
+            elif command == "restore-backup\n":
+                assert site is not None
+                write_key(snmpv3_key)
+                database = restore_copy(database, LiveVolume(load_site(site)), clock())
             async with running(listener, origin):
                 print("ready", flush=True)
                 command = await asyncio.to_thread(sys.stdin.readline)
