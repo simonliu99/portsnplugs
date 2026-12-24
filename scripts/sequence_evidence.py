@@ -77,9 +77,21 @@ def check_run(run: Path, revision: str, tree: str, phases: list[str]) -> None:
                 read_regular(run / "osv" / name)
         if phase == "published-sources":
             require(SOURCE_TOTALS.fullmatch(last), f"{phase}: missing component totals")
+            total, ordinary, listed = map(int, re.findall(r"[0-9]+", last))
+            require(total == ordinary + listed, f"{phase}: inconsistent component totals")
             check_directory(run / phase)
+            count = 0
             for name in SOURCE_FILES:
-                require(read_regular(run / phase / name).strip(), f"{phase}: empty {name}")
+                text = read_regular(run / phase / name)
+                require(text.strip(), f"{phase}: empty {name}")
+                manifest = json.loads(text)
+                require(isinstance(manifest, dict) and manifest.get("schema") == 1
+                        and isinstance(manifest.get("artifacts"), dict)
+                        and isinstance(manifest.get("rows"), dict), f"{phase}: invalid {name}")
+                require(all(key.startswith("Debian ") == (name == "release-sources-debian.json")
+                            for key in manifest["rows"]), f"{phase}: wrong component type in {name}")
+                count += len(manifest["rows"])
+            require(count == ordinary, f"{phase}: ordinary count differs from the manifests")
 
     for platform in ("arm64", "amd64"):
         if {f"dependency-licenses-{platform}", f"dependency-license-report-{platform}"}.intersection(phases):

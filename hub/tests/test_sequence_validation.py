@@ -15,6 +15,10 @@ from scripts import sequence_evidence as evidence
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA, TREE = "1" * 40, "2" * 40
+SOURCE_MANIFESTS = {
+    "release-sources.json": '{"schema":1,"artifacts":{},"rows":{"PyPI example==1":{}}}',
+    "release-sources-debian.json": '{"schema":1,"artifacts":{},"rows":{"Debian example=1":{}}}',
+}
 
 
 def executable(file: Path, body: str) -> None:
@@ -236,8 +240,8 @@ run.mkdir()
 if {refused}:
     (run / "archive").write_text("downloaded")
     sys.exit("refused: example has no source")
-for name in {evidence.SOURCE_FILES}:
-    (run / name).write_text(name)
+for name, text in {SOURCE_MANIFESTS}.items():
+    (run / name).write_text(text)
 print("3 shipped components: 2 ordinary, 1 listed")
 """)
     for args in (
@@ -573,12 +577,17 @@ def test_release_check_readback_requires_passing_cases(tmp_path: Path, last: str
 
 @pytest.mark.parametrize(("breakage", "diagnostic"), [
     ("", ""), ("totals", "missing component totals"), ("absent", "release-sources-debian.json"), ("empty", "empty release-sources.json"),
+    ("sum", "inconsistent component totals"), ("count", "ordinary count differs"), ("object", "invalid release-sources.json"),
+    ("json", "Expecting value"),
 ])
 def test_published_sources_readback_requires_both_manifests(tmp_path: Path, breakage: str, diagnostic: str) -> None:
     phases = evidence.sequence_phases("published-sources")
     last_lines = ["Source gitlinks 0", "CPython 3.13", "3 shipped components: 2 ordinary, 1 listed"]
-    if breakage == "totals":
-        last_lines[-1] = "listed example: no rule"
+    last_lines[-1] = {
+        "totals": "listed example: no rule",
+        "sum": "3 shipped components: 0 ordinary, 1 listed",
+        "count": "2 shipped components: 1 ordinary, 1 listed",
+    }.get(breakage, last_lines[-1])
     summary = [f"revision {SHA} tree {TREE}", "load fixture"]
     for phase, line in zip(phases, last_lines, strict=True):
         (tmp_path / f"{phase}.log").write_text(f"{line}\n")
@@ -586,12 +595,14 @@ def test_published_sources_readback_requires_both_manifests(tmp_path: Path, brea
         summary.append(f"{phase} exit=0 wall=1s last={line}")
     (tmp_path / "summary.txt").write_text("\n".join([*summary, "steps: 3/3 completed", "result: ok", ""]))
     (tmp_path / "published-sources").mkdir()
-    for name in evidence.SOURCE_FILES:
-        (tmp_path / "published-sources" / name).write_text("{}\n")
+    for name, text in SOURCE_MANIFESTS.items():
+        (tmp_path / "published-sources" / name).write_text(text)
     if breakage == "absent":
         (tmp_path / "published-sources/release-sources-debian.json").unlink()
     elif breakage == "empty":
         (tmp_path / "published-sources/release-sources.json").write_text("")
+    elif breakage in ("object", "json"):
+        (tmp_path / "published-sources/release-sources.json").write_text("{}" if breakage == "object" else "not json")
     if diagnostic:
         with pytest.raises((OSError, ValueError), match=diagnostic):
             evidence.check_run(tmp_path, SHA, TREE, phases)
