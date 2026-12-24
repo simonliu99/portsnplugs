@@ -330,6 +330,11 @@ test.describe('live Sentry reader configuration', () => {
     await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
     await row.getByRole('button', { name: 'Enable', exact: true }).click();
     await expect(panel(page)).toContainText('Set an SNMP community');
+    await page.route('**/api/v1/reader-sources/*/enable', (route) => route.fulfill({
+      status: 409, contentType: 'application/json', body: '{"detail":"credential_unavailable"}',
+    }), { times: 1 });
+    await row.getByRole('button', { name: 'Enable', exact: true }).click();
+    await expect(panel(page)).toContainText('The hub cannot read the saved credential.');
   });
 });
 

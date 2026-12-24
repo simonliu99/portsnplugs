@@ -221,7 +221,7 @@ def verify(guide: str, root: Path) -> None:
     aside, put_back = blocks(guide, "#### Put the same key back")
     remove, replaced = blocks(guide, "#### Replace the key")
     backup, nightly = blocks(guide, "## Back up")
-    upgrade, = blocks(guide, "## Upgrade")
+    _, upgrade = blocks(guide, "## Upgrade")
     fresh, occupied = blocks(guide, "## Restore")
     clock, = blocks(guide, "#### When an SNMPv3 read fails")
     machine, = [body for body in blocks(guide, "## Machine access") if " up " in body]
