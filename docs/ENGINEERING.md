@@ -248,8 +248,9 @@ The check does the following in order:
 
 1. It confirms the tag, the clean checkout and the full sequence. The sequence's notice and license steps tie the component inventories to the image.
 2. It downloads the project archive of the tagged commit and compares its commit, paths, modes and contents with the tag. It then requires the archive of the first parent commit to fail the same check.
-3. It downloads every component source again, as [Refresh the source manifests](#refresh-the-source-manifests) describes. Both new files must equal the tagged ones byte for byte.
+3. It downloads every component source again, as [Refresh the source manifests](#refresh-the-source-manifests) describes.
 4. It checks each component of the new result and of the reviewed list. Each needs exactly one entry for its version, wheels and platforms. Each source needs a path, a fixed address and a SHA-256, and the first one must match a commit or SHA-256 in the license audit. The shadcn/ui entry must name a file in the project archive.
+5. It compares both new files with the tagged ones byte for byte.
 
 It stops after 90 minutes. `source-readiness.json` appears in `SOURCE_RUN` only after everything passes. Exit 1 means a source, the tag or the sequence was refused, and the output names each component and reason. Exit 2 means the check could not finish. Never use an earlier run or an ordinary gate in its place.
 
