@@ -14,4 +14,4 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 Ports and Plugs is licensed under the [GNU Affero General Public License, version 3](LICENSE), or any later version. See the [dependency license audit](docs/DEPENDENCY-LICENSES.md) for third-party terms.
 
-For hosted builds, see [Offer the Corresponding Source](docs/DEPLOYMENT.md#offer-the-corresponding-source).
+The [release source index](docs/RELEASE-SOURCE.md) lists the source of everything in each published image. For hosted builds, see [Offer the Corresponding Source](docs/DEPLOYMENT.md#offer-the-corresponding-source).

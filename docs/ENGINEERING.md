@@ -47,6 +47,7 @@ For any other change, add to `portable-checks` the cases below that run what cha
 | `deploy/compose*.yaml` | `deploy` and the `container-*` cases, `backup-compose` for the maintenance overrides, `readers-switch-v3` for the SNMPv3 key override, and `docs-smoke`, which runs the guide's commands with these files |
 | `deploy/Dockerfile`, dependency locks, base image and Debian pins, notices | `image-metadata`, `image-inputs`, `dependency-licenses` and `dependency-advisories`, `image-inputs-reproduce` for a changed image input, and `published-sources` when a shipped component changes |
 | `scripts/check_published_source.py` and the source manifests | `published-sources` |
+| `scripts/check_release_source.py` and `docs/RELEASE-SOURCE.md` | `published-source-policy` |
 | `.github/workflows/release-image.yml` | `image-workflow` and `image-promotion` |
 | Release check code, policy or cases | `release-check` |
 | Database migrations and the sample sites in `fixtures/` | `demo-runtime`, `profile-demo` and the `portability-*` cases |
@@ -90,7 +91,7 @@ Use `--case` for a focused run with the same cleanliness rules. The sequence bui
 - Check the Python runtime and development lockfiles and the npm lockfile against live OSV with `dependency-advisories`. Run the offline policy tests with `dependency-advisories-policy`.
 - Check the GitHub Actions image workflow with `image-workflow`. It parses the workflow and replays its steps against a synthetic registry, attestation store and verifier, from staging by digest through attestation, verification and promotion. Claim the Docker resource for `image-metadata`, which builds the staged image and inspects its OCI revision, source, and license labels. Every sequence selection that builds the image checks those labels.
 - Claim Docker resources for `dependency-licenses`. It builds the final ARM64 and AMD64 images and checks the installed notices and project license as each image's serving user. It compares each image's Debian, CPython and pip notices and its ordered layers with the committed base-image inventory, and compares the exported ARM64 and AMD64 reports with the committed audit. The full sequence runs these checks too. Run the offline policy tests with `dependency-license-policy`.
-- Check the source manifests and the resolver offline with `published-source-policy`. The full hub suite runs the same file.
+- Check the source manifests, the resolver, the release source check and the digest records offline with `published-source-policy`. The full hub suite runs the same two files.
 - Generate the source manifests with `published-sources`, as [Refresh the source manifests](#refresh-the-source-manifests) describes. It downloads roughly 1 GB from the public registries, so only this case runs it.
 - Check the runtime policy probe with `runtime-policy`. It runs the probe's host mode against a synthetic container and requires a named failure, and no success line, for a missing, ambiguous or malformed serving-process result and for each invalid `/tmp` size, mode or mount flag, and for a writable SNMPv3 key mount.
 - Claim the Docker resource for `image-inputs`, which checks the pinned base digests, the frozen Debian sources and package pins, and the hashed runtime lock offline, compares the staged image's installed versions with the pins, builds the runtime stage for `linux/amd64` without cache, and requires build refusals for an unavailable base digest, a nonexistent Debian version, a mismatched wheel hash and a lock without hashes. Claim it for `image-promotion`, which runs the workflow's promotion step against a registry on an ephemeral loopback port and requires a digest mismatch without `--prefer-index=false`. Both need Docker Hub, `snapshot.debian.org` and PyPI.
@@ -229,6 +230,32 @@ chmod 600 "$checks/owner-terms.txt"
 
 The term file and dispositions stay outside Git worktrees and have mode `0600`. Write one literal per line with at least three characters and no blank lines. The checker strips spaces, tabs, and carriage returns at line ends. It folds ASCII letter case for matching and hashes the stripped terms in order with LF separators. A change to the terms or their order requires another review. The check matches raw bytes, including content covered by an approved scanner gap.
 
+### Check the source of the release
+
+Run this check before pausing pushes. It needs these inputs:
+
+- **A public commit.** The candidate commit must already be on public `master`, because the check downloads its archive without credentials.
+- **A passing full sequence of the same tree.** Fetch the merge gate or another full sequence job with `run-queue artifacts <id> <directory>`, and set `SEQUENCE_JOB` to that directory. A gate counts when its merge tree equals the tree of the candidate commit. A gate with a failed step does not count, even if the step later passed alone. Submit a full sequence of the candidate commit instead.
+- **A local annotated tag** at the clean candidate checkout. Set `VERSION` to its name and create it with `git tag -a "$VERSION" -m "$VERSION"`. The release check below uses the same tag. Do not push it yet.
+
+Set `SOURCE_RUN` to a new absolute directory on a disk with 3 GB free, then run the check.
+
+```sh
+python3.13 -m scripts.check_release_source release --tag "$VERSION" --sequence "$SEQUENCE_JOB" --run "$SOURCE_RUN"
+```
+
+The check does the following in order:
+
+1. It confirms the tag, the clean checkout and the full sequence. The sequence's notice and license steps tie the component inventories to the image.
+2. It downloads the project archive of the tagged commit and compares its commit, paths, modes and contents with the tag. It then requires the archive of the first parent commit to fail the same check.
+3. It downloads every component source again, as [Refresh the source manifests](#refresh-the-source-manifests) describes.
+4. It checks each component of the new result and of the reviewed list. Each needs exactly one entry for its version, wheels and platforms. Each source needs a path, a fixed address and a SHA-256, and the first one must match a commit or SHA-256 in the license audit. The shadcn/ui entry must name a file in the project archive.
+5. It compares both new files with the tagged ones byte for byte.
+
+It stops after 90 minutes. `source-readiness.json` appears in `SOURCE_RUN` only after everything passes. Exit 1 means a source, the tag or the sequence was refused, and the output names each component and reason. Exit 2 means the check could not finish. Never use an earlier run or an ordinary gate in its place.
+
+Before tagging, also confirm as a signed-out visitor that the [source page](RELEASE-SOURCE.md) and the three source files are readable at the candidate commit.
+
 ### Check the release candidate
 
 Run from the checkout at the candidate commit. Set `VERSION` to the release tag name.
@@ -265,6 +292,8 @@ Review `terms-private.tsv` when dispositions are missing or the term digest chan
 A name has object line zero. Other locations report their LF-delimited line in the raw object. The private location file gives the term line, kind, object, line, introducing commit, path or ref, and disposition status. Keep this file private even when it contains names that include the matched literal.
 
 ### Publish the approved tag
+
+Push only a tag that passed [the source check](#check-the-source-of-the-release). Compare `tag_object`, `commit` and `tree` in `source-readiness.json` with the `candidate` and `revision` lines in `receipt.txt` before asking for approval. The image workflow starts on any `v*` tag. Nothing technical stops a tag that skipped the source check.
 
 Run on macOS after the coordinator approves the receipt digest. Set `RUN` to the owner-local check directory and `RECEIPT_SHA256` to the approved digest. Git authenticates to the fixed HTTPS origin with the credential already stored in the macOS keychain.
 
@@ -303,6 +332,26 @@ cat "$run/confirm.txt"
 The temporary bare repository uses an empty Git configuration environment, disables HTTP redirects, and checks the effective HTTPS push URL before transfer. It fetches only the candidate tag from the local checkout, verifies the approved object ID, and supplies exactly that ID in the push refspec. The isolated Git function exits explicitly with Git's failure status so zsh runs the EXIT cleanup. The push uses Git's default TLS verification and refuses to replace a conflicting remote tag. An SSH workflow would require a separate review of the pinned GitHub host keys, strict host-key checking, fixed host, disabled proxies and ambient client configuration, and an explicit identity.
 
 Retry a failed or interrupted push by rerunning the whole publish block. Preflight accepts its own existing line for the receipt and the same tag already at the destination. If postflight reports `readback-drift`, run a new check from the tagged commit. After the coordinator approves the new receipt, run both confirmation stages without pushing. A stale unpublished local tag can be recreated at current master after `tag-peel` or `head-not-master`. Stop for coordinator review if the same name is already published at another object or an endpoint guard refuses. If a snapshot drifts before publishing, take a new snapshot and obtain a new approval.
+
+### Record the image digest
+
+Wait for the image workflow to finish, then read the digest of the release tag from the registry. On a new branch from `master`, set `SOURCE_RUN` to the source check directory, `RUN` to the release check directory, `RECEIPT_SHA256` to its approved digest and `IMAGE_DIGEST` to the image digest.
+
+```sh
+python3.13 -m scripts.check_release_source record --readiness "$SOURCE_RUN/source-readiness.json" --release-check "$RUN" --receipt-sha256 "$RECEIPT_SHA256" --digest "$IMAGE_DIGEST"
+```
+
+The command refuses a record unless all of these hold:
+
+- Both receipts name the same tag object, commit and tree.
+- The source addresses, manifest digests and counts match the tagged commit.
+- The release check has both confirmations, from before and after the push.
+- The registry returns that manifest for the digest and for the release tag, with the right platform and commit.
+- The build provenance is valid for that digest, commit and tag.
+
+It adds one row to the [source page](RELEASE-SOURCE.md) and writes `docs/release-sources/<tag>.json`. A matching rerun changes nothing, and a conflicting record is refused. The revision under `sequence` can be a merge commit that exists only in the gate. Its tree is the tagged tree. Open a documentation pull request with the two files. After it merges, open every link in the new row as a signed-out visitor.
+
+If the package is private, record the digest before making it public. If it is already public, people can pull the image before its row is merged. The source page tells them how to find the commit from the image itself, so check those instructions as a signed-out visitor before tagging. Keep the source of every digest that has been public. Take an older digest without a complete record to the owner before changing visibility.
 
 ### Records and coverage
 
