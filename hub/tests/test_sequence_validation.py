@@ -389,6 +389,8 @@ def probe_archive_row(
     executable(bin_dir / "python3.13", '#!/bin/sh\nexec "$PROBE_PYTHON" "$@"\n')
     for tool in ("node", "docker"):
         executable(bin_dir / tool, "#!/bin/sh\nexit 1\n")
+    if go := shutil.which("go"):
+        (bin_dir / "go").symlink_to(go)
     home = tmp_path / "home"
     archive = home / cache / "portsnplugs" / release_check.archive_pin()[0]
     archive.parent.mkdir(parents=True)
@@ -407,8 +409,9 @@ def probe_archive_row(
     assert result.returncode == 0, result.stderr
     after = sorted(path for root in (checkout, home) for path in root.rglob("*"))
     assert after == before, "probe changed the checkout or home"
-    rows = [row for row in (out / "probe/capabilities.tsv").read_text().splitlines()
-            if row.startswith("gitleaks-archive\t")]
+    report = (out / "probe/capabilities.tsv").read_text().splitlines()
+    assert "go\tunverified\t" not in report
+    rows = [row for row in report if row.startswith("gitleaks-archive\t")]
     assert len(rows) == 1, rows
     return rows[0]
 

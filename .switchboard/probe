@@ -160,7 +160,7 @@ else
 fi
 tool_version node 22.0 node --version
 tool_version npm 0.0 npm --version
-tool_version go 1.24 go version
+(unset HOME XDG_CONFIG_HOME; tool_version go 1.24 go version)
 
 browser_rows=
 if command -v node >/dev/null &&
